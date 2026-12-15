@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -11,6 +12,8 @@ using ApapNext.Plugins.Patrol;
 using ApapNext.Windows;
 
 namespace ApapNext.Desktop;
+
+public sealed record WaypointTerrainCheck(int Index, bool Walkable, string Surface);
 
 public sealed class DesktopHost : IDisposable
 {
@@ -29,7 +32,7 @@ public sealed class DesktopHost : IDisposable
     private readonly OcrLexicon _ocrLexicon = AzurOcrCatalog.CreateDefaultLexicon();
     private LocalOcrReader _ocr;
     private readonly ScreenClassifier _classifier = new();
-    private readonly Dictionary<string, IPluginTask> _plugins;
+    private Dictionary<string, IPluginTask> _plugins = new(StringComparer.Ordinal);
     private readonly object _stopGate = new();
 
     public WorkshopCatalog Workshop { get; }
@@ -41,6 +44,7 @@ public sealed class DesktopHost : IDisposable
     private InputSender? _input;
     private IntentExecutor? _executor;
     private PanicAndKeyWatchdog? _watchdog;
+    private TaskQueue? _activeQueue;
     private long _activeRunId;
     private string? _activePluginId;
     private long _lastOcrFrameSeq = -1;
@@ -52,6 +56,7 @@ public sealed class DesktopHost : IDisposable
     private double _playerY;
     private double _playerHeadingRad;
     private long _lastPoseTickMs;
+    private IReadOnlyList<WaypointTerrainCheck>? _draftValidation;
 
     public AppConfig Config { get; private set; }
 
@@ -73,10 +78,7 @@ public sealed class DesktopHost : IDisposable
         ApplyLocaleConfig();
         LoadTemplates();
         RegisterScreenRules();
-
-        var initialRoute = LoadCurrentRoute();
-        IPluginTask[] list = { new SproutValleyPatrolPlugin(initialRoute), new DailyClaimPlugin(_ocrLexicon) };
-        _plugins = list.ToDictionary(p => p.Metadata.Id, StringComparer.Ordinal);
+        RebuildPlugins();
     }
 
     private static string ResolveAssetsRoot()
@@ -135,6 +137,45 @@ public sealed class DesktopHost : IDisposable
         TemplateAssetLoader.LoadDirectory(dir, _templates, clientLocale);
     }
 
+    private string GetPluginSetting(string pluginId, string key, string fallback)
+    {
+        if (Config.PluginSettings is not null &&
+            Config.PluginSettings.TryGetValue(pluginId, out var map) &&
+            map.TryGetValue(key, out var val) &&
+            !string.IsNullOrWhiteSpace(val))
+        {
+            return val.Trim();
+        }
+        return fallback;
+    }
+
+    private void RebuildPlugins()
+    {
+        var route = LoadCurrentRoute();
+        var patrolId = "azur.patrol.sprout-valley";
+        var arrivalRadius = double.TryParse(
+            GetPluginSetting(patrolId, "arrivalRadius", "3.0"),
+            NumberStyles.Float,
+            CultureInfo.InvariantCulture,
+            out var r) ? r : 3.0;
+        var maxLaps = int.TryParse(
+            GetPluginSetting(patrolId, "maxLaps", "0"),
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var laps) ? laps : 0;
+
+        var dailyId = "azur.daily.claim";
+        var claimMail = !string.Equals(GetPluginSetting(dailyId, "claimMail", "true"), "false", StringComparison.OrdinalIgnoreCase);
+        var claimDaily = !string.Equals(GetPluginSetting(dailyId, "claimDaily", "true"), "false", StringComparison.OrdinalIgnoreCase);
+
+        IPluginTask[] list =
+        {
+            new SproutValleyPatrolPlugin(route, arrivalRadius, maxLaps),
+            new DailyClaimPlugin(_ocrLexicon, claimMail: claimMail, claimDaily: claimDaily)
+        };
+        _plugins = list.ToDictionary(p => p.Metadata.Id, StringComparer.Ordinal);
+    }
+
     private void RegisterScreenRules()
     {
         _classifier.AddRule(AzurScreens.Popup, 50, (frame, text) =>
@@ -172,25 +213,75 @@ public sealed class DesktopHost : IDisposable
         Config = config with
         {
             ClientLocale = SanitizeLocale(config.ClientLocale),
-            UiLocale = SanitizeLocale(config.UiLocale)
+            UiLocale = SanitizeLocale(config.UiLocale),
+            TaskQueue = config.TaskQueue ?? Config.TaskQueue,
+            PluginSettings = config.PluginSettings ?? Config.PluginSettings
         };
         _runner.Blackbox.Enabled = Config.DiagnosticsEnabled;
         _ocr = new LocalOcrReader(MapOcrLanguageTag(Config.ClientLocale));
         ApplyLocaleConfig();
         AppConfigStore.Save(_configPath, Config);
         LoadTemplates();
+        RebuildPlugins();
+    }
+
+    public void SaveQueue(IReadOnlyList<TaskQueueItem> items)
+    {
+        var sanitized = items
+            .Where(i => !string.IsNullOrWhiteSpace(i.PluginId) && _plugins.ContainsKey(i.PluginId))
+            .ToList();
+        Config = Config with { TaskQueue = sanitized };
+        AppConfigStore.Save(_configPath, Config);
+    }
+
+    public bool SavePluginSettings(string pluginId, Dictionary<string, string> values)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || !_plugins.ContainsKey(pluginId))
+            return false;
+
+        var next = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        if (Config.PluginSettings is not null)
+        {
+            foreach (var kv in Config.PluginSettings)
+                next[kv.Key] = new Dictionary<string, string>(kv.Value, StringComparer.Ordinal);
+        }
+        next[pluginId] = new Dictionary<string, string>(values, StringComparer.Ordinal);
+        Config = Config with { PluginSettings = next };
+        AppConfigStore.Save(_configPath, Config);
+        RebuildPlugins();
+        return true;
     }
 
     public bool StartPlugin(string pluginId)
     {
-        if (!_plugins.TryGetValue(pluginId, out var plugin))
+        if (!_plugins.ContainsKey(pluginId))
+            return false;
+        return StartRunSequence(new[] { new TaskQueueItem(pluginId, Enabled: true) });
+    }
+
+    public bool StartQueue(IReadOnlyList<TaskQueueItem>? items = null)
+    {
+        if (items is not null)
+            SaveQueue(items);
+        var queueItems = Config.TaskQueue ?? new List<TaskQueueItem>();
+        return StartRunSequence(queueItems);
+    }
+
+    private bool StartRunSequence(IReadOnlyList<TaskQueueItem> items)
+    {
+        var validItems = items.Where(i => _plugins.ContainsKey(i.PluginId)).ToList();
+        var queue = new TaskQueue(validItems, crashSkipThreshold: 3);
+        if (queue.IsFinished || queue.CurrentPluginId is null || !_plugins.ContainsKey(queue.CurrentPluginId))
             return false;
 
         Stop("Restarted");
+        RebuildPlugins();
+        var firstPlugin = _plugins[queue.CurrentPluginId];
         var runEpoch = _epochGuard.Advance();
-        plugin.Reset();
+        firstPlugin.Reset();
         _stabilityGate.Reset();
-        _activePluginId = pluginId;
+        _activeQueue = queue;
+        _activePluginId = queue.CurrentPluginId;
         _lastOcrFrameSeq = -1;
         _lastOcrText = null;
         _lastPoseTickMs = Environment.TickCount64;
@@ -214,14 +305,18 @@ public sealed class DesktopHost : IDisposable
         _capturer = new WindowCapturer(_window, _frameSlot);
         _watchdog = new PanicAndKeyWatchdog(_input, _window, () => Stop("PanicHotkey"), Config.PanicVirtualKey);
 
-        _activeRunId = _history.RecordStart(pluginId);
+        _activeRunId = _history.RecordStart(_activePluginId);
         _capturer.StartLoop(Config.TargetFps);
         _watchdog.Start();
 
         _runner.Start(
             _ =>
             {
-                if (!_epochGuard.IsCurrent(runEpoch))
+                if (!_epochGuard.IsCurrent(runEpoch) || _activeQueue is null || _activeQueue.IsFinished)
+                    return new TaskStepResult(MadeProgress: false, Completed: true);
+
+                var currentId = _activeQueue.CurrentPluginId;
+                if (currentId is null || !_plugins.TryGetValue(currentId, out var plugin))
                     return new TaskStepResult(MadeProgress: false, Completed: true);
 
                 var frame = _frameSlot.Latest;
@@ -271,13 +366,52 @@ public sealed class DesktopHost : IDisposable
                     }
                 }
 
-                var ctx = new PluginTickContext(frame, screen, _lastOcrText, _playerX, _playerY, _playerHeadingRad);
-                var result = plugin.EvaluateStep(ctx, out var intent);
+                TaskStepResult result;
+                PluginActionIntent intent;
+                try
+                {
+                    var ctx = new PluginTickContext(frame, screen, _lastOcrText, _playerX, _playerY, _playerHeadingRad);
+                    result = plugin.EvaluateStep(ctx, out intent);
+                }
+                catch (Exception ex)
+                {
+                    _input?.ReleaseAllHeldInputs();
+                    _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
+                    _runner.Blackbox.Record("PluginCrash", $"{currentId}: {ex.Message}");
+                    if (_activeQueue.NotifyCrash())
+                    {
+                        FinishCurrentHistory("SkippedAfterCrash");
+                        if (!AdvanceQueueToActivePlugin())
+                            return new TaskStepResult(MadeProgress: false, Completed: true);
+                        _lastIntent = $"Skipped:{currentId}";
+                    }
+                    else
+                    {
+                        plugin.Reset();
+                        _lastIntent = $"RetryAfterCrash:{currentId}";
+                    }
+                    return new TaskStepResult(MadeProgress: false);
+                }
+
+                if (result.MadeProgress)
+                    _activeQueue.NotifyProgress();
+
                 _lastIntent = $"{intent.Kind}:{intent.TargetScreen ?? intent.Note ?? ""}";
                 _runner.Blackbox.Record("Intent", $"{screen} -> {_lastIntent}");
 
                 if (_epochGuard.IsCurrent(runEpoch))
                     DispatchIntent(intent, nowMs);
+
+                if (result.Completed)
+                {
+                    _input?.ReleaseAllHeldInputs();
+                    _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
+                    FinishCurrentHistory("Completed");
+                    _activeQueue.NotifyCompleted();
+                    if (!AdvanceQueueToActivePlugin())
+                        return new TaskStepResult(MadeProgress: true, Completed: true);
+                    return new TaskStepResult(MadeProgress: true, Completed: false);
+                }
 
                 return result;
             },
@@ -289,6 +423,35 @@ public sealed class DesktopHost : IDisposable
                     _executor?.ExecuteKeyTap(AzurActionBindings.KeyEscape, Config.BackgroundInput);
             });
 
+        return true;
+    }
+
+    private void FinishCurrentHistory(string outcome)
+    {
+        if (_activeRunId > 0)
+        {
+            _history.RecordEnd(_activeRunId, outcome);
+            _activeRunId = 0;
+        }
+    }
+
+    private bool AdvanceQueueToActivePlugin()
+    {
+        if (_activeQueue is null || _activeQueue.IsFinished || _activeQueue.CurrentPluginId is null)
+        {
+            _activePluginId = null;
+            return false;
+        }
+        var nextId = _activeQueue.CurrentPluginId;
+        if (!_plugins.TryGetValue(nextId, out var nextPlugin))
+        {
+            _activePluginId = null;
+            return false;
+        }
+        nextPlugin.Reset();
+        _activePluginId = nextId;
+        _activeRunId = _history.RecordStart(nextId);
+        _runner.Blackbox.Record("Queue", $"Advanced to {nextId}");
         return true;
     }
 
@@ -392,13 +555,26 @@ public sealed class DesktopHost : IDisposable
             _input?.ReleaseAllHeldInputs();
             _input = null;
             _lastIntent = outcome;
-
-            if (_activeRunId > 0)
-            {
-                _history.RecordEnd(_activeRunId, outcome);
-                _activeRunId = 0;
-            }
+            FinishCurrentHistory(outcome);
         }
+    }
+
+    public IReadOnlyList<WaypointTerrainCheck> ValidateWaypoints(IReadOnlyList<Waypoint> waypoints)
+    {
+        var checks = new List<WaypointTerrainCheck>(waypoints.Count);
+        for (var i = 0; i < waypoints.Count; i++)
+        {
+            if (TerrainMap is null)
+            {
+                checks.Add(new WaypointTerrainCheck(i, true, "Unknown"));
+                continue;
+            }
+            var cell = SproutValleyMapProjection.WorldToGrid(waypoints[i].X, waypoints[i].Y);
+            var surface = TerrainMap.GetTerrain(cell.X, cell.Y);
+            checks.Add(new WaypointTerrainCheck(i, TerrainMap.IsWalkable(cell.X, cell.Y), surface.ToString()));
+        }
+        _draftValidation = checks;
+        return checks;
     }
 
     public IReadOnlyList<Waypoint> PlanAndSaveRoute(IReadOnlyList<Waypoint> anchors)
@@ -427,7 +603,8 @@ public sealed class DesktopHost : IDisposable
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
         File.WriteAllText(routePath, JsonSerializer.Serialize(waypoints, new JsonSerializerOptions { WriteIndented = true }));
-        _plugins["azur.patrol.sprout-valley"] = new SproutValleyPatrolPlugin(waypoints);
+        _draftValidation = null;
+        RebuildPlugins();
     }
 
     private IReadOnlyList<Waypoint> LoadCurrentRoute()
@@ -461,6 +638,7 @@ public sealed class DesktopHost : IDisposable
             terrainLoaded = TerrainMap is not null,
             currentScreen = _lastScreen,
             lastIntent = _lastIntent,
+            queue = _activeQueue?.Snapshot(_runner.State == RunState.Running),
             entries = _runner.Blackbox.Snapshot()
         };
         File.WriteAllText(path, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
@@ -469,6 +647,11 @@ public sealed class DesktopHost : IDisposable
 
     public string BuildStatusJson()
     {
+        var currentRoute = LoadCurrentRoute();
+        var queueSnapshot = _activeQueue is not null
+            ? _activeQueue.Snapshot(_runner.State == RunState.Running)
+            : new TaskQueue(Config.TaskQueue ?? new List<TaskQueueItem>()).Snapshot(active: false);
+
         var payload = new
         {
             state = _runner.State.ToString(),
@@ -483,9 +666,12 @@ public sealed class DesktopHost : IDisposable
             uiLocale = Config.UiLocale,
             clientLocale = Config.ClientLocale,
             config = Config,
+            pluginSettings = Config.PluginSettings ?? new Dictionary<string, Dictionary<string, string>>(),
+            queue = queueSnapshot,
             plugins = _plugins.Values.Select(p => p.Metadata).ToArray(),
             history = _history.GetRecent(10),
-            waypoints = LoadCurrentRoute(),
+            waypoints = currentRoute,
+            waypointValidation = _draftValidation ?? ValidateWaypoints(currentRoute),
             activeWorkshopPackId = Config.ActiveWorkshopPackId,
             workshopPacks = Workshop.ListPacks()
         };
@@ -494,4 +680,3 @@ public sealed class DesktopHost : IDisposable
 
     public void Dispose() => Stop("AppClosed");
 }
-

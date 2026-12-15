@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ApapNext.Core;
 using ApapNext.Games.AzurPromilia;
 
@@ -8,22 +9,36 @@ public sealed class DailyClaimPlugin : IPluginTask
 {
     private readonly ScreenGraph _graph = AzurScreens.BuildDefaultGraph();
     private readonly OcrLexicon _ocrLexicon;
-    private readonly string[] _targets = { AzurScreens.Mail, AzurScreens.DailyTasks };
+    private readonly string[] _targets;
     private int _targetIndex;
 
     public int ClaimedTargetsCount => _targetIndex;
     public PluginMetadata Metadata { get; }
 
-    public DailyClaimPlugin(OcrLexicon? ocrLexicon = null, UiTextCatalog? texts = null)
+    public DailyClaimPlugin(
+        OcrLexicon? ocrLexicon = null,
+        UiTextCatalog? texts = null,
+        bool claimMail = true,
+        bool claimDaily = true)
     {
         _ocrLexicon = ocrLexicon ?? AzurOcrCatalog.CreateDefaultLexicon();
+        var targets = new List<string>(2);
+        if (claimMail) targets.Add(AzurScreens.Mail);
+        if (claimDaily) targets.Add(AzurScreens.DailyTasks);
+        _targets = targets.ToArray();
+
         var ui = texts ?? UiTextCatalog.Shared;
         Metadata = new PluginMetadata(
             Id: "azur.daily.claim",
             DisplayName: ui.Get("plugin.daily.name"),
             GameId: "AzurPromilia",
-            Version: "0.1.0",
-            Description: ui.Get("plugin.daily.desc"));
+            Version: "0.2.0",
+            Description: ui.Get("plugin.daily.desc"),
+            ConfigSchema: new[]
+            {
+                new PluginConfigField("claimMail", ui.Get("plugin.daily.cfg.claim_mail"), "boolean", "true"),
+                new PluginConfigField("claimDaily", ui.Get("plugin.daily.cfg.claim_daily"), "boolean", "true")
+            });
     }
 
     public void Reset()

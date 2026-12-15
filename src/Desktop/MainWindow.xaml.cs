@@ -1,6 +1,6 @@
 using ApapNext.Core;
-
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -42,7 +42,6 @@ public partial class MainWindow : Window
             ConsoleWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
 
             var localDist = Path.Combine(AppContext.BaseDirectory, "web", "dist");
-
             var distDir = Directory.Exists(localDist) ? localDist : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "web", "dist"));
             var distIndex = Path.Combine(distDir, "index.html");
             if (File.Exists(distIndex))
@@ -79,6 +78,21 @@ public partial class MainWindow : Window
                     var id = doc.RootElement.GetProperty("pluginId").GetString() ?? _host.Config.SelectedPluginId;
                     _host.StartPlugin(id);
                     break;
+                case "startQueue":
+                    List<TaskQueueItem>? qItems = null;
+                    if (doc.RootElement.TryGetProperty("items", out var itemsEl))
+                        qItems = JsonSerializer.Deserialize<List<TaskQueueItem>>(itemsEl.GetRawText());
+                    _host.StartQueue(qItems);
+                    break;
+                case "saveQueue":
+                    var savedQueue = JsonSerializer.Deserialize<List<TaskQueueItem>>(doc.RootElement.GetProperty("items").GetRawText());
+                    if (savedQueue is not null) _host.SaveQueue(savedQueue);
+                    break;
+                case "savePluginSettings":
+                    var pid = doc.RootElement.GetProperty("pluginId").GetString() ?? "";
+                    var pVals = JsonSerializer.Deserialize<Dictionary<string, string>>(doc.RootElement.GetProperty("values").GetRawText());
+                    if (pVals is not null) _host.SavePluginSettings(pid, pVals);
+                    break;
                 case "stop":
                     _host.Stop("UserStopped");
                     break;
@@ -89,19 +103,16 @@ public partial class MainWindow : Window
                 case "exportDiagnostics":
                     _host.ExportDiagnostics();
                     break;
-                case "planRoute":
-
-                    var anchors = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
-
-                        doc.RootElement.GetProperty("waypoints").GetRawText());
-
-                    if (anchors is { Count: > 0 }) _host.PlanAndSaveRoute(anchors);
-
+                case "validateRoute":
+                    var checkWps = JsonSerializer.Deserialize<List<Waypoint>>(doc.RootElement.GetProperty("waypoints").GetRawText());
+                    if (checkWps is not null) _host.ValidateWaypoints(checkWps);
                     break;
-
+                case "planRoute":
+                    var anchors = JsonSerializer.Deserialize<List<Waypoint>>(doc.RootElement.GetProperty("waypoints").GetRawText());
+                    if (anchors is { Count: > 0 }) _host.PlanAndSaveRoute(anchors);
+                    break;
                 case "saveRoute":
-                    var wps = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
-                        doc.RootElement.GetProperty("waypoints").GetRawText());
+                    var wps = JsonSerializer.Deserialize<List<Waypoint>>(doc.RootElement.GetProperty("waypoints").GetRawText());
                     if (wps is { Count: > 0 }) _host.SaveRoute(wps);
                     break;
                 case "importWorkshopZip":
@@ -116,9 +127,9 @@ public partial class MainWindow : Window
                 case "createLocalOverride":
                     _host.Workshop.CreateLocalOverride(doc.RootElement.GetProperty("packId").GetString() ?? "");
                     break;
-                case "activateWorkshopPack":
-                    _host.ActivateWorkshopPack(doc.RootElement.GetProperty("packId").GetString() ?? "");
-                    break;
+                case "activateWorkshopPack":
+                    _host.ActivateWorkshopPack(doc.RootElement.GetProperty("packId").GetString() ?? "");
+                    break;
                 case "revertLocalOverride":
                     _host.Workshop.RevertLocalOverride(doc.RootElement.GetProperty("packId").GetString() ?? "");
                     break;

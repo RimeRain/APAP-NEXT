@@ -10,18 +10,13 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
     private readonly IReadOnlyList<Waypoint> _route;
     private readonly ScreenGraph _graph;
     private readonly double _arrivalRadius;
+    private readonly int _maxLaps;
     private RouteTracker _tracker;
 
     public int CurrentWaypointIndex => _tracker.CurrentGoalIndex;
     public int CompletedLaps { get; private set; }
     public RouteValidationResult Validation { get; }
-
-    public PluginMetadata Metadata { get; } = new(
-        Id: "azur.patrol.sprout-valley",
-        DisplayName: UiTextCatalog.Shared.Get("plugin.patrol.name"),
-        GameId: "AzurPromilia",
-        Version: "0.1.0",
-        Description: UiTextCatalog.Shared.Get("plugin.patrol.desc"));
+    public PluginMetadata Metadata { get; }
 
     public static IReadOnlyList<Waypoint> DefaultSproutValleyRoute { get; } = new[]
     {
@@ -31,13 +26,31 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
         new Waypoint(-20.0, -35.0, "pass")
     };
 
-    public SproutValleyPatrolPlugin(IReadOnlyList<Waypoint>? route = null, double arrivalRadius = 3.0)
+    public SproutValleyPatrolPlugin(
+        IReadOnlyList<Waypoint>? route = null,
+        double arrivalRadius = 3.0,
+        int maxLaps = 0,
+        UiTextCatalog? texts = null)
     {
         _route = route ?? DefaultSproutValleyRoute;
-        _arrivalRadius = arrivalRadius;
+        _arrivalRadius = Math.Clamp(arrivalRadius, 0.5, 30.0);
+        _maxLaps = Math.Max(0, maxLaps);
         _graph = AzurScreens.BuildDefaultGraph();
         _tracker = new RouteTracker(_route);
         Validation = RouteValidator.Validate(_route);
+
+        var ui = texts ?? UiTextCatalog.Shared;
+        Metadata = new PluginMetadata(
+            Id: "azur.patrol.sprout-valley",
+            DisplayName: ui.Get("plugin.patrol.name"),
+            GameId: "AzurPromilia",
+            Version: "0.2.0",
+            Description: ui.Get("plugin.patrol.desc"),
+            ConfigSchema: new[]
+            {
+                new PluginConfigField("arrivalRadius", ui.Get("plugin.patrol.cfg.arrival_radius"), "number", "3.0"),
+                new PluginConfigField("maxLaps", ui.Get("plugin.patrol.cfg.max_laps"), "number", "0")
+            });
     }
 
     public void Reset()
@@ -53,6 +66,12 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
         {
             intent = new PluginActionIntent("InvalidRoute", Note: string.Join("; ", Validation.Errors));
             return new TaskStepResult(MadeProgress: false, StuckKey: "patrol_invalid_route");
+        }
+
+        if (_maxLaps > 0 && CompletedLaps >= _maxLaps)
+        {
+            intent = new PluginActionIntent("Complete", Note: UiTextCatalog.Shared.Get("status.patrol.laps_complete"));
+            return new TaskStepResult(MadeProgress: true, Completed: true);
         }
 
         if (!string.Equals(context.CurrentScreen, AzurScreens.World, StringComparison.Ordinal))
@@ -81,6 +100,11 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
             if (prevGoal == _route.Count - 1 && _tracker.CurrentGoalIndex == _route.Count - 1)
             {
                 CompletedLaps++;
+                if (_maxLaps > 0 && CompletedLaps >= _maxLaps)
+                {
+                    intent = new PluginActionIntent("Complete", Note: UiTextCatalog.Shared.Get("status.patrol.laps_complete"));
+                    return new TaskStepResult(MadeProgress: true, Completed: true);
+                }
                 _tracker = new RouteTracker(_route);
             }
             intent = new PluginActionIntent("WaypointReached", Note: $"wp_{prevGoal}");

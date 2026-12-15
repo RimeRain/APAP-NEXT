@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 namespace ApapNext.Core;
@@ -7,7 +7,8 @@ public sealed record PluginConfigField(
     string Key,
     string Label,
     string FieldType,
-    string DefaultValue);
+    string DefaultValue,
+    IReadOnlyList<string>? Options = null);
 
 public sealed record PluginMetadata(
     string Id,

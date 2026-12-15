@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using ApapNext.Core;
 
 namespace ApapNext.Desktop;
 
@@ -14,7 +16,9 @@ public sealed record AppConfig(
     string TemplatesDir = "",
     string ClientLocale = "zh-CN",
     string UiLocale = "zh-CN",
-    string ActiveWorkshopPackId = "builtin.sprout-valley");
+    string ActiveWorkshopPackId = "builtin.sprout-valley",
+    List<TaskQueueItem>? TaskQueue = null,
+    Dictionary<string, Dictionary<string, string>>? PluginSettings = null);
 
 public static class AppConfigStore
 {
@@ -22,15 +26,28 @@ public static class AppConfigStore
 
     public static AppConfig Load(string path)
     {
-        if (!File.Exists(path)) return new AppConfig();
-        try { return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts) ?? new AppConfig(); }
-        catch { return new AppConfig(); }
+        if (!File.Exists(path)) return WithDefaults(new AppConfig());
+        try { return WithDefaults(JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts) ?? new AppConfig()); }
+        catch { return WithDefaults(new AppConfig()); }
     }
 
     public static void Save(string path, AppConfig config)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, JsonSerializer.Serialize(config, JsonOpts));
+        File.WriteAllText(path, JsonSerializer.Serialize(WithDefaults(config), JsonOpts));
+    }
+
+    private static AppConfig WithDefaults(AppConfig cfg)
+    {
+        var queue = cfg.TaskQueue is { Count: > 0 }
+            ? cfg.TaskQueue
+            : new List<TaskQueueItem>
+            {
+                new("azur.daily.claim", true),
+                new("azur.patrol.sprout-valley", true)
+            };
+        var settings = cfg.PluginSettings ?? new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        return cfg with { TaskQueue = queue, PluginSettings = settings };
     }
 }

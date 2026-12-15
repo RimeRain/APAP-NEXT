@@ -35,9 +35,13 @@ public sealed class DesktopHost : IDisposable
     private PanicAndKeyWatchdog? _watchdog;
     private long _activeRunId;
     private string? _activePluginId;
-    private long _lastOcrFrameSeq = -1;
-    private string? _lastOcrText;
-    private string _lastScreen = AzurScreens.Unknown;
+    private long _lastOcrFrameSeq = -1;
+    private long _lastOcrTickMs;
+    private readonly object _stopGate = new();
+    private string? _lastOcrText;
+
+    private string _lastScreen = AzurScreens.Unknown;
+
     private string _lastIntent = "Idle";
 
     public AppConfig Config { get; private set; }
@@ -184,9 +188,11 @@ public sealed class DesktopHost : IDisposable
             _ =>
             {
                 var frame = _frameSlot.Latest;
-                if (frame is not null && frame.Sequence != _lastOcrFrameSeq && _ocr.IsReady)
+                var nowMs = Environment.TickCount64;
+                if (frame is not null && frame.Sequence != _lastOcrFrameSeq && _ocr.IsReady && nowMs - _lastOcrTickMs >= 600)
                 {
                     _lastOcrFrameSeq = frame.Sequence;
+                    _lastOcrTickMs = nowMs;
                     _lastOcrText = _ocr.ReadText(frame);
                 }
 
@@ -245,20 +251,25 @@ public sealed class DesktopHost : IDisposable
 
     public void Stop(string outcome = "Stopped")
     {
-        _runner.Stop();
-        _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
-        _executor = null;
-        _capturer?.Dispose();
-        _capturer = null;
-        _watchdog?.Dispose();
-        _watchdog = null;
-        _input?.ReleaseAllHeldInputs();
-        _input = null;
-
-        if (_activeRunId > 0)
+        lock (_stopGate)
         {
-            _history.RecordEnd(_activeRunId, outcome);
-            _activeRunId = 0;
+            _input?.ReleaseAllHeldInputs();
+            _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
+            _runner.Stop();
+            _executor = null;
+            _capturer?.Dispose();
+            _capturer = null;
+            _watchdog?.Dispose();
+            _watchdog = null;
+            _input?.ReleaseAllHeldInputs();
+            _input = null;
+            _lastIntent = outcome;
+
+            if (_activeRunId > 0)
+            {
+                _history.RecordEnd(_activeRunId, outcome);
+                _activeRunId = 0;
+            }
         }
     }
 
@@ -313,8 +324,10 @@ public sealed class DesktopHost : IDisposable
             state = _runner.State.ToString(),
             activePluginId = _activePluginId,
             frameSequence = _frameSlot.Sequence,
-            captureBackend = _capturer?.ActiveBackend.ToString() ?? "Idle",
-            currentScreen = _lastScreen,
+            captureBackend = _capturer?.ActiveBackend.ToString() ?? "Idle",
+
+            currentScreen = _lastScreen,
+
             lastIntent = _lastIntent,
             diagnosticsEnabled = _runner.Blackbox.Enabled,
             loadedTemplates = _templates.Count,

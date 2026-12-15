@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace ApapNext.Core;
@@ -86,10 +86,11 @@ public sealed class TemplateCatalog
                 frame.Width, frame.Height);
         }
 
-        return TemplateMatcher.FindBestMatch(
+        return (frame.Width >= 64 && frame.Height >= 64) ? OpenCvVision.MatchTemplate(frame, entry.Image, roi, threshold: thresholdOverride ?? entry.Threshold) : TemplateMatcher.FindBestMatch(
             frame,
             entry.Image,
             roi,
             threshold: thresholdOverride ?? entry.Threshold);
     }
 }
+

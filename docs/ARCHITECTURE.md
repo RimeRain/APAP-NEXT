@@ -1,4 +1,4 @@
-﻿# APAP-NEXT 架构边界与开发规范
+# APAP-NEXT 架构边界与开发规范
 
 > 本文档为 `D:\Code\APAP-Private\apap-next` 的工程护栏，与 `docs/INCEPTION_REPORT.md`（立项基线）和 `docs/ROADMAP.md`（进度账本）共同构成项目的 3 份核心文档。
 
@@ -36,10 +36,3 @@ Desktop (WPF + WebView2 桌面壳)
 - **语言与框架**：C# + WPF + WebView2 + React/TS/Vite，配置采用本地 JSON，运行历史采用 SQLite。
 - **目标框架**：统一由根目录 `Directory.Build.props` 控制（当前因本机为 `.NET 8.0.428 SDK` 设为 `net8.0` / `net8.0-windows`，升级 `.NET 10 SDK` 后改一行即可全仓切换）。
 - **测试运行**：`tests/Core.Tests` 使用 xUnit v3 进程内运行器，直接通过 `dotnet run --project tests/Core.Tests/Apap.Core.Tests.csproj` 执行，避免 `testhost` 跨进程权限冲突。
-
-## 4. 仓库隔离与 Star 保留发布规范
-
-- 日常开发全部在独立本地仓库 `D:\Code\APAP-Private\apap-next` 进行；现役 Python 生产版（`v91` 与 `_pub_sync`）保持只读维护，互不污染。
-- 当 C# 平台达到可替代生产版本（WP4/WP5 完成并通过实机验收）时，在原 GitHub 仓库 `xeKapw/AzurPromilia-AutoPilot` 执行以下切换以 100% 保留原有 Star、Fork、Issue 与仓库 URL：
-  1. 将原 Python 主线打标签并归档到 `legacy-v1` 分支；
-  2. 将 `apap-next` 作为新 `v2` / `main` 推送至原仓库并发布 v2.0 Release。

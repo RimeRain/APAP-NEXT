@@ -249,6 +249,10 @@ export function App() {
               <button onClick={() => { markDirty(); setRouteDraft(prev => prev.slice(0, -1)); }}>{t.map.undoLast}</button>
               <button onClick={() => { markDirty(); setRouteDraft(DEFAULT_WAYPOINTS); }}>{t.map.resetDefault}</button>
               <button
+                onClick={() => { routeDirtyRef.current = false; setRouteDirty(false); send({ action: 'planRoute', waypoints: routeDraft }); }}
+                style={{ background: '#0ea5e9', color: '#fff', border: 0, padding: '6px 12px', borderRadius: 6, cursor: 'pointer' }}
+              >{t.map.planRoute}</button>
+              <button
                 onClick={saveRoute}
                 style={{ background: '#10b981', color: '#fff', border: 0, padding: '6px 12px', borderRadius: 6, cursor: 'pointer' }}
               >{t.map.saveRoute}</button>

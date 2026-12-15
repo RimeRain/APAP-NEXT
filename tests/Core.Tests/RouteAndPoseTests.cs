@@ -90,4 +90,29 @@ public sealed class RouteAndPoseTests
         Assert.Equal(0, mask[0]);            // outer corner masked out
         Assert.Equal(255, mask[10 * 21 + 16]); // mid-ring active
     }
+
+    [Fact]
+    public void RouteTracker_PlanGroundRoute_DetoursAroundTerrainObstacle()
+    {
+        var w = SproutValleyMapProjection.GridWidth;
+        var h = SproutValleyMapProjection.GridHeight;
+        var cells = new TerrainKind[w * h];
+        System.Array.Fill(cells, TerrainKind.Ground);
+
+        // Place vertical water wall at gridX = 1105 (worldX = 5) from gridY = 1095..1105
+        for (var y = 1095; y <= 1105; y++)
+            cells[y * w + 1105] = TerrainKind.Water;
+
+        var terrain = new SproutValleyTerrainMap(w, h, cells);
+        var anchors = new List<Waypoint> { new(0, 0, "pass"), new(10, 0, "collect") };
+        var planned = RouteTracker.PlanGroundRoute(anchors, terrain);
+
+        Assert.True(planned.Count >= 3); // must detour around wall, not straight 2-point segment
+        Assert.Equal("collect", planned[^1].ActionTag);
+        foreach (var wp in planned)
+        {
+            var c = SproutValleyMapProjection.WorldToGrid(wp.X, wp.Y);
+            Assert.True(terrain.IsWalkable(c.X, c.Y));
+        }
+    }
 }

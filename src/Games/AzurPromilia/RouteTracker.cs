@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using ApapNext.Core;
 
@@ -173,5 +173,65 @@ public sealed class RouteTracker
         }
         return true;
     }
-}
 
+    /// <summary>
+    /// Plans a walkable ground route between world anchor waypoints using GridAStar and line-of-sight
+    /// path straightening over SproutValleyTerrainMap. Preserves anchor tags and keeps direct gap if unreachable.
+    /// </summary>
+    public static List<Waypoint> PlanGroundRoute(
+        IReadOnlyList<Waypoint> anchors,
+        SproutValleyTerrainMap terrain)
+    {
+        var output = new List<Waypoint>();
+        if (anchors.Count == 0)
+            return output;
+        if (anchors.Count == 1)
+        {
+            output.Add(anchors[0]);
+            return output;
+        }
+
+        output.Add(anchors[0]);
+        for (var i = 0; i < anchors.Count - 1; i++)
+        {
+            var startCell = SnapToWalkable(SproutValleyMapProjection.WorldToGrid(anchors[i].X, anchors[i].Y), terrain, 6);
+            var goalCell = SnapToWalkable(SproutValleyMapProjection.WorldToGrid(anchors[i + 1].X, anchors[i + 1].Y), terrain, 6);
+            var raw = GridAStar.FindPath(terrain.Width, terrain.Height, terrain.IsWalkable, startCell, goalCell);
+            if (raw is { Count: > 1 })
+            {
+                var straight = StraightenPath(raw, terrain.IsWalkable);
+                for (var k = 1; k < straight.Count; k++)
+                {
+                    var w = SproutValleyMapProjection.GridToWorld(straight[k].X, straight[k].Y);
+                    var tag = k == straight.Count - 1 ? anchors[i + 1].ActionTag : "pass";
+                    output.Add(new Waypoint(Math.Round(w.X, 1), Math.Round(w.Z, 1), tag));
+                }
+            }
+            else
+            {
+                output.Add(anchors[i + 1]);
+            }
+        }
+        return output;
+    }
+
+    private static GridCell SnapToWalkable(GridCell cell, SproutValleyTerrainMap terrain, int maxRadius)
+    {
+        if (terrain.IsWalkable(cell.X, cell.Y))
+            return cell;
+        for (var r = 1; r <= maxRadius; r++)
+        {
+            for (var dy = -r; dy <= r; dy++)
+            {
+                for (var dx = -r; dx <= r; dx++)
+                {
+                    var nx = Math.Clamp(cell.X + dx, 0, terrain.Width - 1);
+                    var ny = Math.Clamp(cell.Y + dy, 0, terrain.Height - 1);
+                    if (terrain.IsWalkable(nx, ny))
+                        return new GridCell(nx, ny);
+                }
+            }
+        }
+        return cell;
+    }
+}

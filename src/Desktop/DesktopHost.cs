@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -332,6 +332,16 @@ public sealed class DesktopHost : IDisposable
                 break;
             case "ClickClaim":
                 _executor.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
+                var claimFrame = _frameSlot.Latest;
+                if (claimFrame is not null)
+                {
+                    var m = _templates.Match("btn_claim_all", claimFrame, thresholdOverride: 0.78);
+                    if (m.Found && claimFrame.Width > 0 && claimFrame.Height > 0)
+                    {
+                        _executor.ExecuteClick(m.Center.X / (double)claimFrame.Width, m.Center.Y / (double)claimFrame.Height, Config.BackgroundInput);
+                        break;
+                    }
+                }
                 _executor.ExecuteClick(0.84, 0.88, Config.BackgroundInput);
                 break;
             default:
@@ -389,6 +399,15 @@ public sealed class DesktopHost : IDisposable
                 _activeRunId = 0;
             }
         }
+    }
+
+    public IReadOnlyList<Waypoint> PlanAndSaveRoute(IReadOnlyList<Waypoint> anchors)
+    {
+        var planned = TerrainMap is not null
+            ? RouteTracker.PlanGroundRoute(anchors, TerrainMap)
+            : anchors;
+        SaveRoute(planned);
+        return planned;
     }
 
     public void SaveRoute(IReadOnlyList<Waypoint> waypoints)

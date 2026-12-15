@@ -1,4 +1,5 @@
-using ApapNext.Core;
+using ApapNext.Core;
+
 using System;
 using System.IO;
 using System.Text.Json;
@@ -88,6 +89,11 @@ public partial class MainWindow : Window
                 case "exportDiagnostics":
                     _host.ExportDiagnostics();
                     break;
+                case "planRoute":
+                    var anchors = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
+                        doc.RootElement.GetProperty("waypoints").GetRawText());
+                    if (anchors is { Count: > 0 }) _host.PlanAndSaveRoute(anchors);
+                    break;
                 case "saveRoute":
                     var wps = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
                         doc.RootElement.GetProperty("waypoints").GetRawText());

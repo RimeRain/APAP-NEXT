@@ -39,6 +39,7 @@ export const zhCN = {
     hintSuffix: '）',
     undoLast: '撤销末点',
     resetDefault: '重置默认',
+    planRoute: '自动避障规划',
     saveRoute: '保存路线'
   },
   workshop: {

@@ -50,7 +50,7 @@ export function Numeric({ value, onChange, ...limits }: NumberProps) {
   const input = useRef<HTMLInputElement>(null)
   const id = useId()
   const valid = validNumber(value, limits)
-  const display = Number.isFinite(value) ? String(value) : ''
+  const display = Number.isFinite(value) ? String(Number(value.toFixed(6))) : ''
   useEffect(() => {
     if (input.current && !Object.is(input.current.valueAsNumber, value)) input.current.value = display
   }, [value, display])

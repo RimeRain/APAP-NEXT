@@ -133,7 +133,7 @@ internal sealed class ScreenRules : IDisposable
                 throw new InvalidDataException("vision.signature");
 
         foreach (var (key, rule) in Words)
-            if (string.IsNullOrWhiteSpace(key) || rule is null || !Areas.ContainsKey(rule.Area)
+            if (string.IsNullOrWhiteSpace(key) || rule is null || string.IsNullOrWhiteSpace(rule.Area) || !Areas.ContainsKey(rule.Area)
                 || rule.Positive is not { Length: > 0 } || Blanks(rule.Positive) || Blanks(rule.Negative))
                 throw new InvalidDataException("vision.words");
         if (Ocr != null && (!PackFiles.ValidName(Ocr.Detection) || !PackFiles.ValidName(Ocr.Recognition)
@@ -145,7 +145,7 @@ internal sealed class ScreenRules : IDisposable
     {
         foreach (var (name, rule) in pack.Shapes)
         {
-            if (string.IsNullOrWhiteSpace(name) || rule is null || !Areas.TryGetValue(rule.Area, out var area)
+            if (string.IsNullOrWhiteSpace(name) || rule is null || string.IsNullOrWhiteSpace(rule.Area) || !Areas.TryGetValue(rule.Area, out var area)
                 || rule.MinScore is <= 0 or > 1 || rule.HighlightFloor is < 0 or > 254)
                 throw new InvalidDataException("vision.shape");
             using var pattern = CreatePattern(rule, dir);

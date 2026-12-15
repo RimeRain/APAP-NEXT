@@ -55,9 +55,14 @@ public sealed class GameLibrary
     private static AtlasInfo ReadAtlas(string directory, string hash)
     {
         var data = JsonFile.Read<AtlasInfo>(Path.Combine(directory, "atlas.json"));
-        if (data.Id != MapId || data.Width is <= 0 or > 32768 || data.Height is <= 0 or > 32768
+        return ValidateAtlas(data) with { Revision = hash, HasImage = true };
+    }
+
+    private static AtlasInfo ValidateAtlas(AtlasInfo data)
+    {
+        if (data == null || data.Id != MapId || data.Width is <= 0 or > 32768 || data.Height is <= 0 or > 32768
             || data.MetersPerPixel <= 0 || string.IsNullOrWhiteSpace(data.Version)) throw new DataError("atlas.invalid");
-        return data with { Revision = hash, HasImage = true };
+        return data;
     }
 
     private void Inspect(PackManifest manifest, string directory)
@@ -126,10 +131,11 @@ public sealed class GameLibrary
                 var local = JsonFile.Read<LocalAtlas>(AtlasConfig);
                 string? path = PackFiles.ValidName(local.Image) ? Path.Combine(_atlasDirectory, local.Image) : null;
                 MapPath = File.Exists(path) ? path : null;
-                Atlas = local.Data with { HasImage = MapPath != null };
+                Atlas = ValidateAtlas(local.Data) with { HasImage = MapPath != null };
             }
             catch (Exception e) when (e is JsonException or DataError or IOException)
             {
+                MapPath = null;
                 _log.Add("atlas.invalid");
             }
         }

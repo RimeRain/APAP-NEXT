@@ -169,6 +169,11 @@
   "vision.words": "文字判断规则无效",
   "vision.hud": "缺少界面锚点配置",
   "vision.mapImage": "地图图像无法读取",
+  "vision.shape": "图形识别区域或匹配参数无效",
+  "vision.shapeSize": "图标模板为空或超出识别区域",
+  "vision.shapeFile": "图标模板缺失或文件格式无效",
+  "vision.shapeContrast": "图标模板只有一种灰度，无法定位",
+  "vision.strokes": "图形模板的线段或尺寸无效",
   "vision.template": "图标模板无效",
   "vision.model": "识别模型无法读取",
   "storage.invalidPath": "请选择工作台目录以外的位置"

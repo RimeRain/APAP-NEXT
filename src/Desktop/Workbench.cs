@@ -128,6 +128,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         string key = error switch
         {
             DataError issue => issue.Key,
+            InvalidDataException when error.Message.StartsWith("vision.", StringComparison.Ordinal) => error.Message,
             InvalidDataException => "pack.manifest",
             HttpRequestException => "error.network",
             UnauthorizedAccessException => "storage.access",

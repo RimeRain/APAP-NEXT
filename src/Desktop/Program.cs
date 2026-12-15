@@ -64,6 +64,16 @@ internal sealed partial class Shell : Window
     {
         _workspace = workspace;
         Title = T("app.title");
+        var logo = new DrawingGroup();
+        using (var draw = logo.Open())
+        {
+            var green = new SolidColorBrush(Color.FromRgb(18, 123, 92));
+            draw.DrawRoundedRectangle(green, null, new Rect(0, 0, 40, 40), 12, 12);
+            draw.DrawGeometry(Brushes.White, null, Geometry.Parse(
+                "M11,26.75 L18.6,10 A1.55,1.55 0 0 1 21.4,10 L28.95,26.75 C29.6,28.21 28,29.65 26.64,28.77 L20,24.56 13.32,28.77 C11.97,29.65 10.35,28.21 11,26.75 Z"));
+            draw.DrawGeometry(green, null, Geometry.Parse("M17.72,20.74 L20,15.54 22.28,20.74 20,19.42 Z"));
+        }
+        Icon = new DrawingImage(logo);
         Background = new SolidColorBrush(Color.FromRgb(244, 246, 245));
         MinWidth = Math.Min(1000, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(650, SystemParameters.WorkArea.Height);

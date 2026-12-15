@@ -33,11 +33,15 @@ declare global {
 
 type TabKey = 'run' | 'map' | 'workshop';
 
+const WORLD_MIN = -1100;
+const WORLD_SPAN = 2200;
+const worldToCanvas = (wx: number, wy: number, w: number, h: number) => ({ x: ((wx - WORLD_MIN) / WORLD_SPAN) * w, y: ((wy - WORLD_MIN) / WORLD_SPAN) * h });
+const canvasToWorld = (cx: number, cy: number, w: number, h: number) => ({ x: Math.round(WORLD_MIN + (cx / w) * WORLD_SPAN), y: Math.round(WORLD_MIN + (cy / h) * WORLD_SPAN) });
 const DEFAULT_WAYPOINTS: Waypoint[] = [
-  { X: 120, Y: 200, ActionTag: 'start' },
-  { X: 185, Y: 230, ActionTag: 'camp_east' },
-  { X: 240, Y: 170, ActionTag: 'hill_north' },
-  { X: 160, Y: 140, ActionTag: 'valley_return' }
+  { X: -120, Y: 40, ActionTag: 'pass' },
+  { X: -40, Y: 95, ActionTag: 'pass' },
+  { X: 45, Y: 60, ActionTag: 'pass' },
+  { X: -20, Y: -35, ActionTag: 'pass' }
 ];
 
 export function App() {
@@ -122,8 +126,9 @@ export function App() {
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       routeDraft.forEach((wp, i) => {
-        if (i === 0) ctx.moveTo(wp.X, wp.Y);
-        else ctx.lineTo(wp.X, wp.Y);
+        const pt = worldToCanvas(wp.X, wp.Y, canvas.width, canvas.height);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
       });
       ctx.stroke();
     }
@@ -131,11 +136,12 @@ export function App() {
     routeDraft.forEach((wp, i) => {
       ctx.fillStyle = i === 0 ? '#22c55e' : '#f59e0b';
       ctx.beginPath();
-      ctx.arc(wp.X, wp.Y, 6, 0, Math.PI * 2);
+      const pt = worldToCanvas(wp.X, wp.Y, canvas.width, canvas.height);
+      ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '11px system-ui';
-      ctx.fillText(`${i + 1}${wp.ActionTag ? `:${wp.ActionTag}` : ''}`, wp.X + 9, wp.Y + 4);
+      ctx.fillText(`${i + 1} (${wp.X},${wp.Y})`, pt.x + 9, pt.y + 4);
     });
   }, [tab, routeDraft]);
 
@@ -148,10 +154,9 @@ export function App() {
     const rect = e.currentTarget.getBoundingClientRect();
     const scaleX = e.currentTarget.width / rect.width;
     const scaleY = e.currentTarget.height / rect.height;
-    const x = Math.round((e.clientX - rect.left) * scaleX);
-    const y = Math.round((e.clientY - rect.top) * scaleY);
+    const world = canvasToWorld((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY, e.currentTarget.width, e.currentTarget.height);
     markDirty();
-    setRouteDraft(prev => [...prev, { X: x, Y: y, ActionTag: `wp_${prev.length + 1}` }]);
+    setRouteDraft(prev => [...prev, { X: world.x, Y: world.y, ActionTag: 'pass' }]);
   };
 
   const saveRoute = () => {

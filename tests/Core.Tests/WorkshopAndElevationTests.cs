@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using ApapNext.Core;
@@ -70,5 +70,19 @@ public sealed class WorkshopAndElevationTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
         }
     }
-}
 
+    [Fact]
+    public void WorkshopCatalog_RejectsPathTraversalAndSiblingPrefix()
+    {
+        Assert.False(WorkshopCatalog.IsSafePackId("../evil"));
+        Assert.False(WorkshopCatalog.IsSafePackId("a/b"));
+        Assert.False(WorkshopCatalog.IsSafePackId("a\\b"));
+        Assert.True(WorkshopCatalog.IsSafePackId("builtin.sprout-valley_v1"));
+
+        var baseDir = Path.Combine(AppContext.BaseDirectory, "ws_base");
+        var sibling = Path.Combine(AppContext.BaseDirectory, "ws_base2", "file.json");
+        var inside = Path.Combine(baseDir, "sub", "file.json");
+        Assert.False(WorkshopCatalog.IsSubPathOf(baseDir, sibling));
+        Assert.True(WorkshopCatalog.IsSubPathOf(baseDir, inside));
+    }
+}

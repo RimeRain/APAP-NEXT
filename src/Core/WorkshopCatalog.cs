@@ -136,7 +136,7 @@ public sealed class WorkshopCatalog
             manifest = TryReadManifestJson(Encoding.UTF8.GetString(ms.ToArray()));
         }
 
-        if (manifest is null || !IsCompatible(manifest))
+        if (manifest is null || !IsSafePackId(manifest.Id) || !IsCompatible(manifest))
             return new WorkshopOperationResult(false, "Incompatible or invalid manifest");
 
         var targetDir = Path.Combine(_subscribedDir, SanitizeId(manifest.Id));
@@ -156,7 +156,7 @@ public sealed class WorkshopCatalog
             if (!string.IsNullOrEmpty(prefix) && rel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 rel = rel[prefix.Length..];
             var outPath = Path.GetFullPath(Path.Combine(targetDir, rel));
-            if (!outPath.StartsWith(Path.GetFullPath(targetDir), StringComparison.OrdinalIgnoreCase))
+            if (!IsSubPathOf(targetDir, outPath))
                 continue;
             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
             entry.ExtractToFile(outPath, overwrite: true);
@@ -167,6 +167,7 @@ public sealed class WorkshopCatalog
 
     public WorkshopOperationResult CreateLocalOverride(string packId)
     {
+        if (!IsSafePackId(packId)) return new WorkshopOperationResult(false, "Invalid pack id", packId);
         var srcDir = ResolvePackDirectory(packId, preferOverride: false);
         if (srcDir is null)
             return new WorkshopOperationResult(false, "Pack not found", packId);
@@ -266,13 +267,31 @@ public sealed class WorkshopCatalog
         }
     }
 
+    public static bool IsSafePackId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id is "." or ".." || id.Contains("..", StringComparison.Ordinal))
+            return false;
+        foreach (var ch in id)
+        {
+            var ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                     (ch >= '0' && ch <= '9') || ch is '.' or '_' or '-';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    public static bool IsSubPathOf(string baseDir, string candidatePath)
+    {
+        var fullBase = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                       + Path.DirectorySeparatorChar;
+        var fullCandidate = Path.GetFullPath(candidatePath);
+        return fullCandidate.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string SanitizeId(string id)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var sb = new StringBuilder(id.Length);
-        foreach (var ch in id)
-            sb.Append(Array.IndexOf(invalid, ch) >= 0 ? '_' : ch);
-        return sb.ToString();
+        if (!IsSafePackId(id)) throw new ArgumentException("Invalid pack id", nameof(id));
+        return id;
     }
 
     private static void CopyDirectory(string src, string dst)

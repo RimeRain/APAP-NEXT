@@ -1,8 +1,9 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ApapNext.Core;
 using ApapNext.Games.AzurPromilia;
 using ApapNext.Plugins.DailyClaim;
@@ -13,19 +14,26 @@ namespace ApapNext.Desktop;
 
 public sealed class DesktopHost : IDisposable
 {
+    private static readonly Regex SafeLocaleRegex = new("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", RegexOptions.Compiled);
+
     private readonly string _dataDir;
     private readonly string _configPath;
     private readonly RunHistoryStore _history;
     private readonly FrameSlot _frameSlot = new();
     private readonly TaskRunner _runner = new();
+    private readonly RunEpochGuard _epochGuard = new();
+    private readonly CombatInterruptState _combatState;
+    private readonly MinimapPoseTracker _poseTracker = new();
+    private readonly FrameStabilityGate _stabilityGate = new();
     private readonly TemplateCatalog _templates = new();
     private readonly OcrLexicon _ocrLexicon = AzurOcrCatalog.CreateDefaultLexicon();
     private LocalOcrReader _ocr;
     private readonly ScreenClassifier _classifier = new();
     private readonly Dictionary<string, IPluginTask> _plugins;
+    private readonly object _stopGate = new();
 
     public WorkshopCatalog Workshop { get; }
-
+    public SproutValleyTerrainMap? TerrainMap { get; }
     public SproutValleyElevationMap? ElevationMap { get; }
 
     private WindowTarget? _window;
@@ -35,14 +43,15 @@ public sealed class DesktopHost : IDisposable
     private PanicAndKeyWatchdog? _watchdog;
     private long _activeRunId;
     private string? _activePluginId;
-    private long _lastOcrFrameSeq = -1;
-    private long _lastOcrTickMs;
-    private readonly object _stopGate = new();
+    private long _lastOcrFrameSeq = -1;
+    private long _lastOcrTickMs;
     private string? _lastOcrText;
-
     private string _lastScreen = AzurScreens.Unknown;
-
     private string _lastIntent = "Idle";
+    private double _playerX;
+    private double _playerY;
+    private double _playerHeadingRad;
+    private long _lastPoseTickMs;
 
     public AppConfig Config { get; private set; }
 
@@ -53,17 +62,20 @@ public sealed class DesktopHost : IDisposable
         Config = AppConfigStore.Load(_configPath);
         _runner.Blackbox.Enabled = Config.DiagnosticsEnabled;
         _history = new RunHistoryStore(Path.Combine(_dataDir, "history.db"));
+        _combatState = new CombatInterruptState(_epochGuard);
 
-        Workshop = new WorkshopCatalog(Path.Combine(ResolveAssetsRoot(), "workshop", "builtin"), Path.Combine(_dataDir, "workshop"));
-
-        ElevationMap = SproutValleyElevationMap.TryLoadFromFile(Path.Combine(ResolveAssetsRoot(), "maps", "sprout_valley_elevation.json"));
+        var assetsRoot = ResolveAssetsRoot();
+        Workshop = new WorkshopCatalog(Path.Combine(assetsRoot, "workshop", "builtin"), Path.Combine(_dataDir, "workshop"));
+        TerrainMap = SproutValleyTerrainMap.TryLoadFromPng(Path.Combine(assetsRoot, "maps", "nav2d_sprout_valley.png"));
+        ElevationMap = SproutValleyElevationMap.TryLoadFromFile(Path.Combine(assetsRoot, "maps", "sprout_valley_elevation.json"));
 
         _ocr = new LocalOcrReader(MapOcrLanguageTag(Config.ClientLocale));
         ApplyLocaleConfig();
         LoadTemplates();
         RegisterScreenRules();
 
-        IPluginTask[] list = { new SproutValleyPatrolPlugin(), new DailyClaimPlugin(_ocrLexicon) };
+        var initialRoute = LoadCurrentRoute();
+        IPluginTask[] list = { new SproutValleyPatrolPlugin(initialRoute), new DailyClaimPlugin(_ocrLexicon) };
         _plugins = list.ToDictionary(p => p.Metadata.Id, StringComparer.Ordinal);
     }
 
@@ -79,39 +91,48 @@ public sealed class DesktopHost : IDisposable
         return Path.Combine(AppContext.BaseDirectory, "assets");
     }
 
-    private static string MapOcrLanguageTag(string clientLocale) => clientLocale switch
+    private static string SanitizeLocale(string? locale) =>
+        !string.IsNullOrWhiteSpace(locale) && SafeLocaleRegex.IsMatch(locale.Trim())
+            ? locale.Trim()
+            : TemplateCatalog.DefaultLocale;
+
+    private static string MapOcrLanguageTag(string clientLocale) => SanitizeLocale(clientLocale) switch
     {
         "zh-CN" => "zh-Hans-CN",
         "zh-TW" => "zh-Hant-TW",
-        _ => string.IsNullOrWhiteSpace(clientLocale) ? "zh-Hans-CN" : clientLocale
+        var tag => tag
     };
 
     private void ApplyLocaleConfig()
     {
         var assetsRoot = ResolveAssetsRoot();
-        UiTextCatalog.Shared.ActiveLocale = Config.UiLocale;
-        _templates.ActiveLocale = Config.ClientLocale;
-        _ocrLexicon.ActiveLocale = Config.ClientLocale;
+        var uiLocale = SanitizeLocale(Config.UiLocale);
+        var clientLocale = SanitizeLocale(Config.ClientLocale);
 
-        var uiPath = Path.Combine(assetsRoot, "i18n", $"{Config.UiLocale}.json");
-        if (File.Exists(uiPath))
+        UiTextCatalog.Shared.ActiveLocale = uiLocale;
+        _templates.ActiveLocale = clientLocale;
+        _ocrLexicon.ActiveLocale = clientLocale;
+
+        var uiPath = Path.Combine(assetsRoot, "i18n", $"{uiLocale}.json");
+        if (WorkshopCatalog.IsSubPathOf(assetsRoot, uiPath) && File.Exists(uiPath))
         {
-            try { UiTextCatalog.Shared.LoadJson(Config.UiLocale, File.ReadAllText(uiPath)); } catch { }
+            try { UiTextCatalog.Shared.LoadJson(uiLocale, File.ReadAllText(uiPath)); } catch { }
         }
 
-        var ocrPath = Path.Combine(assetsRoot, "locales", Config.ClientLocale, "ocr.json");
-        if (File.Exists(ocrPath))
+        var ocrPath = Path.Combine(assetsRoot, "locales", clientLocale, "ocr.json");
+        if (WorkshopCatalog.IsSubPathOf(assetsRoot, ocrPath) && File.Exists(ocrPath))
         {
-            try { _ocrLexicon.LoadJson(File.ReadAllText(ocrPath), Config.ClientLocale); } catch { }
+            try { _ocrLexicon.LoadJson(File.ReadAllText(ocrPath), clientLocale); } catch { }
         }
     }
 
     private void LoadTemplates()
     {
+        var clientLocale = SanitizeLocale(Config.ClientLocale);
         var dir = !string.IsNullOrWhiteSpace(Config.TemplatesDir)
             ? Config.TemplatesDir
             : Path.Combine(ResolveAssetsRoot(), "templates");
-        TemplateAssetLoader.LoadDirectory(dir, _templates, Config.ClientLocale);
+        TemplateAssetLoader.LoadDirectory(dir, _templates, clientLocale);
     }
 
     private void RegisterScreenRules()
@@ -130,7 +151,6 @@ public sealed class DesktopHost : IDisposable
 
         _classifier.AddRule(AzurScreens.MainMenu, 35, (frame, text) =>
             _templates.Match("esc_menu_close_x", frame, thresholdOverride: 0.78).Found ||
-            _templates.Match("screen_menu", frame).Found ||
             ExclusiveTextMatcher.Matches(text, _ocrLexicon.GetTerms(AzurOcrCatalog.KeyMenuScreen)));
 
         _classifier.AddRule(AzurScreens.BigMap, 30, (frame, _) =>
@@ -140,8 +160,7 @@ public sealed class DesktopHost : IDisposable
         {
             if (_templates.Match("char_button", frame, thresholdOverride: 0.75).Found ||
                 _templates.Match("f_break_1080p", frame, thresholdOverride: 0.75).Found ||
-                _templates.Match("lockon_star", frame, thresholdOverride: 0.75).Found ||
-                _templates.Match("hud_minimap", frame).Found)
+                _templates.Match("lockon_star", frame, thresholdOverride: 0.75).Found)
                 return true;
             var hpRect = AzurHudLayout.PlayerHpBar.ToClientRect(frame.Width, frame.Height);
             return FrameMetrics.ComputeColorRatio(frame, hpRect, (b, g, r) => g > 110 && g > r + 15, strideStep: 2) > 0.03;
@@ -150,11 +169,15 @@ public sealed class DesktopHost : IDisposable
 
     public void UpdateConfig(AppConfig config)
     {
-        Config = config;
-        _runner.Blackbox.Enabled = config.DiagnosticsEnabled;
-        _ocr = new LocalOcrReader(MapOcrLanguageTag(config.ClientLocale));
+        Config = config with
+        {
+            ClientLocale = SanitizeLocale(config.ClientLocale),
+            UiLocale = SanitizeLocale(config.UiLocale)
+        };
+        _runner.Blackbox.Enabled = Config.DiagnosticsEnabled;
+        _ocr = new LocalOcrReader(MapOcrLanguageTag(Config.ClientLocale));
         ApplyLocaleConfig();
-        AppConfigStore.Save(_configPath, config);
+        AppConfigStore.Save(_configPath, Config);
         LoadTemplates();
     }
 
@@ -164,10 +187,21 @@ public sealed class DesktopHost : IDisposable
             return false;
 
         Stop("Restarted");
+        var runEpoch = _epochGuard.Advance();
         plugin.Reset();
+        _stabilityGate.Reset();
         _activePluginId = pluginId;
         _lastOcrFrameSeq = -1;
         _lastOcrText = null;
+        _lastPoseTickMs = Environment.TickCount64;
+
+        var route = LoadCurrentRoute();
+        if (route.Count > 0)
+        {
+            _playerX = route[0].X;
+            _playerY = route[0].Y;
+            _poseTracker.SetBigMapAnchor(_playerX, _playerY, _lastPoseTickMs);
+        }
 
         _window = new WindowTarget(Config.WindowTitle);
         if (!Config.BackgroundInput)
@@ -187,22 +221,64 @@ public sealed class DesktopHost : IDisposable
         _runner.Start(
             _ =>
             {
+                if (!_epochGuard.IsCurrent(runEpoch))
+                    return new TaskStepResult(MadeProgress: false, Completed: true);
+
                 var frame = _frameSlot.Latest;
                 var nowMs = Environment.TickCount64;
-                if (frame is not null && frame.Sequence != _lastOcrFrameSeq && _ocr.IsReady && nowMs - _lastOcrTickMs >= 600)
+                if (frame is not null)
                 {
-                    _lastOcrFrameSeq = frame.Sequence;
-                    _lastOcrTickMs = nowMs;
-                    _lastOcrText = _ocr.ReadText(frame);
+                    _stabilityGate.Observe(frame);
+                    if (frame.Sequence != _lastOcrFrameSeq && _ocr.IsReady && nowMs - _lastOcrTickMs >= 600)
+                    {
+                        _lastOcrFrameSeq = frame.Sequence;
+                        _lastOcrTickMs = nowMs;
+                        _lastOcrText = _ocr.ReadText(frame);
+                    }
                 }
 
                 var screen = _classifier.Classify(frame, _lastOcrText, fallbackScreen: AzurScreens.Unknown);
                 _lastScreen = screen;
-                var ctx = new PluginTickContext(frame, screen, ObservedText: _lastOcrText);
+
+                if (frame is not null && string.Equals(screen, AzurScreens.World, StringComparison.Ordinal))
+                {
+                    var hud = CombatSignals.ReadSnapshot(frame);
+                    if (hud.LikelyInCombat)
+                    {
+                        if (!_combatState.InCombat)
+                        {
+                            _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
+                            _combatState.EnterCombat(0, _playerX, _playerY, 0);
+                            runEpoch = _combatState.CombatEpoch;
+                        }
+                        var combatDecision = CombatPolicy.Decide(new CombatSnapshot(
+                            InCombat: true,
+                            SettlementVisible: false,
+                            DodgePromptVisible: hud.LowHealth,
+                            SynergyPromptVisible: false,
+                            ActiveSlot: 0,
+                            ActiveSkillReady: true,
+                            ActiveUltimateReady: false));
+                        _lastIntent = $"Combat:{combatDecision.Action}";
+                        _runner.Blackbox.Record("Combat", _lastIntent);
+                        DispatchCombat(combatDecision);
+                        return new TaskStepResult(MadeProgress: true);
+                    }
+                    else if (_combatState.InCombat)
+                    {
+                        if (_combatState.TryExitCombat(runEpoch, _playerX, _playerY, 40.0, out bool _))
+                            runEpoch = _epochGuard.Current;
+                    }
+                }
+
+                var ctx = new PluginTickContext(frame, screen, _lastOcrText, _playerX, _playerY, _playerHeadingRad);
                 var result = plugin.EvaluateStep(ctx, out var intent);
                 _lastIntent = $"{intent.Kind}:{intent.TargetScreen ?? intent.Note ?? ""}";
                 _runner.Blackbox.Record("Intent", $"{screen} -> {_lastIntent}");
-                DispatchIntent(intent);
+
+                if (_epochGuard.IsCurrent(runEpoch))
+                    DispatchIntent(intent, nowMs);
+
                 return result;
             },
             (level, stuckKey) =>
@@ -216,7 +292,20 @@ public sealed class DesktopHost : IDisposable
         return true;
     }
 
-    private void DispatchIntent(PluginActionIntent intent)
+    private void DispatchCombat(CombatDecision decision)
+    {
+        if (_executor is null) return;
+        switch (decision.Action)
+        {
+            case CombatActionKind.Dodge: _executor.ExecuteKeyTap(0x10, Config.BackgroundInput); break;
+            case CombatActionKind.CastSkill: _executor.ExecuteKeyTap(0x45, Config.BackgroundInput); break;
+            case CombatActionKind.CastUltimate: _executor.ExecuteKeyTap(0x51, Config.BackgroundInput); break;
+            case CombatActionKind.NormalAttack: _executor.ExecuteClick(0.5, 0.5, Config.BackgroundInput); break;
+            case CombatActionKind.DismissSettlement: _executor.ExecuteKeyTap(AzurActionBindings.KeyEscape, Config.BackgroundInput); break;
+        }
+    }
+
+    private void DispatchIntent(PluginActionIntent intent, long nowMs)
     {
         if (_executor is null) return;
         switch (intent.Kind)
@@ -233,7 +322,9 @@ public sealed class DesktopHost : IDisposable
                 }
                 break;
             case "SteerMove":
-                _executor.ApplySteering(intent.TurnDeltaRad ?? 0.0, intent.MoveForward, AzurActionBindings.KeyW, Config.BackgroundInput);
+                var turn = intent.TurnDeltaRad ?? 0.0;
+                _executor.ApplySteering(turn, intent.MoveForward, AzurActionBindings.KeyW, Config.BackgroundInput);
+                UpdateDeadReckoningPose(turn, intent.MoveForward, nowMs);
                 break;
             case "SoftDismiss":
                 _executor.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
@@ -249,10 +340,37 @@ public sealed class DesktopHost : IDisposable
         }
     }
 
+    private void UpdateDeadReckoningPose(double turnDeltaRad, bool moveForward, long nowMs)
+    {
+        var dtSec = Math.Clamp((nowMs - _lastPoseTickMs) / 1000.0, 0.01, 0.5);
+        _lastPoseTickMs = nowMs;
+        _playerHeadingRad = MinimapSteering.WrapAngle(_playerHeadingRad + Math.Clamp(turnDeltaRad, -0.35, 0.35));
+        if (!moveForward) return;
+
+        var stepMeters = 5.5 * dtSec;
+        var nextX = _playerX + Math.Cos(_playerHeadingRad) * stepMeters;
+        var nextY = _playerY + Math.Sin(_playerHeadingRad) * stepMeters;
+
+        if (TerrainMap is not null)
+        {
+            var cell = SproutValleyMapProjection.WorldToGrid(nextX, nextY);
+            if (!TerrainMap.IsWalkable(cell.X, cell.Y))
+                return;
+        }
+
+        var obs = _poseTracker.Update(new PoseObservation(nextX, nextY, 0.85, nowMs));
+        if (obs.Accepted)
+        {
+            _playerX = obs.WorldX;
+            _playerY = obs.WorldZ;
+        }
+    }
+
     public void Stop(string outcome = "Stopped")
     {
         lock (_stopGate)
         {
+            _epochGuard.Advance();
             _input?.ReleaseAllHeldInputs();
             _executor?.StopMovement(AzurActionBindings.KeyW, Config.BackgroundInput);
             _runner.Stop();
@@ -311,6 +429,9 @@ public sealed class DesktopHost : IDisposable
             frameSequence = _frameSlot.Sequence,
             loadedTemplates = _templates.Count,
             ocrReady = _ocr.IsReady,
+            terrainLoaded = TerrainMap is not null,
+            currentScreen = _lastScreen,
+            lastIntent = _lastIntent,
             entries = _runner.Blackbox.Snapshot()
         };
         File.WriteAllText(path, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
@@ -325,9 +446,7 @@ public sealed class DesktopHost : IDisposable
             activePluginId = _activePluginId,
             frameSequence = _frameSlot.Sequence,
             captureBackend = _capturer?.ActiveBackend.ToString() ?? "Idle",
-
             currentScreen = _lastScreen,
-
             lastIntent = _lastIntent,
             diagnosticsEnabled = _runner.Blackbox.Enabled,
             loadedTemplates = _templates.Count,
@@ -345,6 +464,4 @@ public sealed class DesktopHost : IDisposable
 
     public void Dispose() => Stop("AppClosed");
 }
-
-
 

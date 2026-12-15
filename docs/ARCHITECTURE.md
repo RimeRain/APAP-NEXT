@@ -1,6 +1,6 @@
 # APAP-NEXT 架构边界与开发规范
 
-> 本文档为 `D:\Code\APAP-Private\apap-next` 的工程护栏，与 `docs/INCEPTION_REPORT.md`（立项基线）和 `docs/ROADMAP.md`（进度账本）共同构成项目的 3 份核心文档。
+> 本文档为 本仓库 的工程护栏，与 `docs/INCEPTION_REPORT.md`（立项基线）和 `docs/ROADMAP.md`（进度账本）共同构成项目的 3 份核心文档。
 
 ## 1. 四层单向依赖边界（不可突破）
 

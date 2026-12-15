@@ -13,7 +13,8 @@ public sealed record AppConfig(
     string SelectedPluginId = "azur.patrol.sprout-valley",
     string TemplatesDir = "",
     string ClientLocale = "zh-CN",
-    string UiLocale = "zh-CN");
+    string UiLocale = "zh-CN",
+    string ActiveWorkshopPackId = "builtin.sprout-valley");
 
 public static class AppConfigStore
 {

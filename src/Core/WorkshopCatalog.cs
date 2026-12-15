@@ -201,6 +201,41 @@ public sealed class WorkshopCatalog
         return new WorkshopOperationResult(true, "Exported", packId);
     }
 
+
+    public bool TryLoadPackRoute(string packId, out List<Waypoint> waypoints)
+    {
+        waypoints = new List<Waypoint>();
+        if (!IsSafePackId(packId))
+            return false;
+
+        var dir = ResolvePackDirectory(packId, preferOverride: true);
+        if (dir is null)
+            return false;
+
+        string[] candidates =
+        {
+            Path.Combine(dir, "route.json"),
+            Path.Combine(dir, "routes", "sprout_valley.json")
+        };
+
+        foreach (var path in candidates)
+        {
+            if (!IsSubPathOf(dir, path) || !File.Exists(path))
+                continue;
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<Waypoint>>(File.ReadAllText(path));
+                if (parsed is { Count: > 0 })
+                {
+                    waypoints = parsed;
+                    return true;
+                }
+            }
+            catch { }
+        }
+        return false;
+    }
+
     private string? ResolvePackDirectory(string packId, bool preferOverride)
     {
         var safe = SanitizeId(packId);

@@ -1,0 +1,22 @@
+[
+  {
+    "X": -120.0,
+    "Y": 40.0,
+    "ActionTag": "pass"
+  },
+  {
+    "X": -40.0,
+    "Y": 95.0,
+    "ActionTag": "pass"
+  },
+  {
+    "X": 45.0,
+    "Y": 60.0,
+    "ActionTag": "pass"
+  },
+  {
+    "X": -20.0,
+    "Y": -35.0,
+    "ActionTag": "pass"
+  }
+]

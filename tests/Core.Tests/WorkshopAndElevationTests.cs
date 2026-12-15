@@ -85,4 +85,36 @@ public sealed class WorkshopAndElevationTests
         Assert.False(WorkshopCatalog.IsSubPathOf(baseDir, sibling));
         Assert.True(WorkshopCatalog.IsSubPathOf(baseDir, inside));
     }
+
+    [Fact]
+    public void WorkshopCatalog_LoadsRouteWithOverridePrecedence()
+    {
+        var tmp = Path.Combine(AppContext.BaseDirectory, "apap_ws_route_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var builtin = Path.Combine(tmp, "builtin", "demo");
+            var dataWs = Path.Combine(tmp, "data_ws");
+            Directory.CreateDirectory(builtin);
+            File.WriteAllText(Path.Combine(builtin, "manifest.json"), "{\"id\":\"demo.pack\",\"name\":\"Demo\",\"version\":\"1.0.0\"}");
+            File.WriteAllText(Path.Combine(builtin, "route.json"), "[{\"X\":10,\"Y\":20,\"ActionTag\":\"pass\"}]");
+
+            var catalog = new WorkshopCatalog(Path.Combine(tmp, "builtin"), dataWs);
+            Assert.True(catalog.TryLoadPackRoute("demo.pack", out var baseRoute));
+            Assert.Equal(10, baseRoute[0].X);
+
+            Assert.True(catalog.CreateLocalOverride("demo.pack").Ok);
+            File.WriteAllText(Path.Combine(dataWs, "overrides", "demo.pack", "route.json"), "[{\"X\":77,\"Y\":88,\"ActionTag\":\"collect\"}]");
+
+            Assert.True(catalog.TryLoadPackRoute("demo.pack", out var overrideRoute));
+            Assert.Equal(77, overrideRoute[0].X);
+
+            Assert.True(catalog.RevertLocalOverride("demo.pack").Ok);
+            Assert.True(catalog.TryLoadPackRoute("demo.pack", out var revertedRoute));
+            Assert.Equal(10, revertedRoute[0].X);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
+        }
+    }
 }

@@ -21,6 +21,7 @@ interface HostStatus {
   plugins: PluginMeta[];
   history: HistoryRow[];
   waypoints?: Waypoint[];
+  activeWorkshopPackId?: string;
   workshopPacks?: WorkshopPack[];
   config?: AppConfigModel;
 }
@@ -304,6 +305,7 @@ export function App() {
                     ) : (
                       <button onClick={() => send({ action: 'createLocalOverride', packId: pack.Id })}>{t.workshop.createOverride}</button>
                     )}
+                    <button onClick={() => send({ action: 'activateWorkshopPack', packId: pack.Id })} style={{ background: status.activeWorkshopPackId === pack.Id ? '#10b981' : '#3b82f6', color: '#fff', border: 0, padding: '4px 10px', borderRadius: 4, cursor: 'pointer' }}>{status.activeWorkshopPackId === pack.Id ? t.workshop.activePack : t.workshop.activatePack}</button>
                     <button onClick={() => send({ action: 'exportWorkshopPack', packId: pack.Id })}>{t.workshop.exportZip}</button>
                   </td>
                 </tr>

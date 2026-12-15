@@ -89,11 +89,16 @@ public partial class MainWindow : Window
                 case "exportDiagnostics":
                     _host.ExportDiagnostics();
                     break;
-                case "planRoute":
-                    var anchors = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
-                        doc.RootElement.GetProperty("waypoints").GetRawText());
-                    if (anchors is { Count: > 0 }) _host.PlanAndSaveRoute(anchors);
-                    break;
+                case "planRoute":
+
+                    var anchors = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
+
+                        doc.RootElement.GetProperty("waypoints").GetRawText());
+
+                    if (anchors is { Count: > 0 }) _host.PlanAndSaveRoute(anchors);
+
+                    break;
+
                 case "saveRoute":
                     var wps = JsonSerializer.Deserialize<System.Collections.Generic.List<ApapNext.Core.Waypoint>>(
                         doc.RootElement.GetProperty("waypoints").GetRawText());
@@ -111,6 +116,9 @@ public partial class MainWindow : Window
                 case "createLocalOverride":
                     _host.Workshop.CreateLocalOverride(doc.RootElement.GetProperty("packId").GetString() ?? "");
                     break;
+                case "activateWorkshopPack":
+                    _host.ActivateWorkshopPack(doc.RootElement.GetProperty("packId").GetString() ?? "");
+                    break;
                 case "revertLocalOverride":
                     _host.Workshop.RevertLocalOverride(doc.RootElement.GetProperty("packId").GetString() ?? "");
                     break;

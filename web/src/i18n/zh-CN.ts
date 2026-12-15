@@ -56,6 +56,8 @@ export const zhCN = {
     builtinPackName: '芽芽谷基础巡航包',
     createOverride: '创建本地覆盖',
     revertOverride: '还原基线',
+    activatePack: '启用路线',
+    activePack: '已启用',
     exportZip: '导出 ZIP'
   }
 } as const;

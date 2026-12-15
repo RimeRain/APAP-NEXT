@@ -410,6 +410,16 @@ public sealed class DesktopHost : IDisposable
         return planned;
     }
 
+    public bool ActivateWorkshopPack(string packId)
+    {
+        if (!Workshop.TryLoadPackRoute(packId, out var waypoints))
+            return false;
+        Config = Config with { ActiveWorkshopPackId = packId };
+        AppConfigStore.Save(_configPath, Config);
+        SaveRoute(waypoints);
+        return true;
+    }
+
     public void SaveRoute(IReadOnlyList<Waypoint> waypoints)
     {
         var routePath = Path.Combine(_dataDir, "routes", "sprout_valley.json");
@@ -476,6 +486,7 @@ public sealed class DesktopHost : IDisposable
             plugins = _plugins.Values.Select(p => p.Metadata).ToArray(),
             history = _history.GetRecent(10),
             waypoints = LoadCurrentRoute(),
+            activeWorkshopPackId = Config.ActiveWorkshopPackId,
             workshopPacks = Workshop.ListPacks()
         };
         return JsonSerializer.Serialize(payload);

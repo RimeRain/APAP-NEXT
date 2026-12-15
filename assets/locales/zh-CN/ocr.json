@@ -1,0 +1,32 @@
+{
+  "locale": "zh-CN",
+  "terms": {
+    "popup_close": [
+      "确认",
+      "关闭",
+      "提示"
+    ],
+    "mail_screen": [
+      "邮件",
+      "一键领取"
+    ],
+    "daily_screen": [
+      "每日",
+      "活跃度"
+    ],
+    "menu_screen": [
+      "菜单",
+      "设置"
+    ],
+    "claim_include": [
+      "一键领取",
+      "领取"
+    ],
+    "claim_exclude": [
+      "已领取",
+      "不可领取",
+      "无奖励",
+      "全部领取完毕"
+    ]
+  }
+}

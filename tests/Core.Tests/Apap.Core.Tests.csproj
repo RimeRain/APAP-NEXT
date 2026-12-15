@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(ApapBaseTfm)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20241108" />
+    <PackageReference Include="xunit.v3" Version="1.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Core\Apap.Core.csproj" />
+    <ProjectReference Include="..\..\src\Games\AzurPromilia\Apap.Games.AzurPromilia.csproj" />
+    <ProjectReference Include="..\..\src\Plugins\Patrol\Apap.Plugins.Patrol.csproj" />
+    <ProjectReference Include="..\..\src\Plugins\DailyClaim\Apap.Plugins.DailyClaim.csproj" />
+  </ItemGroup>
+</Project>

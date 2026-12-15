@@ -1,0 +1,8 @@
+{
+  "plugin.patrol.name": "芽芽谷地面巡航",
+  "plugin.patrol.desc": "基于小地图转向与页面导航的芽芽谷循环巡航",
+  "plugin.daily.name": "日常与邮件领取",
+  "plugin.daily.desc": "通过页面导航与排他文本匹配领取邮件及每日奖励",
+  "status.daily.complete": "日常目标已全部领取",
+  "status.patrol.unknown_screen": "当前页面未识别，等待自愈切换"
+}

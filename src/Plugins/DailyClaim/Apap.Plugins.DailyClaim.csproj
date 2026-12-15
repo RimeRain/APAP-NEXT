@@ -1,0 +1,11 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(ApapBaseTfm)</TargetFramework>
+    <RootNamespace>Apap.Plugins.DailyClaim</RootNamespace>
+    <AssemblyName>Apap.Plugins.DailyClaim</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Apap.Core.csproj" />
+    <ProjectReference Include="..\..\Games\AzurPromilia\Apap.Games.AzurPromilia.csproj" />
+  </ItemGroup>
+</Project>

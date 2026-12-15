@@ -1,0 +1,8 @@
+﻿{
+  "templates": [
+    { "id": "esc_menu_close_x", "file": "esc_menu_close_x.png", "threshold": 0.85, "screen": "MainMenu" },
+    { "id": "char_button", "file": "char_button-1.png", "threshold": 0.85, "screen": "World" },
+    { "id": "f_break_1080p", "file": "f_break_1080p.png", "threshold": 0.82, "screen": "World" },
+    { "id": "lockon_star", "file": "lockon_star_tpl.png", "threshold": 0.80, "screen": "World" }
+  ]
+}

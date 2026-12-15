@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(ApapWinTfm)</TargetFramework>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.10.0.20241108" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Apap.Core.csproj" />
+    <ProjectReference Include="..\Windows\Apap.Windows.csproj" />
+    <ProjectReference Include="..\Games\AzurPromilia\Apap.Games.AzurPromilia.csproj" />
+    <ProjectReference Include="..\Plugins\Patrol\Apap.Plugins.Patrol.csproj" />
+    <ProjectReference Include="..\Plugins\DailyClaim\Apap.Plugins.DailyClaim.csproj" />
+  </ItemGroup>
+</Project>
+

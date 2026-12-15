@@ -1,0 +1,14 @@
+﻿bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+web/node_modules/
+web/dist/
+artifacts/
+
+publish/
+debug.log
+data/
+_test_ws_*/

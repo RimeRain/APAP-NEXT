@@ -1,0 +1,10 @@
+{
+  "id": "builtin.sprout-valley",
+  "name": "芽芽谷基础巡航包",
+  "version": "0.1.0",
+  "author": "APAP-NEXT",
+  "contentType": "route",
+  "gameId": "AzurPromilia",
+  "minHostVersion": "0.1.0",
+  "mapId": "sprout_valley"
+}

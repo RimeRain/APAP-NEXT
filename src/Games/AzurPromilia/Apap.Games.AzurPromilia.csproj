@@ -1,0 +1,10 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(ApapBaseTfm)</TargetFramework>
+    <RootNamespace>Apap.Games.AzurPromilia</RootNamespace>
+    <AssemblyName>Apap.Games.AzurPromilia</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Core\Apap.Core.csproj" />
+  </ItemGroup>
+</Project>

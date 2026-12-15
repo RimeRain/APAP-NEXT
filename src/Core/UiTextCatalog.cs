@@ -70,6 +70,13 @@ public sealed class UiTextCatalog
         cat.Set(DefaultLocale, "plugin.daily.desc", "通过页面导航与排他文本匹配领取邮件及每日奖励");
         cat.Set(DefaultLocale, "status.daily.complete", "日常目标已全部领取");
         cat.Set(DefaultLocale, "status.patrol.unknown_screen", "当前页面未识别，等待自愈切换");
+        cat.Set(DefaultLocale, "app.startup_exception", "APAP-NEXT 启动异常");
+        cat.Set(DefaultLocale, "app.startup_failed", "APAP-NEXT 启动失败");
+        cat.Set(DefaultLocale, "app.webview2_init_failed", "WebView2 初始化失败");
+        cat.Set(DefaultLocale, "app.fallback_title", "APAP-NEXT 控制台");
+        cat.Set(DefaultLocale, "app.fallback_refresh", "刷新");
+        cat.Set(DefaultLocale, "app.fallback_stop", "急停 (F12)");
+        cat.Set(DefaultLocale, "app.fallback_start", "启动");
         return cat;
     }
 }

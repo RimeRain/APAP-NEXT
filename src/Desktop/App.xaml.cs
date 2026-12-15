@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -26,7 +26,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, ex) =>
         {
             Log($"DispatcherUnhandledException: {ex.Exception}");
-            MessageBox.Show(ex.Exception.ToString(), "APAP-NEXT 启动异常");
+            MessageBox.Show(ex.Exception.ToString(), UiTextCatalog.Shared.Get("app.startup_exception"));
         };
 
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
@@ -66,7 +66,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log($"OnStartup exception: {ex}");
-            MessageBox.Show(ex.ToString(), "APAP-NEXT 启动失败");
+            MessageBox.Show(ex.ToString(), UiTextCatalog.Shared.Get("app.startup_failed"));
             Shutdown(1);
         }
     }

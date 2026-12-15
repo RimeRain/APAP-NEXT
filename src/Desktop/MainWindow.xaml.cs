@@ -1,3 +1,4 @@
+using ApapNext.Core;
 using System;
 using System.IO;
 using System.Text.Json;
@@ -39,7 +40,8 @@ public partial class MainWindow : Window
             await ConsoleWebView.EnsureCoreWebView2Async(env);
             ConsoleWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
 
-            var localDist = Path.Combine(AppContext.BaseDirectory, "web", "dist");
+            var localDist = Path.Combine(AppContext.BaseDirectory, "web", "dist");
+
             var distDir = Directory.Exists(localDist) ? localDist : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "web", "dist"));
             var distIndex = Path.Combine(distDir, "index.html");
             if (File.Exists(distIndex))
@@ -54,13 +56,13 @@ public partial class MainWindow : Window
             else
             {
                 Log("Dist not found; using fallback HTML");
-                ConsoleWebView.NavigateToString(FallbackConsoleHtml);
+                ConsoleWebView.NavigateToString(BuildFallbackConsoleHtml());
             }
         }
         catch (Exception ex)
         {
             Log($"WebView2 OnLoaded failed: {ex}");
-            MessageBox.Show($"WebView2 初始化失败:\n{ex.Message}", "APAP-NEXT", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show($"{UiTextCatalog.Shared.Get("app.webview2_init_failed")}:\n{ex.Message}", "APAP-NEXT", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -119,31 +121,45 @@ public partial class MainWindow : Window
         }
     }
 
-    private const string FallbackConsoleHtml = """
-<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>APAP-NEXT</title>
+    private static string BuildFallbackConsoleHtml()
+    {
+        var title = System.Net.WebUtility.HtmlEncode(UiTextCatalog.Shared.Get("app.fallback_title"));
+        var refresh = System.Net.WebUtility.HtmlEncode(UiTextCatalog.Shared.Get("app.fallback_refresh"));
+        var stop = System.Net.WebUtility.HtmlEncode(UiTextCatalog.Shared.Get("app.fallback_stop"));
+        var start = System.Net.WebUtility.HtmlEncode(UiTextCatalog.Shared.Get("app.fallback_start"));
+        return $@"<!doctype html>
+<html lang=""zh-CN"">
+<head><meta charset=""utf-8""><title>{title}</title>
 <style>
-body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}
-.row{display:flex;gap:12px;align-items:center;margin-bottom:16px}
-.card{background:#1e293b;border-radius:10px;padding:16px;margin-bottom:12px}
-button{background:#3b82f6;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
-button.stop{background:#ef4444}
+body{{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:24px}}
+.row{{display:flex;gap:12px;align-items:center;margin-bottom:16px}}
+.card{{background:#1e293b;border-radius:10px;padding:16px;margin-bottom:12px}}
+button{{background:#3b82f6;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}}
+button.stop{{background:#ef4444}}
 </style></head>
 <body>
-<h2>APAP-NEXT 控制台</h2>
-<div class="row"><span id="st">状态: Idle</span><button onclick="send({action:'getStatus'})">刷新</button><button class="stop" onclick="send({action:'stop'})">急停 (F12)</button></div>
-<div id="plugins"></div>
+<h2>{title}</h2>
+<div class=""row""><span id=""st"">Idle</span><button onclick=""send({{action:'getStatus'}})"">{refresh}</button><button class=""stop"" onclick=""send({{action:'stop'}})"">{stop}</button></div>
+<div id=""plugins""></div>
 <script>
-function send(m){window.chrome?.webview?.postMessage(JSON.stringify(m));}
-window.chrome?.webview?.addEventListener('message',e=>{
+const START_LABEL = '{start}';
+function send(m){{window.chrome?.webview?.postMessage(JSON.stringify(m));}}
+window.chrome?.webview?.addEventListener('message',e=>{{
   const d=typeof e.data==='string'?JSON.parse(e.data):e.data;
-  document.getElementById('st').textContent=`状态: ${d.state} | 帧序号: ${d.frameSequence}`;
-  document.getElementById('plugins').innerHTML=(d.plugins||[]).map(p=>`<div class="card"><b>${p.DisplayName}</b><p>${p.Description}</p><button onclick="send({action:'startPlugin',pluginId:'${p.Id}'})">启动</button></div>`).join('');
-});
-send({action:'getStatus'});
+  document.getElementById('st').textContent=`${{d.state}} | #${{d.frameSequence}}`;
+  const box=document.getElementById('plugins');
+  box.textContent='';
+  (d.plugins||[]).forEach(p=>{{
+    const card=document.createElement('div'); card.className='card';
+    const b=document.createElement('b'); b.textContent=p.DisplayName;
+    const desc=document.createElement('p'); desc.textContent=p.Description;
+    const btn=document.createElement('button'); btn.textContent=START_LABEL;
+    btn.onclick=()=>send({{action:'startPlugin',pluginId:p.Id}});
+    card.append(b,desc,btn); box.appendChild(card);
+  }});
+}});
+send({{action:'getStatus'}});
 </script>
-</body></html>
-""";
+</body></html>";
+    }
 }
-

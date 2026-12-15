@@ -1,0 +1,199 @@
+using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Win32;
+
+namespace Apap.Desktop;
+
+internal sealed partial class Shell
+{
+    private const string Host = "next.local";
+    private const string Origin = "https://" + Host + "/";
+    private WebView2? _web;
+    private bool _ready;
+    private bool _visible = true;
+    private bool _publisher;
+
+    private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
+
+    private async Task OpenWeb()
+    {
+        _ready = false;
+        _web?.Dispose();
+        try
+        {
+            string root = Path.Combine(AppContext.BaseDirectory, "web");
+            if (!File.Exists(Path.Combine(root, "index.html"))) throw new FileNotFoundException();
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(_workspace.Root, "WebView2"),
+                new CoreWebView2EnvironmentOptions("--disk-cache-size=67108864"));
+            if (_closing.IsCancellationRequested) return;
+            var browser = _web = new WebView2 { AllowExternalDrop = false };
+            Content = browser;
+            await browser.EnsureCoreWebView2Async(environment);
+            if (browser != _web || _closing.IsCancellationRequested) return;
+            var core = browser.CoreWebView2;
+            var settings = core.Settings;
+            settings.AreHostObjectsAllowed = false;
+            settings.AreDefaultContextMenusEnabled = false;
+            settings.AreDevToolsEnabled = false;
+            settings.IsStatusBarEnabled = false;
+            settings.IsZoomControlEnabled = false;
+            settings.IsWebMessageEnabled = true;
+            core.SetVirtualHostNameToFolderMapping(Host, root, CoreWebView2HostResourceAccessKind.Deny);
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += Serve;
+            core.NavigationStarting += (_, e) => e.Cancel = !Trusted(e.Uri);
+            core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.ProcessFailed += (_, e) =>
+            {
+                if (e.ProcessFailedKind is CoreWebView2ProcessFailedKind.BrowserProcessExited or
+                    CoreWebView2ProcessFailedKind.RenderProcessExited) ShowProblem(T("app.webview"));
+            };
+            core.WebMessageReceived += Receive;
+            core.NavigationCompleted += (_, e) =>
+            {
+                _ready = e.IsSuccess;
+                if (!_ready) ShowProblem(T("app.webview"));
+            };
+            core.Navigate(Origin + "index.html");
+            if (!_publisher)
+            {
+                _publisher = true;
+                StateChanged += (_, _) => _visible = WindowState != WindowState.Minimized && IsVisible;
+                IsVisibleChanged += (_, _) => _visible = IsVisible && WindowState != WindowState.Minimized;
+                _ = Publish();
+            }
+        }
+        catch (Exception error)
+        {
+            ShowProblem(T("app.webview") + " · " + error.GetType().Name);
+        }
+    }
+
+    private void Serve(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
+    {
+        var core = (CoreWebView2)sender!;
+        var uri = new Uri(args.Request.Uri);
+        if (uri.Scheme is "blob" or "data") return;
+        if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
+        // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
+        if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
+            uri.AbsolutePath != "/current.png" || args.Request.Method != "GET")
+        {
+            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
+        }
+        string? path = _workspace.AtlasPath;
+        if (path != null)
+        {
+            try
+            {
+                var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
+                    "Content-Type: image/png\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                return;
+            }
+            catch (IOException) { }
+        }
+        args.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+    }
+
+    private async Task Publish()
+    {
+        var cancel = _closing.Token;
+        string? prior = null;
+        while (!cancel.IsCancellationRequested)
+        {
+            try
+            {
+                bool paint = _visible && _ready;
+                string? payload = await Task.Run(() =>
+                {
+                    _workspace.Maintain();
+                    if (!paint) return null;
+                    var snapshot = _workspace.Snapshot(true);
+                    return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
+                }, cancel);
+                if (payload != null && payload != prior && !cancel.IsCancellationRequested && _ready)
+                {
+                    _web?.CoreWebView2?.PostWebMessageAsJson(payload);
+                    prior = payload;
+                }
+                await Task.Delay(paint ? 170 : 900, cancel);
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
+            catch (Exception error)
+            {
+                if (!cancel.IsCancellationRequested)
+                {
+                    _workspace.NoteFault(error);
+                    await Task.Delay(850);
+                }
+            }
+        }
+    }
+
+    private string? Dialog(string command, JsonElement body)
+    {
+        if (command == "importPack" && body.GetProperty("folder").GetBoolean())
+        {
+            var picker = new OpenFolderDialog { Title = T("dialog.folder"), Multiselect = false };
+            return picker.ShowDialog(this) == true ? picker.FolderName : null;
+        }
+        FileDialog? dialog = command switch
+        {
+            "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
+            "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
+            "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
+            "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog
+            {
+                Title = T("dialog.export"), Filter = T("filter.zip"), FileName = "APAP-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+            },
+            "diagnostics" => new SaveFileDialog
+            {
+                Title = T("dialog.diagnostics"), Filter = T("dialog.zip"), FileName = "APAP-NEXT-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+            },
+            _ => null
+        };
+        return dialog?.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    private async void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        if (!Trusted(args.Source) || sender != _web?.CoreWebView2) return;
+        string? id = null;
+        string json = args.WebMessageAsJson;
+        string reply;
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new() { MaxDepth = 48 });
+            var message = doc.RootElement;
+            id = message.GetProperty("id").GetString();
+            if (!Guid.TryParse(id, out _)) return;
+            var command = message.GetProperty("command").GetString() ?? "";
+            var body = message.GetProperty("body");
+            int intent = _workspace.ReceiveControl(command);
+            // A native file dialog must run after the WebView callback has returned.
+            string? file = await Dispatcher.InvokeAsync(() => Dialog(command, body), DispatcherPriority.Normal);
+            var cancel = _closing.Token;
+            reply = await Task.Run(async () =>
+            {
+                object? data = await _workspace.InvokeAsync(command, body, file, intent, cancel);
+                return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
+            }, cancel);
+        }
+        catch (Exception error)
+        {
+            string key = _workspace.NoteFault(error);
+            reply = JsonSerializer.Serialize(new { id, ok = false, error = key });
+        }
+        if (_closing.IsCancellationRequested || !ReferenceEquals(sender, _web?.CoreWebView2)) return;
+        try { _web?.CoreWebView2?.PostWebMessageAsJson(reply); }
+        catch (InvalidOperationException) { _ready = false; }
+    }
+}

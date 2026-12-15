@@ -1,0 +1,13 @@
+.preferences { max-width: 1040px; margin: auto; }
+.preferences .segments { background: color-mix(in srgb, var(--edge) 50%, var(--base)); }
+.preferences .page-scroll { padding: 1px 3px 2px 1px; }
+.preferences .three, .preferences .two { column-gap: 24px; row-gap: 16px; }
+.preferences .caption + p { margin-top: -6px; }
+.preferences .bottom { align-items: flex-end; }
+.preferences .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 38px; row-gap: 14px; }
+@media (max-width: 1000px) {
+  .preferences .three, .preferences .two { gap: 12px; }
+}
+@media (max-width: 740px) {
+  .preferences .three, .preferences .stat-grid { grid-template-columns: 1fr; }
+}

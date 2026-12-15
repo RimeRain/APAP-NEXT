@@ -1,0 +1,243 @@
+using Apap.Games.AzurPromilia;
+using Apap.Plugins.Patrol;
+using Apap.Plugins.Rewards;
+using Apap.Windows;
+
+namespace Apap.Desktop;
+
+internal sealed partial class Workbench : IAsyncDisposable
+{
+    private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
+    private static readonly string VersionText = Build.ToString(3);
+    private readonly string _root;
+    private readonly string _settingsFile;
+    private readonly string _content;
+    private readonly RecentLog _log = new();
+    private readonly Diagnostics _diagnostics;
+    private readonly RunJournal _journal;
+    private readonly GameDevice _device;
+    private readonly Engine _engine;
+    private readonly SemaphoreSlim _changes = new(1, 1);
+    private readonly Lock _control = new();
+    private readonly Func<string, string> _text;
+    private volatile Settings _settings;
+    private volatile GameLibrary _library;
+    private int _intent;
+    private bool _deviceBound;
+    private bool _closed;
+
+    public string? AtlasPath => _library.MapPath;
+    public string Root => _root;
+
+    public Workbench(string root, string content, Func<string, string> text)
+    {
+        _root = Directory.CreateDirectory(root).FullName;
+        _settingsFile = Path.Combine(root, "settings.json");
+        _content = content;
+        _text = text;
+        _settings = Settings.Defaults();
+        if (File.Exists(_settingsFile))
+        {
+            try { _settings = ReadSettings(JsonFile.Read<Settings>(_settingsFile)); }
+            catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
+            {
+                _log.Add("storage.settings");
+            }
+        }
+        _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
+        _diagnostics = new(root, _log);
+        _journal = new(Path.Combine(_root, "records"), _log);
+        _device = new GameDevice(Emergency);
+        _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
+        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+    }
+
+    private void Emergency()
+    {
+        lock (_control)
+        {
+            _intent++;
+            _engine?.Stop();
+            UnbindIdle();
+        }
+        _log.Add("task.emergency");
+    }
+
+    public void Stop()
+    {
+        lock (_control)
+        {
+            _intent++;
+            _engine.Stop();
+            UnbindIdle();
+        }
+    }
+
+    public void Pause()
+    {
+        lock (_control)
+        {
+            _intent++;
+            _engine.Pause();
+        }
+    }
+
+    // Capture manual ordering at receipt, before any native dialog or thread-pool scheduling.
+    public int ReceiveControl(string command)
+    {
+        lock (_control)
+        {
+            if (command == "stop") Stop();
+            else if (command == "pause") Pause();
+            else if (command == "resume") _engine.Resume();
+            else if (command == "start") _intent++;
+            return _intent;
+        }
+    }
+
+    private void UnbindIdle()
+    {
+        if (!_deviceBound || _engine.Active) return;
+        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _deviceBound = false;
+    }
+
+    public object Snapshot(bool withPreview)
+    {
+        var state = _engine.View();
+        var live = state.Live;
+        var settings = _settings;
+        using var frame = _device.Acquire();
+        bool include = withPreview && settings.ShowPreview;
+        var device = _device.Status;
+        string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
+        return new
+        {
+            state.RunId, state.State, state.Plugin, state.RouteId,
+            RouteName = state.Plugin == Rewards.Spec.Id ? _text(state.RouteName) : state.RouteName,
+            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page,
+            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
+            live.Confidence, state.Measured, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
+            Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
+            Logs = _log.Lines(), Preview = settings.ShowPreview ? preview : ""
+        };
+    }
+
+    public string NoteFault(Exception error)
+    {
+        string key = error switch
+        {
+            DataError issue => issue.Key,
+            InvalidDataException => "pack.manifest",
+            HttpRequestException => "error.network",
+            UnauthorizedAccessException => "storage.access",
+            IOException => "storage.io",
+            JsonException or FormatException or KeyNotFoundException => "error.json",
+            OperationCanceledException => "error.cancelled",
+            ArgumentException when error.Message.StartsWith("device.", StringComparison.Ordinal) => error.Message,
+            _ => "app.error"
+        };
+        if (error is not OperationCanceledException) _log.Add(key, error.GetType().Name);
+        return key;
+    }
+
+    public void Maintain()
+    {
+        lock (_control) UnbindIdle();
+        _diagnostics.TraceIfEnabled(_settings.Developer);
+    }
+
+    private static void ValidateJob(Job job)
+    {
+        if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
+        bool valid = job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
+            job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) : throw new DataError("error.plugin");
+        if (!valid) throw new DataError("error.job");
+    }
+
+    private void Start(Job[] jobs, int intent)
+    {
+        var settings = _settings;
+        var assets = _library.Assets();
+        var routes = new Dictionary<string, Route>();
+        var blocked = new Dictionary<string, DataError>();
+        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        foreach (var job in jobs)
+        {
+            ValidateJob(job);
+            if (job.Plugin != Patrol.Spec.Id) continue;
+            try
+            {
+                if (assets.MapPath == null) throw new DataError("atlas.required");
+                var route = _library.Get(job.RouteId).Checked(assets.Atlas);
+                routes[route.Id] = route;
+            }
+            catch (DataError error) { blocked[job.RouteId] = error; }
+        }
+        if (jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        IActivity Create(Job job)
+        {
+            bool patrol = job.Plugin == Patrol.Spec.Id;
+            if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
+            var session = new GameSession(settings, assets, GameDevice.ReadTextAsync,
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol);
+            try
+            {
+                return patrol ? new Patrol(session, assets.Atlas, routes[job.RouteId], _journal, job.Resume)
+                              : new Rewards(session, job.Category);
+            }
+            catch { session.Dispose(); throw; }
+        }
+        lock (_control)
+        {
+            if (intent != _intent || _closed) throw new DataError("error.cancelled");
+            _engine.Stop();
+            _device.Configure(settings.Device);
+            _deviceBound = true;
+            _engine.Start(jobs, Create);
+        }
+    }
+
+    private static Settings ReadSettings(Settings candidate)
+    {
+        var normalized = candidate.Normalize();
+        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings.Values);
+        return normalized;
+    }
+
+    private Settings SaveSettings(Settings candidate)
+    {
+        if (_engine.Active) throw new DataError("settings.running");
+        var next = ReadSettings(candidate);
+        if (next.AutoRestart && (string.IsNullOrEmpty(next.GameExe) || !File.Exists(next.GameExe)))
+            throw new DataError("settings.exe");
+        if (next.GameLocale != _settings.GameLocale)
+        {
+            string localeDir = Path.Combine(_content, "games", GameLibrary.GameId, "visual", next.GameLocale);
+            if (!File.Exists(Path.Combine(localeDir, "screens.json"))) throw new DataError("settings.locale");
+            _library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
+        }
+        JsonFile.Save(_settingsFile, next);
+        _settings = next;
+        _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
+        _log.Add("settings.saved");
+        return next;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        lock (_control)
+        {
+            if (_closed) return;
+            _closed = true;
+            _intent++;
+            _engine.Stop();
+        }
+        try { await _engine.DisposeAsync().ConfigureAwait(false); }
+        finally
+        {
+            _device.Dispose();
+            await _journal.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+}

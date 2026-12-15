@@ -1,0 +1,16 @@
+.records { display: flex; flex-direction: column; }
+.records .blank { margin: auto; }
+.records table { width: 100%; border-collapse: separate; border-spacing: 0; color: var(--sub); font-size: 13px; }
+.records th, .records td {
+  border-bottom: 1px solid var(--stroke); padding: 13px var(--space); text-align: left;
+}
+.records th { position: sticky; top: 0; background: var(--rail); font-weight: 500; z-index: 1; color: var(--dim); white-space: nowrap; }
+.records tr > :last-child { text-align: right; }
+.records td { max-width: 270px; overflow-wrap: anywhere; }
+.records td:first-child { min-width: 112px; }
+.records td .tag { white-space: normal; }
+.records tr:hover td { background: var(--wash); }
+.records footer { font-size: 13px; color: var(--sub); padding-block: 9px; }
+@media (max-width: 1130px) {
+  .records td, .records th { padding: 11px; }
+}

@@ -1,0 +1,129 @@
+import { useState } from 'react'
+import { Archive, FileText, FolderOpen, RefreshCw } from 'lucide-react'
+import { desktop, receive, request, useActive, useSnapshot } from './bridge'
+import { Frame, Logs, Progress, StateTag } from './Jobs'
+import { elapsed, pointLabel, t } from './text'
+import { Caption, Dialog, Fact, Field, IconButton, notify, Switch, useAction } from './ui'
+import { useWorkspace } from './workspace'
+import './diagnostics.css'
+
+function Export() {
+  const { home, saveSettings, savingSettings } = useWorkspace()
+  const { run, busy } = useAction()
+  const active = useActive()
+  const [images, setImages] = useState(0)
+  return <section className="panel stack panel-section">
+    <Caption>{t('diagnostics.title')}</Caption>
+    <p>{t('diagnostics.text')}</p>
+    <Field label={t('diagnostics.frames')} help={images > 0 ? t('diagnostics.privacy') : undefined}>
+      <select value={images} onChange={e => setImages(Number(e.target.value))}>
+        {[0, 1, 2, 3].map(n => <option key={n} value={n}>
+          {n ? t('diagnostics.images', { n }) : t('diagnostics.noImages')}
+        </option>)}
+      </select>
+    </Field>
+    <button className="button primary" disabled={!desktop || busy} onClick={() => run(async () => {
+      const path = await request('diagnostics', { images })
+      if (path) notify(t('common.exported', { path }))
+    })}><Archive size={16} />{t('diagnostics.export')}</button>
+    <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')} disabled={!home || busy || active || savingSettings}
+      checked={!!home?.settings.developer} onChange={developer => {
+        if (home) void run(() => saveSettings({ ...home.settings, developer }))
+      }} />
+  </section>
+}
+
+export function ThirdParty() {
+  const { busy, run } = useAction()
+  const [content, setContent] = useState('')
+  const close = () => setContent('')
+  async function read() {
+    const response = await fetch('./third-party.txt')
+    if (!response.ok || response.headers.get('content-type')?.startsWith('text/html')) {
+      throw new Error('diagnostics.readError')
+    }
+    setContent(await response.text())
+  }
+  return <>
+    <button className="link" disabled={busy} onClick={() => run(read)}>
+      <FileText size={15} />{t('diagnostics.notices')}
+    </button>
+    {content && <Dialog title={t('diagnostics.notices')} close={close}
+      footer={<button className="button" onClick={close}>{t('common.close')}</button>}>
+      <pre className="notices-text copy" tabIndex={0}>{content}</pre>
+    </Dialog>}
+  </>
+}
+
+function Versions() {
+  const { home } = useWorkspace()
+  const { run, busy } = useAction()
+  return <section className="panel panel-section stack">
+    <Caption>{t('diagnostics.version')}</Caption>
+    <div className="stat-grid">
+      <Fact label={t('diagnostics.runtime')}>{home?.version}</Fact>
+      <Fact label={t('diagnostics.map')}>{home?.atlas.version}</Fact>
+      {home?.plugins.map(plugin => <Fact key={plugin.id} label={t(plugin.nameKey)}>{plugin.version}</Fact>)}
+    </div>
+    {home && <small className="copy">{home.dataRoot}</small>}
+    <button className="button" disabled={busy || !desktop} onClick={() => run(() => request('openData'))}>
+      <FolderOpen size={16} />{t('diagnostics.openData')}
+    </button>
+    <ThirdParty />
+  </section>
+}
+
+function Overview() {
+  const data = useSnapshot()
+  const { home } = useWorkspace()
+  const { busy, run } = useAction()
+  const device = data?.device
+  const angle = (degrees?: number | null) => degrees == null
+    ? t('diagnostics.unknown') : t('unit.degree', { n: degrees.toFixed(1) })
+  return <section className="panel stack panel-section">
+    <Caption side={<div className="h-stack">
+      <StateTag snapshot={data} />
+      <IconButton icon={RefreshCw} label={t('diagnostics.refresh')} disabled={busy || !desktop}
+        onClick={() => run(async () => receive(await request('ping')))} />
+    </div>}>{t('diagnostics.overview')}</Caption>
+    {data && data.plugin && <Progress data={data} />}
+    <div className="diag-overview">
+      <Frame snapshot={data} />
+      <div className="stat-grid">
+        <Fact label={t('diagnostics.run')}>{data?.runId || null}</Fact>
+        <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>
+        <Fact label={t('task.overlay')}>{data && (data.overlay ? t(data.overlay) : t('task.noObstacle'))}</Fact>
+        <Fact label={t('task.status')}>{data && t(data.status)}</Fact>
+        <Fact label={t('diagnostics.time')}>{data && elapsed(data.frameAgeMs)}</Fact>
+      </div>
+    </div>
+    <div className="diag-overview stats">
+      <div className="stat-grid">
+        <h3>{t('diagnostics.device')}</h3>
+        <Fact label={t('diagnostics.client')}>{device?.width ? t('unit.pixels', { width: device.width, height: device.height }) : null}</Fact>
+        <Fact label={t('diagnostics.capture')}>{device?.windowId && device.capture ? t('capture.' + device.capture) : null}</Fact>
+        <Fact label={t('diagnostics.fps')}>{device && t('diagnostics.rate', { n: device.fps.toFixed(1) })}</Fact>
+        <Fact label={t('diagnostics.foreground')}>{device && t(device.foreground ? 'common.yes' : 'common.no')}</Fact>
+        <Fact label={t('diagnostics.held')}>{device?.heldCount}</Fact>
+        <Fact label={t('diagnostics.failed')}>{device?.inputErrors}</Fact>
+      </div>
+      <div className="stat-grid">
+        <h3>{t('diagnostics.location')}</h3>
+        <Fact label={t('task.pose')}>{pointLabel(data?.pose)}</Fact>
+        <Fact label={t('task.direction')}>{angle(data?.headingDeg)}</Fact>
+        <Fact label={t('task.camera')}>{angle(data?.cameraDeg)}</Fact>
+        <Fact label={t('task.confidence')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
+        <Fact label={t('diagnostics.hotkey')}>{device && (device.hotkeyReady ? home?.settings.device.stopKey : t('diagnostics.noKey'))}</Fact>
+      </div>
+    </div>
+  </section>
+}
+
+export default function Diagnostics() {
+  return <div className="page">
+    <div className="split fill">
+      <div className="stack page-scroll"><Overview /><Logs /></div>
+      <div className="stack page-scroll"><Export /><Versions /></div>
+    </div>
+  </div>
+}

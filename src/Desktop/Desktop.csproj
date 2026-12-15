@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>APAP-NEXT</AssemblyName>
+    <RootNamespace>Apap.Desktop</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Core.csproj"/>
+    <ProjectReference Include="../Windows/Windows.csproj"/>
+    <ProjectReference Include="../Games/AzurPromilia/AzurPromilia.csproj"/>
+    <ProjectReference Include="../Plugins/Patrol/Patrol.csproj"/>
+    <ProjectReference Include="../Plugins/Rewards/Rewards.csproj"/>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Content Include="../../web/src/engine-zh.json" Link="content/ui/engine-zh.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../web/src/zh-CN.json" Link="content/ui/zh-CN.json" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../web/dist/**/*" Link="web/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="../../content/**/*" Link="content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

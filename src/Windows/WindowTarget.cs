@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using ApapNext.Core;
 
 namespace ApapNext.Windows;
@@ -23,7 +23,15 @@ public sealed class WindowTarget
         return Handle != IntPtr.Zero;
     }
 
-    public bool IsForeground => Handle != IntPtr.Zero && NativeMethods.GetForegroundWindow() == Handle;
+    public bool IsForeground => Handle != IntPtr.Zero && NativeMethods.GetForegroundWindow() == Handle;
+
+    public bool TryBringToForeground()
+    {
+        if (!TryAttach()) return false;
+        if (NativeMethods.IsIconic(Handle))
+            NativeMethods.ShowWindow(Handle, NativeMethods.SW_RESTORE);
+        return NativeMethods.SetForegroundWindow(Handle);
+    }
 
     public bool TryGetClientScreenRect(out PixelRect rect)
     {

@@ -11,6 +11,8 @@ interface HostStatus {
   activePluginId?: string;
   frameSequence: number;
   captureBackend?: string;
+  currentScreen?: string;
+  lastIntent?: string;
   loadedTemplates?: number;
   ocrReady?: boolean;
   uiLocale?: string;
@@ -179,7 +181,7 @@ export function App() {
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
           <span>
-            {t.status.label}: <b>{status.state}</b> | {t.status.capture}: {status.captureBackend ?? t.status.idle} | {t.status.frame}: {status.frameSequence} | {t.status.templates}: {status.loadedTemplates ?? 0} | {t.status.ocr}: {status.ocrReady ? t.status.ready : t.status.notReady}
+            {t.status.label}: <b>{status.state}</b> | {t.status.capture}: {status.captureBackend ?? t.status.idle} | {t.status.frame}: {status.frameSequence} | {t.status.templates}: {status.loadedTemplates ?? 0} | {t.status.ocr}: {status.ocrReady ? t.status.ready : t.status.notReady} | {status.currentScreen ?? 'Unknown'} ({status.lastIntent ?? 'Idle'})
           </span>
           <button onClick={() => send({ action: 'toggleDiagnostics', enabled: !status.diagnosticsEnabled })}>
             {status.diagnosticsEnabled ? t.status.blackboxOn : t.status.blackboxOff}

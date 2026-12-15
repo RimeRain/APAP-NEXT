@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Threading;
 
 namespace ApapNext.Windows;
@@ -35,16 +35,18 @@ public sealed class PanicAndKeyWatchdog : IDisposable
         _thread = new Thread(() =>
         {
             var wasForeground = _target.IsForeground;
-            var wasPanicDown = false;
+            var wasPanicDown = (NativeMethods.GetAsyncKeyState(_panicVirtualKey) & 0x8000) != 0;
             while (!token.IsCancellationRequested)
             {
-                var isPanicDown = (NativeMethods.GetAsyncKeyState(_panicVirtualKey) & 0x8000) != 0;
+                var keyState = NativeMethods.GetAsyncKeyState(_panicVirtualKey);
+                var isPanicDown = (keyState & 0x8000) != 0 || (keyState & 0x0001) != 0;
                 if (isPanicDown && !wasPanicDown)
                 {
                     _input.ReleaseAllHeldInputs();
-                    _onPanic();
+                    ThreadPool.QueueUserWorkItem(_ => _onPanic());
+                    break;
                 }
-                wasPanicDown = isPanicDown;
+                wasPanicDown = (keyState & 0x8000) != 0;
 
                 if (_releaseOnFocusLoss)
                 {
@@ -67,13 +69,14 @@ public sealed class PanicAndKeyWatchdog : IDisposable
 
     public void Stop()
     {
-        if (_cts is not null)
+        var cts = Interlocked.Exchange(ref _cts, null);
+        var thread = Interlocked.Exchange(ref _thread, null);
+        if (cts is not null)
         {
-            _cts.Cancel();
-            _thread?.Join(300);
-            _cts.Dispose();
-            _cts = null;
-            _thread = null;
+            try { cts.Cancel(); } catch { }
+            if (thread is not null && thread.ManagedThreadId != Environment.CurrentManagedThreadId)
+                thread.Join(300);
+            try { cts.Dispose(); } catch { }
         }
         _input.ReleaseAllHeldInputs();
     }

@@ -36,7 +36,9 @@ public sealed class DesktopHost : IDisposable
     private long _activeRunId;
     private string? _activePluginId;
     private long _lastOcrFrameSeq = -1;
-    private string? _lastOcrText;
+    private string? _lastOcrText;
+    private string _lastScreen = AzurScreens.Unknown;
+    private string _lastIntent = "Idle";
 
     public AppConfig Config { get; private set; }
 
@@ -63,9 +65,14 @@ public sealed class DesktopHost : IDisposable
 
     private static string ResolveAssetsRoot()
     {
-        var local = Path.Combine(AppContext.BaseDirectory, "assets");
-        if (Directory.Exists(local)) return local;
-        return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "assets"));
+        var cur = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && cur is not null; i++)
+        {
+            var candidate = Path.Combine(cur.FullName, "assets");
+            if (Directory.Exists(candidate)) return candidate;
+            cur = cur.Parent;
+        }
+        return Path.Combine(AppContext.BaseDirectory, "assets");
     }
 
     private static string MapOcrLanguageTag(string clientLocale) => clientLocale switch
@@ -109,27 +116,31 @@ public sealed class DesktopHost : IDisposable
             _templates.Match("popup_close", frame).Found ||
             ExclusiveTextMatcher.Matches(text, _ocrLexicon.GetTerms(AzurOcrCatalog.KeyPopupClose)));
 
-        _classifier.AddRule(AzurScreens.Mail, 40, (frame, text) =>
+        _classifier.AddRule(AzurScreens.Mail, 45, (frame, text) =>
             _templates.Match("screen_mail", frame).Found ||
             ExclusiveTextMatcher.Matches(text, _ocrLexicon.GetTerms(AzurOcrCatalog.KeyMailScreen)));
 
-        _classifier.AddRule(AzurScreens.DailyTasks, 40, (frame, text) =>
+        _classifier.AddRule(AzurScreens.DailyTasks, 45, (frame, text) =>
             _templates.Match("screen_daily", frame).Found ||
             ExclusiveTextMatcher.Matches(text, _ocrLexicon.GetTerms(AzurOcrCatalog.KeyDailyScreen)));
 
-        _classifier.AddRule(AzurScreens.MainMenu, 30, (frame, text) =>
+        _classifier.AddRule(AzurScreens.MainMenu, 35, (frame, text) =>
+            _templates.Match("esc_menu_close_x", frame, thresholdOverride: 0.78).Found ||
             _templates.Match("screen_menu", frame).Found ||
             ExclusiveTextMatcher.Matches(text, _ocrLexicon.GetTerms(AzurOcrCatalog.KeyMenuScreen)));
 
         _classifier.AddRule(AzurScreens.BigMap, 30, (frame, _) =>
             _templates.Match("screen_bigmap", frame).Found);
 
-        _classifier.AddRule(AzurScreens.World, 10, (frame, _) =>
+        _classifier.AddRule(AzurScreens.World, 15, (frame, _) =>
         {
-            if (_templates.Match("hud_minimap", frame).Found)
+            if (_templates.Match("char_button", frame, thresholdOverride: 0.75).Found ||
+                _templates.Match("f_break_1080p", frame, thresholdOverride: 0.75).Found ||
+                _templates.Match("lockon_star", frame, thresholdOverride: 0.75).Found ||
+                _templates.Match("hud_minimap", frame).Found)
                 return true;
             var hpRect = AzurHudLayout.PlayerHpBar.ToClientRect(frame.Width, frame.Height);
-            return FrameMetrics.ComputeColorRatio(frame, hpRect, (b, g, r) => g > 130 && g > r + 25, strideStep: 2) > 0.05;
+            return FrameMetrics.ComputeColorRatio(frame, hpRect, (b, g, r) => g > 110 && g > r + 15, strideStep: 2) > 0.03;
         });
     }
 
@@ -155,6 +166,11 @@ public sealed class DesktopHost : IDisposable
         _lastOcrText = null;
 
         _window = new WindowTarget(Config.WindowTitle);
+        if (!Config.BackgroundInput)
+        {
+            _window.TryBringToForeground();
+            System.Threading.Thread.Sleep(150);
+        }
         _input = new InputSender(_window);
         _executor = new IntentExecutor(_input);
         _capturer = new WindowCapturer(_window, _frameSlot);
@@ -175,9 +191,11 @@ public sealed class DesktopHost : IDisposable
                 }
 
                 var screen = _classifier.Classify(frame, _lastOcrText, fallbackScreen: AzurScreens.Unknown);
+                _lastScreen = screen;
                 var ctx = new PluginTickContext(frame, screen, ObservedText: _lastOcrText);
                 var result = plugin.EvaluateStep(ctx, out var intent);
-                _runner.Blackbox.Record("Intent", $"{screen} -> {intent.Kind}:{intent.Note}");
+                _lastIntent = $"{intent.Kind}:{intent.TargetScreen ?? intent.Note ?? ""}";
+                _runner.Blackbox.Record("Intent", $"{screen} -> {_lastIntent}");
                 DispatchIntent(intent);
                 return result;
             },
@@ -295,7 +313,9 @@ public sealed class DesktopHost : IDisposable
             state = _runner.State.ToString(),
             activePluginId = _activePluginId,
             frameSequence = _frameSlot.Sequence,
-            captureBackend = _capturer?.ActiveBackend.ToString() ?? "Idle",
+            captureBackend = _capturer?.ActiveBackend.ToString() ?? "Idle",
+            currentScreen = _lastScreen,
+            lastIntent = _lastIntent,
             diagnosticsEnabled = _runner.Blackbox.Enabled,
             loadedTemplates = _templates.Count,
             ocrReady = _ocr.IsReady,

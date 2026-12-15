@@ -1,0 +1,144 @@
+{
+  "hud": {
+    "centerX": 144,
+    "centerY": 123,
+    "radius": 92,
+    "arcDeg": 92
+  },
+  "pages": [
+    {
+      "id": "ap.loading",
+      "any": ["loading"]
+    },
+    {
+      "id": "ap.mail",
+      "any": ["mailTitle","empty"],
+      "exclude": ["menuBadge","menuTitle","loading"]
+    },
+    {
+      "id": "ap.daily",
+      "any": ["dailyTitle","dailyPanel"],
+      "exclude": ["menuBadge","empty","menuTitle","loading"]
+    },
+    {
+      "id": "ap.menu",
+      "any": ["menuBadge","menuTitle"],
+      "exclude": ["loading"]
+    },
+    {
+      "id": "ap.region",
+      "any": ["localTitle"],
+      "exclude": ["menuBadge","loading"]
+    },
+    {
+      "id": "ap.map",
+      "any": ["atlasTitle","mapTools","teleport"],
+      "exclude": ["menuBadge","localTitle","loading"]
+    },
+    {
+      "id": "ap.world",
+      "any": ["minimap","combat"],
+      "exclude": ["loading"]
+    }
+  ],
+  "overlays": [
+    {
+      "id": "ap.cost",
+      "any": ["danger"]
+    },
+    {
+      "id": "ap.reconnect",
+      "any": ["disconnected"]
+    },
+    {
+      "id": "ap.settlement",
+      "any": ["settlement"]
+    },
+    {
+      "id": "ap.teleport",
+      "any": ["teleport","teleportTitle"]
+    },
+    {
+      "id": "ap.blocker",
+      "any": ["notice","maintenance","safeBlank"],
+      "exclude": ["settlement","disconnected","danger"]
+    },
+    {
+      "id": "ap.unknown",
+      "any": ["modal","dialogClose"],
+      "exclude": ["danger","disconnected","settlement","teleport","teleportTitle","notice","maintenance","safeBlank"]
+    }
+  ],
+  "areas": {
+    "all": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
+    "mailShape": {"anchor":"left","x":232,"y":80,"w":100,"h":78},
+    "giftShape": {"anchor":"right","x":1580,"y":10,"w":140,"h":80},
+    "closeShape": {"anchor":"right","x":1812,"y":1,"w":105,"h":103},
+    "panelClose": {"anchor":"center","x":1290,"y":126,"w":374,"h":226},
+    "menu": {"anchor":"left","x":28,"y":22,"w":47,"h":50},
+    "keys": {"anchor":"right","x":1760,"y":571,"w":120,"h":116},
+    "enemy": {"anchor":"center","x":580,"y":8,"w":760,"h":127},
+    "viewport": {"anchor":"stretch","x":170,"y":108,"w":1564,"h":825},
+    "detailView": {"anchor":"stretch","x":170,"y":108,"w":1080,"h":825},
+    "centerPanel": {"anchor":"center","x":611,"y":265,"w":698,"h":537}
+  },
+  "shapes": {
+    "envelope": {
+      "area": "mailShape",
+      "minScore": 0.62,
+      "width": 37,
+      "height": 32,
+      "strokes": [
+        [4,5,32,9,-1],
+        [4,6,4,27,2],
+        [32,6,32,27,2],
+        [4,27,32,27,2],
+        [5,8,18,18,3],
+        [18,18,31,8,3],
+        [8,10,27,11,-1],
+        [11,12,24,13,-1],
+        [4,24,13,15,1],
+        [32,24,23,15,1]
+      ]
+    },
+    "gift": {
+      "area": "giftShape",
+      "minScore": 0.65,
+      "width": 38,
+      "height": 38,
+      "strokes": [
+        [4,11,16,16,-1],
+        [21,11,33,16,-1],
+        [5,19,16,33,-1],
+        [21,19,32,33,-1],
+        [12,5,16,8,3],
+        [21,8,25,5,3]
+      ],
+      "highlightFloor": 246
+    },
+    "close": {
+      "area": "closeShape",
+      "minScore": 0.65,
+      "width": 40,
+      "height": 40,
+      "strokes": [
+        [5,5,17,17,5],
+        [23,23,35,35,5],
+        [35,5,23,17,5],
+        [17,23,5,35,5]
+      ]
+    },
+    "dialogClose": {
+      "area": "panelClose",
+      "minScore": 0.7,
+      "width": 40,
+      "height": 40,
+      "strokes": [
+        [5,5,17,17,5],
+        [23,23,35,35,5],
+        [35,5,23,17,5],
+        [17,23,5,35,5]
+      ]
+    }
+  }
+}

@@ -1,0 +1,105 @@
+using Apap.Core;
+
+namespace Apap.Games.AzurPromilia;
+
+/// <summary>Metres east and south from the top left of the atlas. Bearings clockwise from north.</summary>
+public static class Geometry
+{
+    public static WorldPoint Lerp(WorldPoint a, WorldPoint b, double t) =>
+        new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
+
+    public static double Bearing(WorldPoint a, WorldPoint b) =>
+        (Math.Atan2(b.X - a.X, a.Y - b.Y) * 180 / Math.PI + 360) % 360;
+
+    public static double Turn(double from, double to) => Math.IEEERemainder(to - from, 360);
+
+    public static WorldPoint Offset(WorldPoint a, double headingDeg, double distance)
+    {
+        double angle = headingDeg * Math.PI / 180;
+        return new(a.X + distance * Math.Sin(angle), a.Y - distance * Math.Cos(angle));
+    }
+
+    public static double Project(WorldPoint p, WorldPoint a, WorldPoint b)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        double size = dx * dx + dy * dy;
+        return size <= 1e-12 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / size, 0, 1);
+    }
+
+    public static double Distance(WorldPoint p, WorldPoint a, WorldPoint b) =>
+        p.DistanceTo(Lerp(a, b, Project(p, a, b)));
+
+    public static double Length(ReadOnlySpan<WorldPoint> path)
+    {
+        double length = 0;
+        for (int i = 1; i < path.Length; ++i) length += path[i - 1].DistanceTo(path[i]);
+        return length;
+    }
+
+    private static double Cross(WorldPoint a, WorldPoint b, WorldPoint p) =>
+        (b.X - a.X) * (p.Y - a.Y) - (b.Y - a.Y) * (p.X - a.X);
+
+    public static bool Intersects(WorldPoint a, WorldPoint b, WorldPoint c, WorldPoint d)
+    {
+        if (Math.Max(a.X, b.X) < Math.Min(c.X, d.X) || Math.Min(a.X, b.X) > Math.Max(c.X, d.X) ||
+            Math.Max(a.Y, b.Y) < Math.Min(c.Y, d.Y) || Math.Min(a.Y, b.Y) > Math.Max(c.Y, d.Y)) return false;
+        return Cross(a, b, c) * Cross(a, b, d) <= 0 && Cross(c, d, a) * Cross(c, d, b) <= 0;
+    }
+
+    public static bool Inside(WorldPoint p, ReadOnlySpan<WorldPoint> polygon)
+    {
+        bool inside = false;
+        if (polygon.Length < 3) return false;
+        var a = polygon[^1];
+        foreach (var b in polygon)
+        {
+            if (Distance(p, a, b) <= 1e-7) return true;
+            if ((a.Y > p.Y) != (b.Y > p.Y) && p.X < (b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y) + a.X)
+                inside = !inside;
+            a = b;
+        }
+        return inside;
+    }
+
+    public static bool Crossed(WorldPoint? previous, WorldPoint current, WorldPoint goal, double radius,
+        double maxPlausibleStep) =>
+        current.DistanceTo(goal) <= radius ||
+        (previous is { } p && p.DistanceTo(current) <= maxPlausibleStep && Distance(goal, p, current) <= radius);
+}
+
+/// <summary>Only the current segment and its contiguous outgoing neighbour are eligible at a crossing.</summary>
+public sealed class PathCursor(WorldPoint[] path)
+{
+    public WorldPoint[] Path { get; } = path;
+    public int Segment { get; private set; }
+    public double Deviation { get; private set; }
+    public WorldPoint Foot { get; private set; }
+
+    public WorldPoint Aim(WorldPoint p, double lookAhead, double forwardReach)
+    {
+        if (Path.Length < 2) return Path.Length == 0 ? p : Path[0];
+        double reach = Math.Max(0, forwardReach);
+        while (Segment + 2 < Path.Length)
+        {
+            var end = Path[Segment + 1];
+            double remaining = end.DistanceTo(p);
+            if (remaining > reach + 1.2) break;
+            double t = Geometry.Project(p, Path[Segment], end);
+            double next = Geometry.Distance(p, end, Path[Segment + 2]);
+            if (remaining > 1.2 && (t < .99 || next >= remaining)) break;
+            reach -= remaining;
+            Segment++;
+            if (reach < 0) break;
+        }
+        WorldPoint a = Path[Segment], b = Path[Segment + 1];
+        Foot = Geometry.Lerp(a, b, Geometry.Project(p, a, b));
+        Deviation = Foot.DistanceTo(p);
+        double left = Foot.DistanceTo(b);
+        if (left >= lookAhead && left > 0) return Geometry.Lerp(Foot, b, lookAhead / left);
+        if (Segment + 2 >= Path.Length) return b;
+        var c = Path[Segment + 2];
+        double bend = Math.Abs(Geometry.Turn(Geometry.Bearing(a, b), Geometry.Bearing(b, c)));
+        if (bend > 32) return b;
+        return Geometry.Lerp(b, c, Math.Clamp((lookAhead - left) / Math.Max(.01, b.DistanceTo(c)), 0, 1));
+    }
+}

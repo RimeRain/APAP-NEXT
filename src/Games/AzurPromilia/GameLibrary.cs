@@ -1,0 +1,314 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Apap.Core;
+using Apap.Games.AzurPromilia.Vision;
+using OpenCvSharp;
+
+namespace Apap.Games.AzurPromilia;
+
+public sealed class GameLibrary
+{
+    public const string GameId = "azur-promilia";
+    private const string MapId = "sprout-valley";
+    private readonly string _home;
+    private readonly string _content;
+    private readonly string _routes;
+    private readonly string _atlasDirectory;
+    private readonly RecentLog _log;
+    private readonly Action<Job> _validateJob;
+    private readonly PageGraph _graph;
+    private readonly string _locale;
+    private readonly Version _version;
+    private readonly Dictionary<string, (Route Route, RouteSource Source, string Path, string Hash)> _library = [];
+    private string AtlasConfig => Path.Combine(_atlasDirectory, "active.json");
+    private sealed record LocalAtlas(AtlasInfo Data, string Image);
+
+    public Workshop Workshop { get; }
+    public AtlasInfo Atlas { get; private set; } = new();
+    public string? MapPath { get; private set; }
+    public string? ModelsPath => Path.Combine(_home, "models");
+    public string VisualRoot { get; private set; } = "";
+
+    public GameLibrary(string home, string contentRoot, Version version, string locale, RecentLog log,
+        Action<Job> validateJob)
+    {
+        _home = home;
+        _locale = locale;
+        _version = version;
+        _content = Path.Combine(contentRoot, "games", GameId);
+        _log = log;
+        _validateJob = validateJob;
+        _routes = Directory.CreateDirectory(Path.Combine(home, "routes")).FullName;
+        _atlasDirectory = Directory.CreateDirectory(Path.Combine(home, "maps", MapId)).FullName;
+        _graph = new PageGraph(JsonFile.Read<PageSet>(Path.Combine(_content, "navigation.json")));
+        foreach (var id in _graph.Rejected) _log.Add("nav.invalidEdge", id);
+        Workshop = new Workshop(Path.Combine(home, "workshop"), GameId, version, locale, (pack, path) =>
+        {
+            try { Inspect(pack, path); }
+            catch (OpenCVException e) { throw new DataError("pack.manifest", e); }
+        }, log);
+        Reload();
+    }
+
+    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath);
+
+    private static AtlasInfo ReadAtlas(string directory, string hash)
+    {
+        var data = JsonFile.Read<AtlasInfo>(Path.Combine(directory, "atlas.json"));
+        if (data.Id != MapId || data.Width is <= 0 or > 32768 || data.Height is <= 0 or > 32768
+            || data.MetersPerPixel <= 0 || string.IsNullOrWhiteSpace(data.Version)) throw new DataError("atlas.invalid");
+        return data with { Revision = hash, HasImage = true };
+    }
+
+    private void Inspect(PackManifest manifest, string directory)
+    {
+        if (!string.IsNullOrWhiteSpace(manifest.MapId) && manifest.MapId != MapId) throw new DataError("route.version");
+        switch (manifest.Type)
+        {
+            case "route":
+                foreach (string name in manifest.Files.Keys)
+                {
+                    _ = CheckStored(JsonFile.Read<Route>(Path.Combine(directory, name)));
+                }
+                break;
+            case "map":
+                var data = ReadAtlas(directory, "");
+                using (var image = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(directory, "atlas.png")), ImreadModes.Color))
+                {
+                    if (image.Width != data.Width || image.Height != data.Height) throw new DataError("atlas.invalid");
+                }
+                break;
+            case "visual":
+                using (var rules = ScreenRules.Load(Path.Combine(directory, "visual"), _locale))
+                    if (rules.Pages.Length == 0) throw new DataError("pack.manifest");
+                break;
+            case "playlist":
+                var jobs = JsonFile.Read<Job[]>(Path.Combine(directory, "playlist.json"));
+                if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+                foreach (var job in jobs)
+                {
+                    _validateJob(job);
+                    if (job.RouteId?.StartsWith("routes/", StringComparison.Ordinal) == true &&
+                        !manifest.Files.ContainsKey(job.RouteId)) throw new DataError("route.missing");
+                }
+                foreach (var file in manifest.Files.Keys.Where(f => f != "playlist.json"))
+                    _ = CheckStored(JsonFile.Read<Route>(Path.Combine(directory, file)));
+                break;
+        }
+    }
+
+    public Job[] Playlist(string id)
+    {
+        foreach (var (item, directory) in Workshop.Active("playlist"))
+        {
+            if (item.Manifest.Id != id) continue;
+            var jobs = JsonFile.Read<Job[]>(Path.Combine(directory, "playlist.json"));
+            return jobs.Select(j => j.RouteId?.StartsWith("routes/", StringComparison.Ordinal) == true
+                ? j with { RouteId = PackageKey("workshop-" + id, j.RouteId[7..]) } : j).ToArray();
+        }
+        throw new DataError("pack.missing");
+    }
+
+    public void Reload()
+    {
+        Atlas = new();
+        MapPath = null;
+        var selected = Workshop.Active("map").LastOrDefault();
+        if (selected.Item != null)
+        {
+            Atlas = ReadAtlas(selected.Directory, selected.Item.Hash);
+            MapPath = Path.Combine(selected.Directory, "atlas.png");
+        }
+        else if (File.Exists(AtlasConfig))
+        {
+            try
+            {
+                var local = JsonFile.Read<LocalAtlas>(AtlasConfig);
+                string? path = PackFiles.ValidName(local.Image) ? Path.Combine(_atlasDirectory, local.Image) : null;
+                MapPath = File.Exists(path) ? path : null;
+                Atlas = local.Data with { HasImage = MapPath != null };
+            }
+            catch (Exception e) when (e is JsonException or DataError or IOException)
+            {
+                _log.Add("atlas.invalid");
+            }
+        }
+        var visual = Workshop.Active("visual").LastOrDefault();
+        VisualRoot = Path.Combine(visual.Item != null ? visual.Directory : _content, "visual");
+        _library.Clear();
+        LoadRoutes(Path.Combine(_content, "routes"), RouteSource.Builtin, "builtin");
+        foreach (var (pack, directory) in Workshop.Active("route").Concat(Workshop.Active("playlist")))
+            LoadRoutes(Path.Combine(directory, "routes"), RouteSource.Workshop, "workshop-" + pack.Manifest.Id);
+        LoadRoutes(_routes, RouteSource.Local, "");
+    }
+
+    private static Route CheckStored(Route route)
+    {
+        if (string.IsNullOrWhiteSpace(route.MapVersion)) throw new DataError("route.version");
+        // Stored routes may target a different revision. Exact dimensions are checked when selected for use.
+        return route.Checked(new(MapId, route.MapVersion, 32768, 32768, 100));
+    }
+
+    private static string PackageKey(string prefix, string relative)
+    {
+        var name = relative.Replace('/', Path.DirectorySeparatorChar);
+        return prefix + "-" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..12];
+    }
+
+    private void LoadRoutes(string folder, RouteSource source, string prefix)
+    {
+        if (!Directory.Exists(folder)) return;
+        foreach (string path in Directory.EnumerateFiles(folder, "*.json", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(path);
+                using var stream = new MemoryStream(bytes, writable: false);
+                var raw = JsonSerializer.Deserialize<Route>(stream, JsonFile.Options) ?? throw new DataError("route.invalid");
+                var digest = source == RouteSource.Local ? Convert.ToHexStringLower(SHA256.HashData(bytes)) : "";
+                var id = source == RouteSource.Local ? Path.GetFileNameWithoutExtension(path)
+                    : PackageKey(prefix, Path.GetRelativePath(folder, path));
+                if (!PackFiles.ValidName(Path.GetFileNameWithoutExtension(path))) throw new DataError("route.invalid");
+                var route = CheckStored(raw) with { Id = id, BaseHash = null };
+                if (!_library.TryAdd(id, (route, source, path, digest))) _log.Add("route.duplicate", raw.Name);
+            }
+            catch (Exception ex) when (ex is DataError or JsonException or IOException)
+            {
+                _log.Add("route.invalid", Path.GetFileName(path));
+            }
+        }
+    }
+
+    public RouteSummary[] Routes() => _library.Values.OrderBy(x => x.Route.Name)
+        .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
+            x.Route.MapVersion, x.Route.MapId)).ToArray();
+
+    public Route Get(string id, bool editing = false)
+    {
+        if (!_library.TryGetValue(id, out var item)) throw new DataError("route.missing");
+        return editing && item.Source == RouteSource.Local ? item.Route with { BaseHash = item.Hash } : item.Route;
+    }
+
+    private void CheckUnchanged(string path, string hash)
+    {
+        if (File.Exists(path) && hash == PackFiles.Digest(path)) return;
+        Reload();
+        throw new DataError("route.revision");
+    }
+
+    public Route Save(Route route, bool asCopy)
+    {
+        var valid = route.Checked(Atlas);
+        bool existing = _library.TryGetValue(valid.Id ?? "", out var item);
+        bool updating = existing && item.Source == RouteSource.Local && !asCopy;
+        if (updating) CheckUnchanged(item.Path, item.Hash);
+        if (updating && (valid.Revision != item.Route.Revision || valid.BaseHash != item.Hash))
+            throw new DataError("route.revision");
+        if (!existing && !asCopy && !string.IsNullOrWhiteSpace(valid.Id)) throw new DataError("route.missing");
+        string key = updating ? item.Route.Id : Guid.NewGuid().ToString("N");
+        string name = valid.Name;
+        if (!updating)
+        {
+            var names = _library.Values.Select(v => v.Route.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            for (int i = 2; names.Contains(name); i++) name = valid.Name[..Math.Min(90, valid.Name.Length)] + $" ({i})";
+        }
+        var saved = valid with { Id = key, Name = name, BaseHash = null, Revision = updating ? item.Route.Revision + 1 : 1 };
+        string path = updating ? item.Path : Path.Combine(_routes, key + ".json");
+        JsonFile.Save(path, saved);
+        _library[key] = (saved, RouteSource.Local, path, PackFiles.Digest(path));
+        return Get(key, editing: true);
+    }
+
+    public void Delete(string id, string? baseHash)
+    {
+        if (!_library.TryGetValue(id, out var selected) || selected.Source != RouteSource.Local)
+            throw new DataError("route.readOnly");
+        CheckUnchanged(selected.Path, selected.Hash);
+        if (selected.Hash != baseHash) throw new DataError("route.revision");
+        var trash = Directory.CreateDirectory(Path.Combine(_home, "trash")).FullName;
+        File.Move(selected.Path, Path.Combine(trash, Guid.NewGuid().ToString("N") + ".json"));
+        _library.Remove(id);
+    }
+
+    public void Export(string id, string destination)
+    {
+        var route = Get(id);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(route, JsonFile.Options);
+        string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        var spec = new PackManifest("route-" + Convert.ToHexStringLower(SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(id)))[..24], $"1.0.{route.Revision}", route.Name, "local",
+            "route", GameId, _version.ToString(3), route.MapId, new() { ["routes/path.json"] = digest });
+        PackFiles.Archive(destination, spec, _ => new MemoryStream(bytes, false));
+    }
+
+    public void ExportPlaylist(Job[] jobs, string destination)
+    {
+        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        var members = new Dictionary<string, byte[]>();
+        var names = new Dictionary<string, string>();
+        var bound = new List<Job>();
+        foreach (var job in jobs)
+        {
+            _validateJob(job);
+            if (string.IsNullOrEmpty(job.RouteId)) { bound.Add(job); continue; }
+            if (!names.TryGetValue(job.RouteId, out string? file))
+            {
+                file = $"routes/{names.Count + 1:D3}.json";
+                names.Add(job.RouteId, file);
+                var route = Get(job.RouteId) with { Id = Path.GetFileNameWithoutExtension(file) };
+                members.Add(file, JsonSerializer.SerializeToUtf8Bytes(route, JsonFile.Options));
+            }
+            bound.Add(job with { RouteId = file });
+        }
+        members.Add("playlist.json", JsonSerializer.SerializeToUtf8Bytes(bound, JsonFile.Options));
+        var hashes = members.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(SHA256.HashData(p.Value)));
+        string title = Path.GetFileNameWithoutExtension(destination);
+        var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { title, hashes }, JsonFile.Options));
+        var spec = new PackManifest("playlist-" + Convert.ToHexStringLower(digest)[..24], "1.0.0", title,
+            "local", "playlist", GameId, _version.ToString(3), names.Count > 0 ? MapId : "", hashes);
+        PackFiles.Validate(spec, GameId, _version, _locale);
+        PackFiles.Archive(destination, spec, name => new MemoryStream(members[name], false));
+    }
+
+    public AtlasInfo ImportMap(string path, double metersPerPixel, string version)
+    {
+        if (Workshop.Active("map").Any()) throw new DataError("atlas.workshop");
+        var bytes = File.ReadAllBytes(path);
+        using var image = Cv2.ImDecode(bytes, ImreadModes.Color);
+        if (image.Empty() || image.Width > 32768 || image.Height > 32768) throw new DataError("atlas.invalid");
+        string imageName = Convert.ToHexStringLower(SHA256.HashData(bytes)) + ".png";
+        string destination = Path.Combine(_atlasDirectory, imageName);
+        if (!File.Exists(destination))
+        {
+            string temp = destination + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                if (bytes.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+                    File.WriteAllBytes(temp, bytes);
+                else File.WriteAllBytes(temp, image.ToBytes(".png"));
+                File.Move(temp, destination);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        return SaveAtlas(new(Width: image.Width, Height: image.Height, HasImage: true),
+            imageName, metersPerPixel, version);
+    }
+
+    public AtlasInfo Calibrate(double metersPerPixel, string version)
+    {
+        if (Workshop.Active("map").Any()) throw new DataError("atlas.workshop");
+        return SaveAtlas(Atlas, Path.GetFileName(MapPath) ?? "", metersPerPixel, version);
+    }
+
+    private AtlasInfo SaveAtlas(AtlasInfo atlas, string filename, double metersPerPixel, string version)
+    {
+        if (string.IsNullOrWhiteSpace(version) || version.Length > 64 || !(metersPerPixel > 0))
+            throw new DataError("atlas.invalid");
+        var info = atlas with { Version = version.Trim(), MetersPerPixel = Math.Clamp(metersPerPixel, .001, 100),
+            Revision = Guid.NewGuid().ToString("N") };
+        JsonFile.Save(AtlasConfig, new LocalAtlas(info, filename));
+        MapPath = string.IsNullOrEmpty(filename) ? null : Path.Combine(_atlasDirectory, filename);
+        Atlas = info;
+        return Atlas;
+    }
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>VisionInspector</AssemblyName>
+    <RootNamespace>Apap.Tools.VisionInspector</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Games/AzurPromilia/AzurPromilia.csproj" />
+    <ProjectReference Include="../../src/Windows/Windows.csproj" />
+  </ItemGroup>
+</Project>

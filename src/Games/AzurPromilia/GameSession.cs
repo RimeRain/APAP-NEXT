@@ -1,0 +1,246 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia.Vision;
+
+namespace Apap.Games.AzurPromilia;
+
+/// <summary>Shared page observation and interruption handling. No plugin owns capture or physical input.</summary>
+public sealed class GameSession : IDisposable
+{
+    private readonly GameVision _vision;
+    private readonly Func<DeviceStatus> _device;
+    private readonly Action<string> _startClient;
+    private readonly Func<Scene, InputAction?>? _combat;
+    private long _afterFrame = -1;
+    private long _waitUntil;
+    private long _missingSince;
+    private long _lastLaunch;
+    private long _obscuredAt;
+    private int _escapeStep;
+    private long _lastWindow;
+    private long _captureId;
+    private bool _lostFocus;
+    private string? _previousPage;
+    private string? _block;
+    private bool _disengaged;
+    private bool _recovering;
+
+    public Settings Settings { get; }
+    public PageNavigation Navigation { get; }
+    public MapLocator? Locator { get; }
+    public MapFix? CurrentMap { get; private set; }
+    public int Discontinuity { get; private set; }
+    public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
+
+    public GameSession(Settings settings, GameAssets assets, ReadText text,
+        Func<DeviceStatus> device, Action<string> startClient, bool needMap,
+        Func<Scene, InputAction?>? combat = null)
+    {
+        Settings = settings;
+        _device = device;
+        _startClient = startClient;
+        _combat = combat;
+        Navigation = new(assets.Pages, settings);
+        _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages);
+        if (needMap && assets.MapPath != null)
+            Locator = new MapLocator(assets.MapPath, assets.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);
+    }
+
+    public void Reset()
+    {
+        _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
+        _afterFrame = -1;
+        _escapeStep = 0;
+        _previousPage = _block = null;
+        _disengaged = _recovering = false;
+        Navigation.Reset();
+        Discontinuity++;
+    }
+
+    public void Act(RunContext run, Scene scene, InputAction action, int settleMs)
+    {
+        run.Send(action);
+        _afterFrame = scene.FrameId;
+        _waitUntil = run.NowMs + settleMs;
+    }
+
+    public void Key(RunContext run, Scene scene, string binding, int settleMs = 320) =>
+        Act(run, scene, new(InputKind.Tap, Settings.Bindings[binding], 60), settleMs);
+
+    public bool Click(RunContext run, Scene scene, string hit, int settleMs = 320)
+    {
+        if (!scene.Hits.TryGetValue(hit, out var area)) return false;
+        Act(run, scene, new(InputKind.Click, From: area.Center), settleMs);
+        return true;
+    }
+
+    private void Interrupt(RunContext run, string reason)
+    {
+        if (!_disengaged)
+        {
+            run.Release();
+            Discontinuity++;
+            _disengaged = true;
+        }
+        run.Update(run.Live with { Status = reason, Pose = null, HeadingDeg = null, CameraDeg = null,
+            Confidence = 0, Prediction = null, Rejoin = null });
+    }
+
+    private void Lost(RunContext run, CancellationToken cancel)
+    {
+        var device = _device();
+        Interrupt(run, device.State);
+        _missingSince = _missingSince == 0 ? run.NowMs : _missingSince;
+        _afterFrame = -1;
+        _waitUntil = 0;
+        _previousPage = null;
+        if (Settings.AutoRestart && device.State == "device.missing" && Settings.GameExe.Length > 0 &&
+            run.NowMs - _missingSince >= 15000 && (_lastLaunch == 0 || run.NowMs - _lastLaunch > 120000))
+        {
+            cancel.ThrowIfCancellationRequested();
+            _lastLaunch = run.NowMs;
+            try
+            {
+                _startClient(Settings.GameExe);
+                run.Log.Add("session.restart");
+            }
+            catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
+            {
+                run.Log.Add("device.clientRunning");
+            }
+            catch (Exception ex)
+            {
+                run.Log.Add("session.restartFailed", ex.GetType().Name);
+            }
+        }
+    }
+
+    public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
+        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false)
+    {
+        if (frame == null)
+        {
+            Lost(run, cancel);
+            return null;
+        }
+        var device = _device();
+        if (!device.Foreground && Settings.Device.Input is
+            { Keyboard: InputChannel.SendInput, Click: InputChannel.SendInput, Turn: InputChannel.SendInput })
+        {
+            _lostFocus = true;
+            Interrupt(run, "device.focus");
+            return null;
+        }
+        if (_lostFocus || _lastWindow != frame.WindowId || _captureId != frame.CaptureId || _missingSince != 0)
+        {
+            Reset();
+            _lastWindow = frame.WindowId;
+            _captureId = frame.CaptureId;
+            _lostFocus = false;
+        }
+        long now = run.NowMs;
+        if (now < _waitUntil) return null;
+        // A static window is a valid observation. It cannot confirm a change caused by a later command.
+        if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
+        string? target = lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null);
+        var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel).ConfigureAwait(false);
+        CurrentMap = null;
+        if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
+        {
+            CurrentMap = Locator.LocateMap(frame, scene, cancel);
+            if (CurrentMap != null) scene = scene with { Page = "ap.map" };
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (!IsCurrent(frame)) return null;
+        _previousPage = scene.Page;
+        run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
+            HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg });
+        if (scene.InCombat)
+        {
+            Interrupt(run, "session.battle");
+            _recovering = true;
+            if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
+            return null;
+        }
+        if (_recovering)
+        {
+            Navigation.Reset();
+            _recovering = false;
+            run.Log.Add("session.reacquire");
+        }
+        if (scene.Transition && scene.Overlay == null)
+        {
+            Interrupt(run, "session.loading");
+            _waitUntil = now + 180;
+            return null;
+        }
+        bool accepted = (scene.Overlay == "ap.teleport" && acceptTeleport) ||
+                        (scene.Overlay == "ap.settlement" && awaitingReward);
+        if (!accepted && (scene.Overlay != null || scene.Page == "ap.unknown"))
+        {
+            Obstruction(scene, run);
+            return null;
+        }
+        _block = null;
+        _disengaged = false;
+        _escapeStep = 0;
+        _obscuredAt = 0;
+        return scene;
+    }
+
+    private void Obstruction(Scene scene, RunContext run)
+    {
+        string top = scene.Overlay ?? scene.Page;
+        Interrupt(run, "session.obscured");
+        if (_block != top)
+        {
+            _block = top;
+            _obscuredAt = run.NowMs;
+            _escapeStep = 0;
+        }
+        // Dangerous prompts never share the generic confirmation or blank-area action.
+        bool danger = top == "ap.cost" || scene.Hits.ContainsKey("danger");
+        if (danger)
+        {
+            run.Status("session.protected");
+            if (_escapeStep == 0 && Click(run, scene, "close", 750)) _escapeStep++;
+            return;
+        }
+        if (top == "ap.reconnect" && scene.Hits.ContainsKey("reconnect"))
+        {
+            if (_escapeStep >= 4)
+            {
+                run.Status("session.needsReview");
+                _waitUntil = run.NowMs + 900;
+                return;
+            }
+            run.Status("session.reconnecting");
+            if (Click(run, scene, "reconnect", 4000)) _escapeStep++;
+            return;
+        }
+        if (run.NowMs - _obscuredAt < 700) return;
+        while (_escapeStep < 3)
+        {
+            switch (_escapeStep++)
+            {
+                case 0:
+                    if (Click(run, scene, "close", 600)) return;
+                    if (top is "ap.blocker" or "ap.settlement" && Click(run, scene, "dismiss", 600)) return;
+                    break;
+                case 1:
+                    if (Click(run, scene, "safeBlank", 650)) return;
+                    break;
+                case 2:
+                    Key(run, scene, "menu", 850);
+                    return;
+            }
+        }
+        run.Status("session.needsReview");
+        _waitUntil = run.NowMs + 400;
+    }
+
+    public void Dispose()
+    {
+        _vision.Dispose();
+        Locator?.Dispose();
+    }
+}

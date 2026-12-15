@@ -1,0 +1,27 @@
+{
+  "namespace": "ap",
+  "pages": ["ap.world", "ap.menu", "ap.map", "ap.region", "ap.daily", "ap.mail"],
+  "edges": [
+    {"id":"ap.openMenu","from":"ap.world","to":"ap.menu","binding":"menu","cost":1},
+    {"id":"ap.avatar","from":"ap.world","to":"ap.menu","hit":"menu","cost":1.2},
+    {"id":"ap.openMap","from":"ap.world","to":"ap.map","binding":"map","cost":1},
+    {"id":"ap.minimap","from":"ap.world","to":"ap.map","hit":"minimap","cost":1.2},
+    {"id":"ap.rewards","from":"ap.world","to":"ap.daily","binding":"rewards","cost":1},
+    {"id":"ap.rewardsIcon","from":"ap.world","to":"ap.daily","hit":"daily","cost":1.3},
+    {"id":"ap.menuDaily","from":"ap.menu","to":"ap.daily","hit":"daily","cost":1},
+    {"id":"ap.menuMail","from":"ap.menu","to":"ap.mail","hit":"mail","cost":1},
+    {"id":"ap.menuBack","from":"ap.menu","to":"ap.world","binding":"menu","cost":1},
+    {"id":"ap.menuClose","from":"ap.menu","to":"ap.world","hit":"close","cost":1.2},
+    {"id":"ap.enterRegion","from":"ap.map","to":"ap.region","hit":"region","cost":1},
+    {"id":"ap.returnMap","from":"ap.region","to":"ap.map","hit":"world","cost":1},
+    {"id":"ap.regionBack","from":"ap.region","to":"ap.map","binding":"menu","cost":1.1},
+    {"id":"ap.closeMap","from":"ap.map","to":"ap.world","binding":"map","cost":1},
+    {"id":"ap.mapBack","from":"ap.map","to":"ap.world","binding":"menu","cost":1.3},
+    {"id":"ap.mapClose","from":"ap.map","to":"ap.world","hit":"close","cost":1.1},
+    {"id":"ap.returnWorld","from":"ap.region","to":"ap.world","binding":"map","cost":1},
+    {"id":"ap.closeDaily","from":"ap.daily","to":"ap.world","binding":"menu","cost":1},
+    {"id":"ap.leaveDaily","from":"ap.daily","to":"ap.world","hit":"close","cost":1.1},
+    {"id":"ap.closeMail","from":"ap.mail","to":"ap.menu","binding":"menu","cost":1},
+    {"id":"ap.leaveMail","from":"ap.mail","to":"ap.menu","hit":"close","cost":1.1}
+  ]
+}

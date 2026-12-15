@@ -1,0 +1,168 @@
+{
+  "ocr": {
+    "detection": "det.onnx",
+    "recognition": "rec.onnx",
+    "alphabet": "keys.txt",
+    "height": 48,
+    "width": 384,
+    "detectionSide": 960,
+    "space": true
+  },
+  "areas": {
+    "header": {"anchor":"stretch","x":0,"y":0,"w":1050,"h":208},
+    "body": {"anchor":"stretch","x":100,"y":160,"w":1720,"h":850},
+    "bottom": {"anchor":"stretch","x":0,"y":894,"w":1920,"h":186},
+    "footer": {"anchor":"stretch","x":0,"y":755,"w":1920,"h":325},
+    "dailyArea": {"anchor":"stretch","x":0,"y":85,"w":1615,"h":625},
+    "panelHeader": {"anchor":"stretch","x":1120,"y":15,"w":800,"h":632},
+    "mapMargin": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
+    "regionEntry": {"anchor":"stretch","x":1230,"y":705,"w":690,"h":375},
+    "teleportButton": {"anchor":"stretch","x":1160,"y":620,"w":760,"h":460},
+    "rewardActions": {"anchor":"stretch","x":295,"y":146,"w":1618,"h":926},
+    "rewardState": {"anchor":"stretch","x":0,"y":98,"w":1920,"h":982},
+    "dialog": {"anchor":"stretch","x":385,"y":127,"w":1150,"h":758},
+    "dialogButton": {"anchor":"stretch","x":482,"y":452,"w":968,"h":441},
+    "dismissArea": {"anchor":"stretch","x":396,"y":472,"w":1128,"h":598},
+    "combatArea": {"anchor":"center","x":490,"y":6,"w":955,"h":215},
+    "interactArea": {"anchor":"center","x":1008,"y":328,"w":518,"h":485},
+    "rideArea": {"anchor":"right","x":1560,"y":527,"w":338,"h":375}
+  },
+  "words": {
+    "mailTitle": {
+      "area": "header",
+      "positive": ["邮件","邮箱","收件箱","邮件箱"],
+      "negative": ["未读邮件","暂无","没有","删除","领取","附件","邮寄","聊天"]
+    },
+    "empty": {
+      "area": "body",
+      "positive": ["暂无邮件","邮箱为空","没有邮件","暂无任何邮件","暂无可查看的邮件","收件箱为空"]
+    },
+    "dailyTitle": {
+      "area": "header",
+      "positive": ["活跃度","日常活跃","活跃","每日奖励","日常奖励","日常任务"],
+      "negative": ["领取","当前","提升","剩余","获得","今日已","活动"]
+    },
+    "dailyPanel": {
+      "area": "dailyArea",
+      "positive": ["每日活跃度","今日活跃度","今日活跃","每日活跃","每日任务"],
+      "negative": ["领取","已完成","每周","+"]
+    },
+    "menuTitle": {
+      "area": "bottom",
+      "positive": ["星源之庭","星临图志","家园中枢"]
+    },
+    "loading": {
+      "area": "footer",
+      "positive": ["加载中","正在加载","载入中","正在载入","LOADING"]
+    },
+    "atlasTitle": {
+      "area": "header",
+      "positive": ["世界地图","大地图","新芽山谷","星原地图"],
+      "negative": ["探索度达到","奖励","传送到","解锁条件"]
+    },
+    "localTitle": {
+      "area": "header",
+      "positive": ["局部地图","区域地图","区域详情","区域探索","当前区域","层级选择"],
+      "negative": ["前往"]
+    },
+    "mapTools": {
+      "area": "mapMargin",
+      "positive": ["地图标记","传送锚点","探索进度","显示图标","地图缩放","切换区域","地图筛选"],
+      "negative": ["战斗","解锁条件","任务追踪"]
+    },
+    "region": {
+      "area": "regionEntry",
+      "positive": ["新芽山谷","区域地图","切换区域"],
+      "negative": ["传送","解锁","奖励"]
+    },
+    "world": {
+      "area": "mapMargin",
+      "positive": ["世界地图","返回大地图","返回世界地图"],
+      "negative": ["离开游戏","退出游戏"]
+    },
+    "teleportTitle": {
+      "area": "panelHeader",
+      "positive": ["传送锚点","传送装置","传送节点","传送阵","传送点","传送门"],
+      "negative": ["未解锁","尚未开启","无法传送"]
+    },
+    "teleport": {
+      "area": "teleportButton",
+      "positive": ["传送","立即传送","确认传送","前往传送","快速传送"],
+      "negative": ["费用","消耗","付费","次数不足","未解锁","无法","不可","已锁定","激活","未激活","已传送","解锁","前往激活","无法传送","未开启","距离","等级","已开启","冷却","封锁"],
+      "exact": true
+    },
+    "claim": {
+      "area": "rewardActions",
+      "positive": ["领取","一键领取","全部领取","领取全部","领取奖励","领取附件","领取全部附件","一键领取奖励"],
+      "negative": ["已领取","已领","不可","未达成","未完成","无法","暂无","不足","需要","奖励预览","解锁","领取条件","领取上限","已全部","未开启","次数","已达","付费","消耗","获得","剩余","领取完毕","已完成","等级"],
+      "exact": true
+    },
+    "claimed": {
+      "area": "rewardState",
+      "positive": ["已领取","已全部领取","奖励已领取","已领取全部","领取完毕","已领完","领取完成","今日已领取"],
+      "negative": ["未领取","未领完","尚有","可以领取","未全部领取","未完成"]
+    },
+    "unavailable": {
+      "area": "rewardState",
+      "positive": ["暂无可领取","不可领取","未满足条件","未达成","暂无可领","已过期","未完成"],
+      "negative": ["未完成任务可"]
+    },
+    "settlement": {
+      "area": "dialog",
+      "positive": ["获得奖励","恭喜获得","领取成功","已获得以下物品","获得以下物品","获得道具","奖励结算"],
+      "negative": ["消耗","预览","可获得","预计","概率","额外购买","完成后"]
+    },
+    "dismiss": {
+      "area": "dismissArea",
+      "positive": ["点击空白处关闭","点击空白区域关闭","点击任意位置继续","点击任意处关闭","点击空白处继续","点击屏幕继续","收下","关闭"],
+      "negative": ["消费","购买","退出","是否"]
+    },
+    "safeBlank": {
+      "area": "dismissArea",
+      "positive": ["点击空白处关闭","点击任意处关闭","点击空白区域关闭","点击空白处继续"],
+      "negative": ["消费","购买","退出","是否"]
+    },
+    "disconnected": {
+      "area": "dialog",
+      "positive": ["连接中断","已断开连接","网络连接异常","网络异常","与服务器断开","网络连接失败","重新连接服务器","连接超时"]
+    },
+    "reconnect": {
+      "area": "dialogButton",
+      "positive": ["重新连接","重连","重新登录","重新登陆","点击重试","重试"],
+      "negative": ["购买","消耗","花费"],
+      "exact": true
+    },
+    "danger": {
+      "area": "dialog",
+      "positive": ["购买","付费","消耗","花费","扣除","支付","充值","退出游戏","是否退出","退出至","退出到","返回登录","离开副本","注销","删除","使用道具","进行兑换","兑换所需","确认兑换","重置次数","确认使用","确定使用","确认消耗","恢复体力","补充体力","开通","销毁","提交道具","提交物品","确认提交","出售","分解"],
+      "negative": ["不消耗","无需消耗","不扣除","免费领取","已购买"]
+    },
+    "notice": {
+      "area": "dialog",
+      "positive": ["系统公告","公告详情","活动公告","更新公告","今日不再显示","今日不再提示","登录奖励","登录送礼"],
+      "negative": ["购买","消耗"]
+    },
+    "maintenance": {
+      "area": "dialog",
+      "positive": ["服务器维护中","维护公告","维护通知"]
+    },
+    "combat": {
+      "area": "combatArea",
+      "positive": ["脱离战斗","战斗中","战斗剩余时间","战斗倒计时","锁定目标"],
+      "negative": ["未进入战斗","离开战斗后","不在战斗","任务","战斗中不可","退出战斗后"]
+    },
+    "interact": {
+      "area": "interactArea",
+      "positive": ["交互","调查","对话","开启","采集","拾取"],
+      "negative": ["消耗","出售","需要","购买","战斗中","付费","确认"]
+    },
+    "flying": {
+      "area": "rideArea",
+      "positive": ["提升高度","降低高度"]
+    },
+    "mounted": {
+      "area": "rideArea",
+      "positive": ["退出骑乘","结束骑乘","解除骑乘"]
+    }
+  }
+}

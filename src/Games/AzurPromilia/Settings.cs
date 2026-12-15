@@ -1,0 +1,50 @@
+using Apap.Core;
+
+namespace Apap.Games.AzurPromilia;
+
+public sealed record Settings(
+    DeviceOptions Device, Dictionary<string, string> Bindings, string GameLocale = "zh-CN",
+    string UiLocale = "zh-CN", bool Developer = false, bool AutoRestart = false, string GameExe = "",
+    string CatalogUrl = "", double TurnPixelsPerDegree = 3.2, double MiniPixelsPerMeter = 1 / Vision.MiniSearch.DefaultScale,
+    double MoveMetersPerSecond = 6.5, bool ShowPreview = true)
+{
+    public static Settings Defaults() => new(
+        new(ProcessName: "AzurPromilia", Input: new()),
+        new()
+        {
+            ["forward"] = "W", ["backward"] = "S", ["left"] = "A", ["right"] = "D",
+            ["interact"] = "F", ["map"] = "M", ["menu"] = "Escape", ["rewards"] = "F5", ["jump"] = "Space"
+        });
+
+    public Settings Normalize()
+    {
+        var defaults = Defaults();
+        var bindings = defaults.Bindings;
+        foreach (string semantic in bindings.Keys.ToArray())
+        {
+            string? key = Bindings?.GetValueOrDefault(semantic);
+            if (!string.IsNullOrWhiteSpace(key)) bindings[semantic] = key.Trim();
+        }
+        var options = Device ?? defaults.Device;
+        string stop = string.IsNullOrWhiteSpace(options.StopKey) ? defaults.Device.StopKey : options.StopKey.Trim();
+        if (string.Equals(bindings["forward"], bindings["backward"], StringComparison.OrdinalIgnoreCase))
+            throw new DataError("settings.directionConflict");
+        return this with
+        {
+            Device = options with
+            {
+                Input = options.Input ?? new(),
+                ProcessName = string.IsNullOrWhiteSpace(options.ProcessName) ? defaults.Device.ProcessName : options.ProcessName.Trim(),
+                StopKey = stop
+            },
+            Bindings = bindings, CatalogUrl = CatalogUrl?.Trim() ?? "", GameExe = GameExe?.Trim() ?? "",
+            GameLocale = System.Globalization.CultureInfo.GetCultureInfo(GameLocale ?? "zh-CN").Name,
+            UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
+            MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),
+            MoveMetersPerSecond = Math.Clamp(MoveMetersPerSecond, .5, 100)
+        };
+    }
+}
+
+public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
+    AtlasInfo Atlas, string? MapPath);

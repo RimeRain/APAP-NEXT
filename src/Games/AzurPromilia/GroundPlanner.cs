@@ -1,0 +1,223 @@
+using Apap.Core;
+
+namespace Apap.Games.AzurPromilia;
+
+public sealed class GroundPlanner
+{
+    private readonly AtlasInfo _atlas;
+    private readonly WorldPoint[][] _fences;
+    private readonly int _groundLayer;
+    private readonly Segments? _walls;
+    private readonly Segments? _roads;
+    private static readonly (int X, int Y)[] Steps =
+        [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, -1), (-1, 1)];
+
+    public GroundPlanner(AtlasInfo atlas, Route route)
+    {
+        _atlas = atlas;
+        _fences = route.Fences ?? [];
+        _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
+        List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
+        foreach (var polygon in _fences)
+            for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
+        foreach (var line in route.Roads ?? [])
+            for (int i = 1; i < line.Length; i++) roads.Add((line[i - 1], line[i]));
+        if (walls.Count > 0) _walls = new(walls.ToArray());
+        if (roads.Count > 0) _roads = new(roads.ToArray());
+    }
+
+    public RoutePlan Plan(Route route, CancellationToken token = default)
+    {
+        List<Leg> legs = [];
+        double length = 0;
+        int n = route.Points.Length;
+        if (n < 2) return new([], 0);
+        for (int i = 0; i < (route.Loop ? n : n - 1); i++)
+        {
+            int j = (i + 1) % n;
+            var a = route.Points[i];
+            var b = route.Points[j];
+            var path = Connect(a, b, token);
+            length += Geometry.Length(path);
+            legs.Add(new(i, j, path, path.Length == 0, b.Layer, b.Travel));
+        }
+        return new([.. legs], length);
+    }
+
+    public WorldPoint[] Connect(Waypoint a, Waypoint b, CancellationToken token = default)
+    {
+        if (!Route.GroundLeg(a, b, _groundLayer)) return [];
+        return Find(a.Position, b.Position, token);
+    }
+
+    public bool Reaches(Waypoint target, WorldPoint here, WorldPoint? last, double maxStep)
+    {
+        if (here.DistanceTo(target.Position) <= target.Radius) return Clear(here, target.Position);
+        return target.Kind == WaypointKind.Pass && last is { } prior &&
+            Geometry.Crossed(prior, here, target.Position, target.Radius, maxStep) &&
+            Clear(prior, here) && Clear(here, target.Position);
+    }
+
+    public bool Clear(WorldPoint a, WorldPoint b)
+    {
+        if (!_atlas.Contains(a) || !_atlas.Contains(b)) return false;
+        if (_walls?.Touches(a, b) == true) return false;
+        foreach (var polygon in _fences)
+            if (Geometry.Inside(a, polygon)) return false;
+        return true;
+    }
+
+    private bool OnRoad(WorldPoint p, double radius) => _roads?.Touches(p, p, radius) == true;
+
+    // A balanced bounding volume hierarchy shared by hard intersections and road proximity queries.
+    // Long segments belong to one leaf even when they cross the entire atlas.
+    private sealed class Segments
+    {
+        private readonly double _left, _right, _top, _bottom;
+        private readonly Segments? _lo, _hi;
+        private readonly (WorldPoint A, WorldPoint B)[]? _leaf;
+
+        public Segments(Span<(WorldPoint A, WorldPoint B)> segments)
+        {
+            _left = _right = segments[0].A.X;
+            _top = _bottom = segments[0].A.Y;
+            foreach (var (a,b) in segments)
+            {
+                _left = Math.Min(_left, Math.Min(a.X,b.X));
+                _right = Math.Max(_right, Math.Max(a.X,b.X));
+                _top = Math.Min(_top, Math.Min(a.Y,b.Y));
+                _bottom = Math.Max(_bottom, Math.Max(a.Y,b.Y));
+            }
+            if (segments.Length <= 8)
+            {
+                _leaf = segments.ToArray();
+                return;
+            }
+            if (_right - _left > _bottom - _top)
+                segments.Sort(static (r,s) => (r.A.X + r.B.X).CompareTo(s.A.X + s.B.X));
+            else segments.Sort(static (r,s) => (r.A.Y + r.B.Y).CompareTo(s.A.Y + s.B.Y));
+            int half = segments.Length / 2;
+            _lo = new(segments[..half]);
+            _hi = new(segments[half..]);
+        }
+
+        public bool Touches(WorldPoint p, WorldPoint q, double radius = 0)
+        {
+            if (Math.Max(p.X,q.X) < _left - radius || Math.Min(p.X,q.X) > _right + radius ||
+                Math.Max(p.Y,q.Y) < _top - radius || Math.Min(p.Y,q.Y) > _bottom + radius) return false;
+            if (_leaf == null) return _lo!.Touches(p,q,radius) || _hi!.Touches(p,q,radius);
+            foreach (var (a,b) in _leaf)
+                if (radius == 0 ? Geometry.Intersects(p,q,a,b) : Geometry.Distance(p,a,b) <= radius)
+                    return true;
+            return false;
+        }
+    }
+
+    // A temporary obstacle is local to the current target. It never changes stored geometry.
+    public WorldPoint[] Find(WorldPoint start, WorldPoint goal, CancellationToken token = default,
+        WorldPoint? obstruction = null)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
+        foreach (var fence in _fences)
+            if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];
+
+        bool Traversable(WorldPoint p, WorldPoint q)
+        {
+            if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
+            return _walls?.Touches(p, q) != true;
+        }
+
+        double distance = start.DistanceTo(goal);
+        if ((_roads == null || distance < 5) && Traversable(start, goal)) return [start, goal];
+
+        double width = _atlas.Width * _atlas.MetersPerPixel;
+        double height = _atlas.Height * _atlas.MetersPerPixel;
+        // Use a fine local grid first. A second, wider grid searches beyond long hard fences.
+        double margin = Math.Clamp(distance * .4, 22, 120);
+        for (int stage = 0; stage < 2; stage++)
+        {
+            double size = stage == 0 ? margin : Math.Max(width, height);
+            double left = Math.Max(0, Math.Min(start.X, goal.X) - size);
+            double top = Math.Max(0, Math.Min(start.Y, goal.Y) - size);
+            double right = Math.Min(width, Math.Max(start.X, goal.X) + size);
+            double bottom = Math.Min(height, Math.Max(start.Y, goal.Y) + size);
+            double cell = Math.Max(1, Math.Max(right - left, bottom - top) / 550);
+            int cols = (int)Math.Ceiling((right - left) / cell);
+            int rows = (int)Math.Ceiling((bottom - top) / cell);
+
+            int Index(WorldPoint p) => Math.Clamp((int)((p.Y - top) / cell), 0, rows - 1) * cols
+                + Math.Clamp((int)((p.X - left) / cell), 0, cols - 1);
+            int first = Index(start), last = Index(goal);
+            WorldPoint Center(int index) => index == first ? start : index == last ? goal :
+                new(left + (index % cols + .5) * cell, top + (index / cols + .5) * cell);
+            if (first == last) return Traversable(start, goal) ? [start, goal] : [];
+
+            var open = new PriorityQueue<int, double>();
+            var came = new int[rows * cols];
+            var cost = new double[came.Length];
+            var weight = new double[came.Length];
+            var visited = new bool[came.Length];
+            Array.Fill(cost, double.PositiveInfinity);
+            cost[first] = 0;
+            open.Enqueue(first, 0);
+            const double roadWeight = .58;
+            int seen = 0;
+            while (open.TryDequeue(out int index, out _))
+            {
+                if (visited[index]) continue;
+                visited[index] = true;
+                if ((seen++ & 63) == 0) token.ThrowIfCancellationRequested();
+                if (index == last)
+                {
+                    List<WorldPoint> points = [goal];
+                    var at = last;
+                    while (at != first)
+                    {
+                        at = came[at];
+                        points.Add(Center(at));
+                    }
+                    points.Reverse();
+                    List<WorldPoint> simplified = [start];
+                    int a = 0;
+                    while (a < points.Count - 1)
+                    {
+                        int b = a + 1;
+                        bool useRoad = OnRoad(points[b], cell * 1.3);
+                        for (int c = b + 1; c < points.Count; c++)
+                        {
+                            if (OnRoad(points[c], cell * 1.3) != useRoad ||
+                                !Traversable(points[a], points[c])) break;
+                            if (useRoad && Geometry.Distance(points[b], points[a], points[c]) > cell) break;
+                            if (useRoad && !OnRoad(Geometry.Lerp(points[a], points[c], .5), cell * 1.3)) break;
+                            b = c;
+                        }
+                        simplified.Add(points[b]);
+                        a = b;
+                    }
+                    return [.. simplified];
+                }
+
+                int x = index % cols, y = index / cols;
+                var p = Center(index);
+                foreach (var (dx, dy) in Steps)
+                {
+                    int nx = x + dx, ny = y + dy;
+                    if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+                    int next = ny * cols + nx;
+                    if (visited[next]) continue;
+                    var q = Center(next);
+                    if (!_atlas.Contains(q) || !Traversable(p, q)) continue;
+                    if (weight[next] == 0) weight[next] = OnRoad(q, cell * 1.3) ? roadWeight : 1;
+                    double candidate = cost[index] + p.DistanceTo(q) * weight[next];
+                    if (candidate >= cost[next]) continue;
+                    cost[next] = candidate;
+                    came[next] = index;
+                    open.Enqueue(next, candidate + q.DistanceTo(goal) * (_roads != null ? roadWeight : 1));
+                }
+            }
+            if (left == 0 && top == 0 && right == width && bottom == height) break;
+        }
+        return [];
+    }
+}

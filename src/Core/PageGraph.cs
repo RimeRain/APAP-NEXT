@@ -45,6 +45,9 @@ public sealed class PageGraph
         }
     }
 
+    public IEnumerable<string> Neighbors(string page) =>
+        _out.TryGetValue(page, out var edges) ? edges.Select(edge => edge.To).Distinct() : [];
+
     public PageEdge[] Path(string from, string to, Func<PageEdge, bool> firstVisible,
         IReadOnlyDictionary<string, int>? failures = null, string? permission = null)
     {

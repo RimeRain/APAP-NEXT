@@ -1,6 +1,6 @@
 namespace Apap.Core;
 
-public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "daily");
+public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "");
 public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
 public enum StepResult { Continue, Done, Partial, Unavailable }
@@ -49,7 +49,15 @@ public sealed class RunContext
     public long NowMs => Environment.TickCount64;
 
     internal void Bind(long lease) => _lease = lease;
-    public void Send(InputAction action) => _dispatch(_lease, action);
+    internal long CaptureId { get; set; }
+    internal long FrameSequence { get; set; }
+    public long LastCommandFrame { get; private set; } = -1;
+
+    public void Send(InputAction action)
+    {
+        if (action.Kind is not (InputKind.ReleaseAll or InputKind.Release)) LastCommandFrame = FrameSequence;
+        _dispatch(_lease, action with { CaptureId = CaptureId });
+    }
     public void Release() => Send(new(InputKind.ReleaseAll));
 
     public void Update(ProgressView value)
@@ -123,6 +131,11 @@ public sealed class Engine : IAsyncDisposable
     }
 
     public bool Active { get { lock (_gate) return _state is RunState.Running or RunState.Paused; } }
+
+    public bool UsesRoute(string id)
+    {
+        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_index).Any(j => j.RouteId == id);
+    }
 
     public RunView View()
     {
@@ -339,7 +352,7 @@ public sealed class Engine : IAsyncDisposable
     private async Task<StepResult> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime)
     {
         int consecutiveErrors = 0;
-        bool reset = false;
+        bool reset = false, claimed = false;
         while (true)
         {
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
@@ -351,6 +364,8 @@ public sealed class Engine : IAsyncDisposable
                 if (_lease == 0)
                 {
                     _lease = Interlocked.Increment(ref _id);
+                    reset |= claimed;
+                    claimed = true;
                     _claim(_lease);
                     run.Bind(_lease);
                 }
@@ -366,6 +381,8 @@ public sealed class Engine : IAsyncDisposable
                 int wait;
                 using (var frame = _acquire())
                 {
+                    run.CaptureId = frame?.CaptureId ?? 0;
+                    run.FrameSequence = frame?.Sequence ?? -1;
                     var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
                     pulse.ThrowIfCancellationRequested();
                     consecutiveErrors = 0;

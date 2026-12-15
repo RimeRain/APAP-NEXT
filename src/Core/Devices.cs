@@ -54,7 +54,8 @@ public sealed record DeviceStatus(
     bool HotkeyReady = false,
     double Fps = 0,
     long InputErrors = 0,
-    int HeldCount = 0);
+    int HeldCount = 0,
+    long CaptureId = 0);
 
 public readonly record struct InputAction(
     InputKind Kind,
@@ -62,7 +63,8 @@ public readonly record struct InputAction(
     int DurationMs = 0,
     Pixel From = default,
     Pixel To = default,
-    int Value = 0);
+    int Value = 0,
+    long CaptureId = 0);
 
 /// <summary>BGRA8, top down, in physical client pixels. One reference per capture slot or reader.</summary>
 public sealed class Frame(
@@ -70,6 +72,7 @@ public sealed class Frame(
     byte[] pixels, PixelRect content, CaptureMode source, bool pooled = true) : IDisposable
 {
     private int _references = 1;
+    public long CaptureId { get; set; }
     public long WindowId { get; } = windowId;
     public long Sequence { get; } = sequence;
     public long CapturedMs { get; } = capturedMs;

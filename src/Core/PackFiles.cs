@@ -17,6 +17,8 @@ public static class PackFiles
         { "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6",
           "com7", "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
 
+    public static bool Supports(string type) => Types.Contains(type);
+
     public static bool ValidName(string? name) => name is { Length: > 0 and <= 96 }
         && name[0] != '.' && name[^1] != '.' && !Reserved.Contains(name.Split('.')[0])
         && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
@@ -35,14 +37,17 @@ public static class PackFiles
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
+    // A three-component package version compares equally to a .NET assembly's trailing zero.
+    private static Version Full(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
+
     public static void Validate(PackManifest spec, string game, Version host, string locale)
     {
         if (!ValidName(spec.Id) || !ValidName(spec.Version) || !Version.TryParse(spec.Version, out _) ||
-            !Types.Contains(spec.Type) || string.IsNullOrWhiteSpace(spec.Title) ||
+            !Supports(spec.Type) || string.IsNullOrWhiteSpace(spec.Title) ||
             string.IsNullOrWhiteSpace(spec.Author) || spec.Files is not { Count: > 0 and < MaxFiles })
             throw new DataError("pack.manifest");
-        if (spec.Game != game || !Version.TryParse(spec.MinHost, out var min) || min > host ||
-            (spec.MaxHost != null && (!Version.TryParse(spec.MaxHost, out var max) || host > max)) ||
+        if (spec.Game != game || !Version.TryParse(spec.MinHost, out var min) || Full(min) > Full(host) ||
+            (spec.MaxHost != null && (!Version.TryParse(spec.MaxHost, out var max) || Full(host) > Full(max))) ||
             spec.Locale != "common" && spec.Locale != locale)
             throw new DataError("pack.compatibility");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +60,8 @@ public static class PackFiles
             {
                 "route" => file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal),
                 "map" => file is "atlas.json" or "atlas.png",
-                "playlist" => file == "playlist.json",
+                "playlist" => file == "playlist.json" ||
+                    (file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal)),
                 "strategy" => file == "strategy.json",
                 "visual" => file.StartsWith("visual/common/", StringComparison.Ordinal)
                     || file.StartsWith($"visual/{locale}/", StringComparison.Ordinal),
@@ -63,6 +69,7 @@ public static class PackFiles
             };
             if (!allowed) throw new DataError("pack.type");
         }
+        if (spec.Type == "playlist" && !spec.Files.ContainsKey("playlist.json")) throw new DataError("pack.manifest");
         if (spec.Type == "map" && (!spec.Files.ContainsKey("atlas.json") || !spec.Files.ContainsKey("atlas.png")))
             throw new DataError("pack.manifest");
     }
@@ -221,10 +228,12 @@ public static class PackFiles
             {
                 using (var metadata = zip.CreateEntry("manifest.json").Open())
                     JsonSerializer.Serialize(metadata, spec, JsonFile.Options);
+                long total = 0;
                 foreach (string file in spec.Files.Keys.Order(StringComparer.Ordinal))
                 {
                     using var output = zip.CreateEntry(file).Open();
                     using var input = read(file);
+                    total = CheckSize(file, input.Length, total);
                     input.CopyTo(output);
                 }
             }

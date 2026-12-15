@@ -39,18 +39,45 @@ public sealed class Workshop
         _version = version;
         _log = log;
         _inspect = inspect;
-        _shelf = File.Exists(Pointers) ? JsonFile.Read<Shelf>(Pointers) : new([], [], [], []);
-        if (File.Exists(Cached)) _index = JsonFile.Read<CatalogItem[]>(Cached);
+        _shelf = ReadCache(Pointers, new Shelf([], [], [], []), shelf =>
+            shelf.Active != null && shelf.History != null && shelf.Blocked?.All(b => b != null) == true &&
+            shelf.Versions?.All(v => v?.Manifest != null && PackFiles.ValidName(v.Manifest.Id) &&
+                                     PackFiles.ValidName(v.Manifest.Version)) == true);
+        _index = ReadCache(Cached, Array.Empty<CatalogItem>(), list => list.All(ValidItem));
         foreach (var (id, value) in _shelf.Active.ToArray())
         {
             try { _ = Verify(id, value); }
-            catch (Exception error) when (error is DataError or IOException or JsonException or UnauthorizedAccessException)
+            catch (DataError error) when (error.Key == "pack.compatibility")
+            {
+                _log.Add(error.Key, id);
+                Unsubscribe(id);
+            }
+            catch (Exception error) when (error is DataError or IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
             {
                 _log.Add("pack.disabled", id);
                 Block([new(id, value)]);
             }
         }
     }
+
+    private T ReadCache<T>(string path, T empty, Func<T, bool> valid) where T : class
+    {
+        if (!File.Exists(path)) return empty;
+        try
+        {
+            var value = JsonFile.Read<T>(path);
+            if (valid(value)) return value;
+        }
+        catch (Exception error) when (error is JsonException or DataError) { }
+        _log.Add("pack.cacheInvalid", Path.GetFileName(path));
+        File.Copy(path, path + "." + Guid.NewGuid().ToString("N") + ".bak");
+        return empty;
+    }
+
+    private static bool ValidItem(CatalogItem item) => item != null && PackFiles.ValidName(item.Id) &&
+        Version.TryParse(item.Version, out _) && !string.IsNullOrWhiteSpace(item.Title) &&
+        !string.IsNullOrWhiteSpace(item.Author) && !string.IsNullOrWhiteSpace(item.Url) &&
+        PackFiles.IsHash(item.Sha256) && PackFiles.Supports(item.Type);
 
     private void Store(Shelf updated)
     {
@@ -91,11 +118,11 @@ public sealed class Workshop
             var spec = local?.Manifest;
             var blocked = _shelf.Blocked.Where(b => b.Id == id).Select(b => b.Version).ToArray();
             rows.Add(new(id, remote?.Version ?? spec!.Version, remote?.Title ?? spec!.Title,
-                remote?.Author ?? spec!.Author, remote?.Type ?? spec!.Type, remote?.Locale ?? spec!.Locale,
-                remote?.MapId ?? spec!.MapId, remote?.Sha256 ?? local!.Hash, local?.Source ?? "catalog",
+                remote?.Author ?? spec!.Author, remote?.Type ?? spec!.Type, remote?.Locale ?? spec?.Locale ?? "common",
+                remote?.MapId ?? spec?.MapId ?? "", remote?.Sha256 ?? local!.Hash, local?.Source ?? "catalog",
                 versions.Select(v => v.Manifest.Version).ToArray(), active, blocked,
                 remote != null && !blocked.Contains(remote.Version) && remote.Version != active,
-                remote?.Description ?? spec!.Description));
+                remote?.Description ?? spec?.Description ?? ""));
         }
         return [.. rows];
     }
@@ -142,12 +169,16 @@ public sealed class Workshop
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in catalog.Packages)
         {
-            if (!PackFiles.ValidName(p.Id) || !names.Add(p.Id) || !Version.TryParse(p.Version, out _) ||
-                string.IsNullOrWhiteSpace(p.Title) || !PackFiles.IsHash(p.Sha256) ||
+            if (!ValidItem(p) || !names.Add(p.Id) ||
                 !Uri.TryCreate(baseUrl, p.Url, out var resolved)) throw new DataError("pack.index");
             rows.Add(p with { Url = Https(resolved.AbsoluteUri).AbsoluteUri });
         }
-        if (catalog.Blocked is { Length: > 0 }) Block(catalog.Blocked);
+        if (catalog.Blocked is { Length: > 0 } removed)
+        {
+            if (removed.Any(p => p == null || !PackFiles.ValidName(p.Id) || !Version.TryParse(p.Version, out _)))
+                throw new DataError("pack.index");
+            Block(removed);
+        }
         JsonFile.Save(Cached, rows);
         _index = [.. rows];
     }
@@ -235,7 +266,11 @@ public sealed class Workshop
                 Activate(id, version);
                 return;
             }
-            catch (Exception ex) when (ex is DataError or IOException or JsonException)
+            catch (DataError error) when (error.Key == "pack.compatibility")
+            {
+                _log.Add(error.Key, id + " " + version);
+            }
+            catch (Exception ex) when (ex is DataError or IOException or JsonException or InvalidDataException)
             {
                 _log.Add("pack.disabled", id + " " + version);
                 Block([new(id, version)]);

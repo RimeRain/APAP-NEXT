@@ -8,6 +8,7 @@ public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, str
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail);
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
+public sealed record TrackPage(IReadOnlyList<WorldPoint> Points, long? Before);
 public sealed record Checkpoint(int Next, int Skipped, WorldPoint? LastPosition);
 
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
@@ -125,8 +126,11 @@ public sealed class RunJournal : IAsyncDisposable
             row.IsDBNull(2) ? null : new WorldPoint(row.GetDouble(2), row.GetDouble(3)));
     }
 
-    public void RecordCycle(string name, DateOnly day, string result) => Enqueue(db =>
-        Execute(db, "INSERT OR REPLACE INTO cycles VALUES($0,$1,$2)", name, day.ToString("O"), result));
+    public void RecordCycle(string name, DateOnly day, string result, bool replaceExisting) => Enqueue(db =>
+        Execute(db, """
+            INSERT INTO cycles VALUES($0,$1,$2)
+            ON CONFLICT(name,day) DO UPDATE SET result=excluded.result WHERE $3
+            """, name, day.ToString("O"), result, replaceExisting));
 
     public Dictionary<string, string> Cycles(DateOnly day)
     {
@@ -172,15 +176,23 @@ public sealed class RunJournal : IAsyncDisposable
         new Discovery(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2), new(r.GetDouble(3), r.GetDouble(4)),
             r.GetString(5), r.GetString(6), r.GetString(7)));
 
-    public IReadOnlyList<WorldPoint> Track(long id)
+    public TrackPage Track(long id, long? before)
     {
+        const int size = 2048;
         using var db = Open();
-        using var cmd = Query(db, "SELECT x,y FROM samples WHERE run=$0 ORDER BY id DESC LIMIT 8192", id);
+        using var cmd = Query(db, """
+            SELECT id,x,y FROM samples WHERE run=$0 AND id<$1 ORDER BY id DESC LIMIT $2
+            """, id, before ?? long.MaxValue, size + 1);
         using var reader = cmd.ExecuteReader();
         List<WorldPoint> points = [];
-        while (reader.Read()) points.Add(new(reader.GetDouble(0), reader.GetDouble(1)));
+        long oldest = 0;
+        while (points.Count < size && reader.Read())
+        {
+            oldest = reader.GetInt64(0);
+            points.Add(new(reader.GetDouble(1), reader.GetDouble(2)));
+        }
         points.Reverse();
-        return points;
+        return new(points, points.Count == size && reader.Read() ? oldest : null);
     }
 
     public async ValueTask DisposeAsync()

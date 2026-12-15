@@ -1,0 +1,405 @@
+namespace Apap.Core;
+
+public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "daily");
+public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
+public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
+public enum StepResult { Continue, Done, Partial, Unavailable }
+
+/// <summary>A new instance owns one round and one goal. All volatile navigation state is reset on resume.</summary>
+public interface IActivity : IDisposable
+{
+    string Label { get; }
+    int Count { get; }
+    void Reset();
+    ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
+}
+
+public sealed record ProgressView(
+    string Status = "task.idle", string Page = "", string Overlay = "",
+    int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
+    double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
+    WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null);
+
+public sealed record RunView(
+    long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
+    int Round, int Rounds, Job[] Queue, ProgressView Live, WorldPoint[] Measured);
+
+public sealed class RunContext
+{
+    private readonly Lock _gate = new();
+    private readonly Queue<WorldPoint> _track = new(1024);
+    private readonly Action<long, InputAction> _dispatch;
+    private WorldPoint? _saved;
+    private long _lease;
+    private ProgressView _current = new("task.starting");
+    private long _lastStatusAt;
+
+    internal RunContext(long id, RunJournal journal, RecentLog log, Action<long, InputAction> dispatch)
+    {
+        Id = id;
+        Journal = journal;
+        Log = log;
+        _dispatch = dispatch;
+    }
+
+    public long Id { get; }
+    public RunJournal Journal { get; }
+    public RecentLog Log { get; }
+    public ProgressView Live => Volatile.Read(ref _current);
+    public long NowMs => Environment.TickCount64;
+
+    internal void Bind(long lease) => _lease = lease;
+    public void Send(InputAction action) => _dispatch(_lease, action);
+    public void Release() => Send(new(InputKind.ReleaseAll));
+
+    public void Update(ProgressView value)
+    {
+        if (value.Status != _current.Status && NowMs - _lastStatusAt >= 250)
+        {
+            Log.Add(value.Status);
+            _lastStatusAt = NowMs;
+        }
+        Volatile.Write(ref _current, value);
+    }
+
+    public void Status(string key)
+    {
+        if (_current.Status != key) Update(_current with { Status = key });
+    }
+
+    public void Measure(WorldPoint position, double score)
+    {
+        Update(Live with { Pose = position, Confidence = score });
+        lock (_gate)
+        {
+            if (_track.Count > 0 && _last is { } p && p.DistanceTo(position) < .75) return;
+            if (_track.Count == 1024) _track.Dequeue();
+            _track.Enqueue(position);
+            _last = position;
+        }
+        if (_saved == null || _saved.Value.DistanceTo(position) >= 12)
+        {
+            Journal.Sample(Id, position);
+            _saved = position;
+        }
+    }
+
+    private WorldPoint? _last;
+    internal WorldPoint[] Track() { lock (_gate) return _track.ToArray(); }
+}
+
+public sealed class Engine : IAsyncDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly Func<Frame?> _acquire;
+    private readonly Action<long> _claim;
+    private readonly Action<long> _revoke;
+    private readonly Action<long, InputAction> _send;
+    private readonly RunJournal _journal;
+    private readonly RecentLog _log;
+    private long _id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    private Task _worker = Task.CompletedTask;
+    private CancellationTokenSource? _lifetime;
+    private CancellationTokenSource? _pulse;
+    private long _lease;
+    private RunState _state;
+    private RunContext? _run;
+    private Job[] _jobs = [];
+    private int _index;
+    private string _label = "";
+    private int _count;
+    private int _round;
+    private bool _closed;
+
+    public Engine(RunJournal journal, RecentLog log, Func<Frame?> acquire,
+        Action<long> claim, Action<long> revoke, Action<long, InputAction> send)
+    {
+        _journal = journal;
+        _log = log;
+        _acquire = acquire;
+        _claim = claim;
+        _revoke = revoke;
+        _send = send;
+    }
+
+    public bool Active { get { lock (_gate) return _state is RunState.Running or RunState.Paused; } }
+
+    public RunView View()
+    {
+        lock (_gate)
+        {
+            var job = _jobs.ElementAtOrDefault(_index);
+            var live = _run?.Live ?? new();
+            if (_state != RunState.Running)
+            {
+                string key = _state switch
+                {
+                    RunState.Paused => "task.paused",
+                    RunState.Stopped => "task.stopped",
+                    RunState.Failed => "task.failed",
+                    RunState.Done when live.Status != "task.partial" => "task.done",
+                    _ => live.Status
+                };
+                live = live with { Status = key };
+            }
+            return new(_run?.Id ?? 0, _state, job?.Plugin ?? "", job?.RouteId ?? "", _label, _count,
+                _round, job?.Rounds ?? 0, Active ? _jobs[(_index + 1)..] : [],
+                live, _run?.Track() ?? []);
+        }
+    }
+
+    // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
+    public void Start(Job[] jobs, Func<Job, IActivity> create)
+    {
+        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            StopLocked();
+            var previous = _worker;
+            _jobs = jobs.Select(j => j with { Rounds = Math.Clamp(j.Rounds, 1, 999) }).ToArray();
+            _index = 0;
+            _round = 1;
+            _label = "";
+            _count = 0;
+            _run = null;
+            var life = _lifetime = new CancellationTokenSource();
+            _pulse = new();
+            _state = RunState.Running;
+            _log.Add("task.starting");
+            var queue = _jobs;
+            _worker = Task.Run(async () =>
+            {
+                await previous.ConfigureAwait(false);
+                try { await ExecuteQueue(queue, life.Token, create).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (life.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    lock (_gate)
+                    {
+                        if (_lifetime != life) return;
+                        ReleaseLocked();
+                        _state = RunState.Failed;
+                        ReportError(ex);
+                    }
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        if (_lifetime == life)
+                        {
+                            _lifetime = null;
+                            _pulse?.Dispose();
+                            _pulse = null;
+                        }
+                    }
+                    life.Dispose();
+                }
+            });
+        }
+    }
+
+    public void Pause()
+    {
+        lock (_gate)
+        {
+            if (_state != RunState.Running) return;
+            _state = RunState.Paused;
+            ReleaseLocked();
+            _log.Add("task.paused");
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_gate)
+        {
+            if (_state != RunState.Paused) return;
+            _pulse = new();
+            _state = RunState.Running;
+            _log.Add("task.resumed");
+        }
+    }
+
+    public void Stop() { lock (_gate) StopLocked(); }
+
+    private void ReleaseLocked()
+    {
+        if (_lease != 0) _revoke(_lease);
+        _lease = 0;
+        if (_pulse != null)
+        {
+            _ = _pulse.CancelAsync();
+            _pulse = null;
+        }
+    }
+
+    private void StopLocked()
+    {
+        if (!Active) return;
+        _state = RunState.Stopped;
+        ReleaseLocked();
+        if (_lifetime != null) _ = _lifetime.CancelAsync();
+        _lifetime = null;
+        _log.Add("task.stopped");
+    }
+
+    private void ReportError(Exception error)
+    {
+        _log.Add(error is DataError e ? e.Key : "task.exception", error.GetType().Name);
+    }
+
+    private async Task ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create)
+    {
+        bool partial = false, completed = false;
+        for (int index = 0; index < jobs.Length; index++)
+        {
+            var job = jobs[index];
+            for (int round = 1; round <= job.Rounds; round++)
+            {
+                lifetime.ThrowIfCancellationRequested();
+                while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
+                var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send);
+                lock (_gate)
+                {
+                    lifetime.ThrowIfCancellationRequested();
+                    _run = run;
+                    _index = index;
+                    _round = round;
+                    _label = "";
+                    _count = 0;
+                }
+                long start = run.NowMs;
+                string result = "task.stopped";
+                bool began = false;
+                try
+                {
+                    using var activity = create(job with { Resume = round == 1 && job.Resume });
+                    lock (_gate)
+                    {
+                        lifetime.ThrowIfCancellationRequested();
+                        _label = activity.Label;
+                        _count = activity.Count;
+                    }
+                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count);
+                    began = true;
+                    var outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false);
+                    completed |= outcome != StepResult.Unavailable;
+                    partial |= outcome != StepResult.Done;
+                    result = outcome switch
+                    {
+                        StepResult.Done => "task.done",
+                        StepResult.Partial => "task.partial",
+                        _ => "task.unavailable"
+                    };
+                    if (outcome == StepResult.Unavailable) break;
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0);
+                    ReportError(ex);
+                    result = "task.failed";
+                    partial = true;
+                    break;
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        if (_run == run && _lease != 0)
+                        {
+                            _revoke(_lease);
+                            _lease = 0;
+                        }
+                    }
+                    _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start);
+                    _log.Add(result);
+                }
+            }
+        }
+        lock (_gate)
+        {
+            lifetime.ThrowIfCancellationRequested();
+            _state = completed ? RunState.Done : RunState.Failed;
+            if (partial) _run?.Status("task.partial");
+        }
+    }
+
+    private bool Paused(CancellationToken lifetime)
+    {
+        lock (_gate)
+        {
+            lifetime.ThrowIfCancellationRequested();
+            return _state == RunState.Paused;
+        }
+    }
+
+    private async Task<StepResult> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime)
+    {
+        int consecutiveErrors = 0;
+        bool reset = false;
+        while (true)
+        {
+            while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
+            CancellationToken pulse;
+            lock (_gate)
+            {
+                lifetime.ThrowIfCancellationRequested();
+                if (_pulse == null) continue;
+                if (_lease == 0)
+                {
+                    _lease = Interlocked.Increment(ref _id);
+                    _claim(_lease);
+                    run.Bind(_lease);
+                }
+                pulse = _pulse.Token;
+            }
+            try
+            {
+                if (reset)
+                {
+                    activity.Reset();
+                    reset = false;
+                }
+                int wait;
+                using (var frame = _acquire())
+                {
+                    var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
+                    pulse.ThrowIfCancellationRequested();
+                    consecutiveErrors = 0;
+                    if (result != StepResult.Continue) return result;
+                    wait = frame == null ? 150 : 38;
+                }
+                await Task.Delay(wait, pulse).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (pulse.IsCancellationRequested)
+            {
+                lifetime.ThrowIfCancellationRequested();
+                reset = true;
+            }
+            catch (Exception ex)
+            {
+                run.Release();
+                ReportError(ex);
+                if (++consecutiveErrors >= 3) return StepResult.Unavailable;
+                run.Status("task.recovering");
+                reset = true;
+                await Task.Delay(350, lifetime).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Task worker;
+        lock (_gate)
+        {
+            _closed = true;
+            StopLocked();
+            worker = _worker;
+        }
+        await worker.ConfigureAwait(false);
+    }
+}

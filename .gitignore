@@ -1,0 +1,22 @@
+# Private data and local tools
+.work/
+.local/
+artifacts/
+dist/
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+*.log
+*.db*
+*.sqlite*
+*.binlog
+*.tmp
+*.zip
+**/bin/
+**/obj/
+node_modules/
+*.tsbuildinfo
+*.WebView2/
+.env*

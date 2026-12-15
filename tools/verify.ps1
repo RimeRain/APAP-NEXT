@@ -1,0 +1,72 @@
+#Requires -Version 7.4
+[CmdletBinding()]
+param([Parameter(Mandatory)][string]$Path)
+
+$ErrorActionPreference = 'Stop'
+$item = Get-Item -LiteralPath $Path
+$required = @(
+    'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
+    'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Rewards.dll',
+    'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
+    'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
+    'content/games/azur-promilia/visual/common/screens.json',
+    'content/games/azur-promilia/visual/zh-CN/screens.json',
+    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
+)
+$source = @{}
+$zip = $null
+function Open-ReleaseStream([string]$Name) {
+    if ($null -ne $zip) { return $source[$Name].Open() }
+    return [IO.File]::OpenRead($source[$Name])
+}
+
+try {
+    if ($item.PSIsContainer) {
+        foreach ($file in Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force) {
+            $rel = [IO.Path]::GetRelativePath($item.FullName, $file.FullName).Replace('\','/')
+            $source.Add($rel, $file.FullName)
+        }
+    }
+    else {
+        $sidecar = $item.FullName + '.sha256'
+        if (Test-Path -LiteralPath $sidecar) {
+            $expected = (Get-Content -LiteralPath $sidecar -TotalCount 1).Split(' ')[0]
+            if ((Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -ne $expected) {
+                throw 'ZIP 摘要不一致'
+            }
+        }
+        $zip = [IO.Compression.ZipFile]::OpenRead($item.FullName)
+        foreach ($entry in $zip.Entries) {
+            if (!$entry.FullName.StartsWith('APAP-NEXT/')) { throw $entry.FullName }
+            if ($entry.Name.Length -gt 0) { $source.Add($entry.FullName.Substring(10), $entry) }
+        }
+    }
+    foreach ($name in $required) {
+        if (!$source.ContainsKey($name)) { throw "缺少文件 $name" }
+    }
+    if (!($source.Keys -like 'notices/*') -or !($source.Keys -like 'web/assets/*.js')) {
+        throw '缺少依赖声明或前端资源'
+    }
+    $reader = [IO.StreamReader]::new((Open-ReleaseStream 'SHA256SUMS.txt'))
+    try { $records = $reader.ReadToEnd().TrimEnd() -split '\r?\n' }
+    finally { $reader.Dispose() }
+    $verified = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($line in $records) {
+        if ($line -cnotmatch '^([0-9a-f]{64})  (.+)$') { throw "摘要格式无效 $line" }
+        $expected = $Matches[1]
+        $name = $Matches[2]
+        if (!$verified.Add($name) -or !$source.ContainsKey($name)) { throw "重复或缺失 $name" }
+        if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|routes|maps|records|workshop|WebView2|models)(/|$)|\.sqlite3?$|\.db$|\.onnx$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
+            ($name -like 'content/*' -and $name -notin $required) -or
+            ($name -like '*.png' -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$')) {
+            throw "包含首版范围外的数据 $name"
+        }
+        $stream = Open-ReleaseStream $name
+        try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+        finally { $stream.Dispose() }
+        if ($expected -ne $actual) { throw "校验失败 $name" }
+    }
+    if ($verified.Count + 1 -ne $source.Count) { throw '存在未登记文件' }
+    Write-Host "$($item.Name) 已核验 $($verified.Count) 个文件"
+}
+finally { if ($null -ne $zip) { $zip.Dispose() } }

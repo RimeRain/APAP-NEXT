@@ -1,0 +1,56 @@
+# APAP NEXT
+
+Windows x64 的本地巡航工作台。首版以《蓝色星原：旅谣》的新芽山谷为目标，提供地图与路线编辑、地面巡航、日常及邮件领取、任务队列和内容工坊。当前开发版为 **0.1.0**。
+
+[项目计划书](docs/项目计划书.md) · [交付核对表](docs/交付核对表.md) · [使用与验收](docs/使用与验收.md) · [Windows 设备](docs/Windows设备.md) · [识别与实测](docs/识别与实测.md) · [工坊与路线格式](docs/工坊与路线格式.md) · [第三方组件](docs/第三方组件.md)
+
+## 当前验证范围
+
+工作台、离线图像识别、地图编辑、个人路线独立副本和工坊版本回退已用本机数据检查。已有全屏样本覆盖飞行中的世界画面和主菜单。地面移动、开图传送、奖励领取、急停和恢复闭环尚未在运行中的游戏上验证。工程只包含独立实现和声明式规则。安装包不含游戏底图、个人路线、游戏截图或模型。
+
+## 解压运行
+
+1. 将整个 ZIP 解压到独立目录，启动 `APAP-NEXT\APAP-NEXT.exe`。应用包含 .NET 桌面运行时，使用系统的 [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 承载界面。若提示缺少 MSVC 运行库，可安装微软提供的 [Visual C++ x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170)。
+2. 首次打开可直接编辑坐标网格。要使用地面定位，请在「地图与任务」导入有权使用的新芽山谷底图。使用与实测相同范围的 8192 × 8192 底图时，填写每像素 **0.256348 米**，地图版本默认 `1`。裁切过或覆盖范围不同的地图需要重新标定。
+3. 在「路线编辑」添加一个地面停靠点并保存。进入「设置」核对窗口、按键和客户端语言。默认急停键为 **F10**。应用空闲时不采集游戏画面，只有明确开始任务才会控制目标。
+4. 「运行诊断」显示画面通道、识别页面与最近日志。导出时可选 0 至 3 张缩略图，默认不附图。开发者记录和自动重启游戏默认关闭。
+
+数据目录为 `%LOCALAPPDATA%\APAP-NEXT`。可用 `APAP-NEXT.exe --data "D:\APAP-Profile"` 指定独立目录。升级时解压到新目录即可，个人数据与程序文件分开放置。需要回退前先退出应用并备份数据目录。
+
+## 从源码构建
+
+使用 Windows x64、PowerShell 7.4 以上、Node.js 24.18.1、npm 11.16.0 和 [.NET SDK 10.0.405](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)。SDK 和依赖版本见 `global.json`、`.node-version`、各项目的 `packages.lock.json` 和 `web/package-lock.json`。
+
+```powershell
+# 已安装指定 SDK 时可跳过第一步
+pwsh -File .\tools\sdk.ps1
+pwsh -File .\tools\build.ps1 -CheckOnly
+pwsh -File .\tools\build.ps1
+```
+
+`sdk.ps1` 校验 SHA-512 后解压到 `%LOCALAPPDATA%\APAP-NEXT-SDK`，不修改系统 PATH。构建脚本优先使用该 SDK。首次还原和收集第三方声明需要联网，代理沿用当前终端的环境变量。`-CheckOnly` 执行前端安装与构建、锁定还原、完整解决方案编译和纯算法测试。
+
+完整构建另行生成 `artifacts\<时间>\APAP-NEXT\`、ZIP 与对应 SHA-256 文件。构建目录按时间隔离，脚本不改动正在使用的安装目录。支持对解压目录或 ZIP 复核。
+
+```powershell
+$zip = Get-ChildItem -Path .\artifacts -Recurse -Filter '*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+pwsh -File .\tools\verify.ps1 -Path $zip.FullName
+# 以下命令需要本机的 cloc
+pwsh -File .\tools\measure.ps1
+```
+
+开发时可在 `web` 目录运行 `npm.cmd run dev` 检查前端。普通浏览器只展示不带桌面能力的界面，原生文件选择、数据和任务控制需要使用桌面程序。命令行实图检查工具见[识别与实测](docs/识别与实测.md)。
+
+## 仓库布局
+
+| 目录 | 责任 |
+| --- | --- |
+| `src/Core` | 帧、观测判据、任务与取消、页面图、SQLite、内容包 |
+| `src/Windows` | 窗口、捕获、键鼠、独立急停与 Windows OCR |
+| `src/Games/AzurPromilia` | 游戏视觉、页面动作、定位、地面规划、脱困 |
+| `src/Plugins` | 巡航和奖励两项独立业务 |
+| `src/Desktop`、`web` | WPF 宿主、消息桥、诊断、React 与 Leaflet 工作台 |
+| `content` | 页面图、通用图形规则与按语种隔离的词表 |
+| `tools`、`tests` | 构建与发布、实图检查工具、纯算法测试 |
+
+当前分支从空目录初始化，远端设置为 [xeKapw/APAP-NEXT](https://github.com/xeKapw/APAP-NEXT)。构建不读取旧工程，不下载游戏素材，也不提交或上传用户数据。

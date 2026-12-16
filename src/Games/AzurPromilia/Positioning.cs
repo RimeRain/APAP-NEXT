@@ -29,6 +29,7 @@ public sealed class Positioning(GameSession game)
     private int _dismissals;
     private int _mapCycles;
     private WorldPoint? _anchor;
+    private WorldPoint? _landing;
     private Waypoint? _boss;
     private WorldPoint? _mapSeed;
     private long _lastAcceptedId = -1;
@@ -49,6 +50,7 @@ public sealed class Positioning(GameSession game)
         _selectorAttempts = _stalledPans = _zoomAttempts = 0;
         _priorTarget = null;
         _anchor = anchor;
+        _landing = anchor != null ? departure?.Position ?? anchor : null;
         _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
         _mapSeed = hint;
         _continuity.Reset();
@@ -70,13 +72,15 @@ public sealed class Positioning(GameSession game)
         if (!_checkedOrigin && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
         {
             _checkedOrigin = true;
+            var expected = _landing ?? origin;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
             if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
-                current.DistanceTo(_boss?.Position ?? origin) < 8 && game.IsCurrent(frame))
+                current.DistanceTo(expected) < 8 && game.IsCurrent(frame))
             {
                 initial = local;
-                _continuity.Reset(_boss?.Position ?? origin);
+                _continuity.Reset(expected);
                 _anchor = null;
+                _landing = null;
                 _needMap = false;
                 _mapSeed = current;
                 game.Navigation.Reset();
@@ -157,8 +161,9 @@ public sealed class Positioning(GameSession game)
                 if (game.Click(run, scene, "teleport", 500))
                 {
                     _needMap = _requestedDetail = false;
-                    _mapSeed = _boss?.Position ?? _anchor;
+                    _mapSeed = _landing ?? _anchor;
                     _anchor = null;
+                    _landing = null;
                     _continuity.Reset(_mapSeed);
                     _waitingForLanding = true;
                     _landingUntil = run.NowMs + 35000;

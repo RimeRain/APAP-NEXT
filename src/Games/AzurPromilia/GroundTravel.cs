@@ -186,9 +186,10 @@ public sealed class GroundTravel
         if (_finishAfterVertical) return Arrival.Confirmed;
         if (_arrived) return FinishFlight(target, run);
 
-        if (target.Kind == WaypointKind.Takeoff && (remaining <= target.Radius || target.Teleport != null))
+        double takeoffRadius = target.Teleport != null ? Math.Max(target.Radius, 12.0) : target.Radius;
+        if (target.Kind == WaypointKind.Takeoff && (remaining <= takeoffRadius || (target.Teleport != null && remaining > 28.0)))
         {
-            if (remaining > target.Radius)
+            if (remaining > takeoffRadius)
             {
                 return Skip(run, "nav.originFar");
             }

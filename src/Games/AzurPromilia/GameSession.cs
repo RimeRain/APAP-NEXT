@@ -263,7 +263,8 @@ public sealed class GameSession : IDisposable
             return;
         }
         if (run.NowMs - _obscuredAt < 700) return;
-        while (_escapeStep < 3)
+        int maxEscape = top == "ap.unknown" ? 6 : 3;
+        while (_escapeStep < maxEscape)
         {
             switch (_escapeStep++)
             {
@@ -274,7 +275,7 @@ public sealed class GameSession : IDisposable
                 case 1:
                     if (Click(run, scene, "safeBlank", 650)) return;
                     break;
-                case 2:
+                default:
                     Key(run, scene, "menu", 850);
                     return;
             }

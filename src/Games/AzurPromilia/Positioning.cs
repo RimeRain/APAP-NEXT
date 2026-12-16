@@ -32,6 +32,7 @@ public sealed class Positioning(GameSession game)
     private WorldPoint? _landing;
     private Waypoint? _boss;
     private WorldPoint? _mapSeed;
+    private double? _headingSeed;
     private long _lastAcceptedId = -1;
 
     public WorldPoint Position => _continuity.Position!.Value;
@@ -41,6 +42,29 @@ public sealed class Positioning(GameSession game)
     public bool InMap => _needMap || _closing;
     public bool InTransit(long now) => _waitingForLanding && now < _landingUntil;
     public int Failures => _continuity.Failures;
+
+    public double? ConsumeHeadingSeed()
+    {
+        var heading = _headingSeed;
+        _headingSeed = null;
+        return heading;
+    }
+
+    public void RequestHeadingFallback()
+    {
+        _needMap = true;
+        _closing = _waitingForLanding = _requestedDetail = _triedOtherLayer = false;
+        _anchor = null;
+        _landing = null;
+        _boss = null;
+        _headingSeed = null;
+        _registrationMisses = _pans = _stalledPans = _zoomAttempts = 0;
+        _priorTarget = null;
+        _lastAcceptedId = -1;
+        _mapSeed = _continuity.Position ?? _mapSeed;
+        _continuity.RecheckAfterMap(_mapSeed);
+        game.Navigation.Reset();
+    }
 
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null)
     {
@@ -53,6 +77,7 @@ public sealed class Positioning(GameSession game)
         _landing = anchor != null ? departure?.Position ?? anchor : null;
         _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
         _mapSeed = hint;
+        _headingSeed = null;
         _continuity.Reset();
         _registrationMisses = _pans = _dismissals = _teleportTries = _mapCycles = 0;
         _lastAcceptedId = -1;
@@ -161,6 +186,7 @@ public sealed class Positioning(GameSession game)
                 if (game.Click(run, scene, "teleport", 500))
                 {
                     _needMap = _requestedDetail = false;
+                    _headingSeed = game.MapScale?.FindLandingHeading(_anchor, _landing);
                     _mapSeed = _landing ?? _anchor;
                     _anchor = null;
                     _landing = null;
@@ -302,6 +328,7 @@ public sealed class Positioning(GameSession game)
             if (_continuity.Landing) _continuity.RecheckAfterMap(player);
             else run.Measure(player, fix.Score);
         }
+        if (fix.HeadingDeg is { } mapHeading) _headingSeed = mapHeading;
         _needMap = false;
         _closing = true;
         game.Navigation.Reset();

@@ -398,5 +398,49 @@ internal static partial class Program
         var roi4k = ModelCatalog.ScaleRoiFrom1080p(1792, 603, 67, 21, 3840, 2160, rightAnchored: true);
         Check(roi1080 == new ScaledRoi(1792, 603, 67, 21), "1080p baseline ROI is identity");
         Check(roi4k == new ScaledRoi(3584, 1206, 134, 42), "4K right-anchored ROI scales exactly 2x from 1080p");
+
+        // TP landing yaw parsing and lookup for default post-TP heading.
+        string tpYawJson = """
+            {
+              "maps": {
+                "sprout_valley": {
+                  "city_id": 100,
+                  "area_id": 100000,
+                  "map_size_px": [8192.0, 8192.0],
+                  "map_offset_world": [11.0, -44.0],
+                  "scene_size_m": [2100.0, 2100.0],
+                  "px_per_meter_x": 3.900952,
+                  "px_per_meter_z": 3.900952,
+                  "north_angle_deg": 0,
+                  "teleports": [
+                    {
+                      "mark_id": 1000002,
+                      "name": "倚风林地·星脉节点",
+                      "kind": "星脉节点",
+                      "mark_type": 2,
+                      "cross_map": false,
+                      "target_city_id": 100,
+                      "icon_map_x": 1106.86,
+                      "icon_map_y": -1185.73,
+                      "landing_map_x": 1102.18,
+                      "landing_map_y": -1147.19,
+                      "landing_yaw_deg": 125.1
+                    }
+                  ]
+                }
+              }
+            }
+            """;
+        Check(MapScaleContract.TryParseV91Json(tpYawJson, "sprout-valley", "1", out var yawContract, out _) && yawContract != null,
+            "MapScaleContract parses TP landing coordinates and yaw");
+        var tpAnchor = yawContract!.Teleports[0];
+        Check(tpAnchor.LandingPosition.HasValue && tpAnchor.LandingYawDeg is { } parsedYaw && Math.Abs(parsedYaw - 125.1) < 1e-6,
+            "TeleportAnchor retains landing position and landing yaw");
+        Check(yawContract.FindLandingHeading(tpAnchor.Position) is { } byIcon && Math.Abs(byIcon - 125.1) < 1e-6,
+            "FindLandingHeading resolves default yaw by TP icon anchor");
+        Check(yawContract.FindLandingHeading(null, tpAnchor.LandingPosition) is { } byLanding && Math.Abs(byLanding - 125.1) < 1e-6,
+            "FindLandingHeading resolves default yaw by TP landing point");
+        Check(yawContract.FindLandingHeading(new WorldPoint(0, 0), new WorldPoint(0, 0)) is null,
+            "FindLandingHeading returns null for distant non-TP positions");
     }
 }

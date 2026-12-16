@@ -40,7 +40,9 @@ public sealed record TeleportAnchor(
     int TargetCityId,
     CenteredMapPixel CenteredPixel,
     WorldPoint Position,
-    double? AltitudeMeters);
+    double? AltitudeMeters,
+    WorldPoint? LandingPosition = null,
+    double? LandingYawDeg = null);
 
 public sealed record MapScaleContract(
     string MapId,
@@ -63,6 +65,27 @@ public sealed record MapScaleContract(
 
     public IEnumerable<TeleportAnchor> SameMapTeleports =>
         Teleports.Where(static t => !t.CrossMap);
+
+    public double? FindLandingHeading(WorldPoint? teleportAnchor, WorldPoint? landingPosition = null,
+        double maxDistanceMeters = 12.0)
+    {
+        if (teleportAnchor is null && landingPosition is null) return null;
+        double bestDist = maxDistanceMeters;
+        double? bestYaw = null;
+        foreach (var tp in SameMapTeleports)
+        {
+            if (tp.LandingYawDeg is not { } yaw) continue;
+            double d = double.PositiveInfinity;
+            if (teleportAnchor is { } a) d = Math.Min(d, a.DistanceTo(tp.Position));
+            if (landingPosition is { } l) d = Math.Min(d, l.DistanceTo(tp.LandingPosition ?? tp.Position));
+            if (d <= bestDist)
+            {
+                bestDist = d;
+                bestYaw = yaw;
+            }
+        }
+        return bestYaw;
+    }
 
     public AtlasPixel ToAtlasPixel(CenteredMapPixel centered) =>
         new(centered.X + WidthPx * 0.5, HeightPx * 0.5 - centered.Y);
@@ -227,6 +250,16 @@ public sealed record MapScaleContract(
                     int targetCity = ReadInt(item, "target_city_id");
                     if (targetCity > 0 && cityId > 0 && targetCity != cityId) crossMap = true;
                     double? alt = TryReadDouble(item, "icon_world_y_alt", out double altVal) ? altVal : null;
+                    WorldPoint? landingPos = null;
+                    if (TryReadDouble(item, "landing_map_x", out double lx) &&
+                        TryReadDouble(item, "landing_map_y", out double ly))
+                    {
+                        var lpx = draft.ToAtlasPixel(new CenteredMapPixel(lx, ly));
+                        if (draft.ContainsPixel(lpx)) landingPos = draft.ToWorldPoint(lpx);
+                    }
+                    double? landingYaw = TryReadDouble(item, "landing_yaw_deg", out double rawYaw)
+                        ? ((rawYaw + north) % 360.0 + 360.0) % 360.0
+                        : null;
                     anchors.Add(new TeleportAnchor(
                         ReadInt(item, "mark_id"),
                         ReadString(item, "name"),
@@ -236,7 +269,9 @@ public sealed record MapScaleContract(
                         targetCity,
                         centered,
                         draft.ToWorldPoint(pixel),
-                        alt));
+                        alt,
+                        landingPos,
+                        landingYaw));
                 }
             }
 

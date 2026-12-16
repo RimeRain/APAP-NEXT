@@ -30,6 +30,7 @@ public sealed class GameLibrary
     public AtlasInfo Atlas { get; private set; } = new();
     public string? MapPath { get; private set; }
     public NavMask? NavMask { get; private set; }
+    public MapScaleContract? MapScale { get; private set; }
     public string? ModelsPath => Path.Combine(_home, "models");
     public string VisualRoot { get; private set; } = "";
 
@@ -66,7 +67,7 @@ public sealed class GameLibrary
 
     public static bool AllowsPackFile(string type, string file) => MapScaleContract.AllowsPackFile(type, file);
 
-    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMask);
+    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMask, MapScale);
 
     // Read-only lookup for queued jobs. Switching the editor never changes a running job's imagery.
     public GameAssets AssetsFor(string id)
@@ -75,13 +76,19 @@ public sealed class GameLibrary
         if (id == Atlas.Id) return Assets();
         var dir = Path.Combine(_home, "maps", id);
         var path = Path.Combine(dir, "active.json");
-        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMask = null };
+        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMask = null, MapScale = null };
         var local = JsonFile.Read<LocalAtlas>(path);
         if (local.Data?.Id != id) throw new DataError("atlas.invalid");
         var image = PackFiles.ValidName(local.Image) ? Path.Combine(dir, local.Image) : null;
         if (!File.Exists(image)) image = null;
         var validated = ValidateAtlas(local.Data) with { HasImage = image != null };
-        return Assets() with { Atlas = validated, MapPath = image, NavMask = TryLoadNavMask(dir, validated) };
+        return Assets() with
+        {
+            Atlas = validated,
+            MapPath = image,
+            NavMask = TryLoadNavMask(dir, validated),
+            MapScale = TryLoadMapScale(dir, validated)
+        };
     }
 
     public AtlasInfo[] Atlases() => new[] { "sprout-valley", "felis" }.Select(id =>
@@ -197,12 +204,14 @@ public sealed class GameLibrary
         Atlas = new(Id: _localMap);
         MapPath = null;
         NavMask = null;
+        MapScale = null;
         var selected = Workshop.Active("map").LastOrDefault();
         if (selected.Item != null)
         {
             Atlas = ReadAtlas(selected.Directory, selected.Item.Hash);
             MapPath = Path.Combine(selected.Directory, "atlas.png");
             NavMask = TryLoadNavMask(selected.Directory, Atlas);
+            MapScale = TryLoadMapScale(selected.Directory, Atlas);
         }
         else if (File.Exists(AtlasConfig))
         {
@@ -215,11 +224,13 @@ public sealed class GameLibrary
                 MapPath = File.Exists(path) ? path : null;
                 Atlas = ValidateAtlas(local.Data) with { HasImage = MapPath != null };
                 NavMask = TryLoadNavMask(_atlasDirectory, Atlas);
+                MapScale = TryLoadMapScale(_atlasDirectory, Atlas);
             }
             catch (Exception e) when (e is JsonException or DataError or IOException)
             {
                 MapPath = null;
                 NavMask = null;
+                MapScale = null;
                 _log.Add("atlas.invalid");
             }
         }
@@ -481,6 +492,22 @@ public sealed class GameLibrary
             }
         }
         return null;
+    }
+
+    private static MapScaleContract? TryLoadMapScale(string dir, AtlasInfo atlas)
+    {
+        string scalePath = Path.Combine(dir, "map_scale_and_tp.json");
+        if (!File.Exists(scalePath)) return null;
+        try
+        {
+            return MapScaleContract.TryParseV91Json(File.ReadAllText(scalePath), atlas.Id, atlas.Version, out var contract, out _)
+                ? contract
+                : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     public FusionAssetsStatus FusionStatus(string? iconPrecision = null)

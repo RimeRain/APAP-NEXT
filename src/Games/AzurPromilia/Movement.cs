@@ -3,7 +3,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor }
+public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, NeedHeading }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
 public sealed class Movement(Settings settings, GroundPlanner planner)
@@ -37,6 +37,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
 
     public double LearnedPixelsPerDegree => _sensitivity.PixelsPerDegree;
     public bool IsSensitivityCalibrated => _sensitivity.IsCalibrated;
+
+    public void SeedHeading(double headingDeg)
+    {
+        if (!double.IsFinite(headingDeg)) return;
+        _expectedCamera = ((headingDeg % 360.0) + 360.0) % 360.0;
+        _unorientedAt = 0;
+    }
 
     public void Reset(bool newTarget = false, bool keepMotion = false)
     {
@@ -198,7 +205,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             if (now - _unorientedAt < 350) return DriveResult.Moving;
             Halt(run, true);
             run.Status("nav.heading");
-            return now - _unorientedAt > 2200 ? DriveResult.Reanchor : DriveResult.Moving;
+            return now - _unorientedAt > 1500 ? DriveResult.NeedHeading : DriveResult.Moving;
         }
         _unorientedAt = 0;
         if (scene.CameraDeg.HasValue)

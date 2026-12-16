@@ -59,7 +59,7 @@ public sealed record Settings(
 }
 
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
-    AtlasInfo Atlas, string? MapPath, NavMask? NavMask = null);
+    AtlasInfo Atlas, string? MapPath, NavMask? NavMask = null, MapScaleContract? MapScale = null);
 
 public sealed record FusionAssetsStatus(
     string LocateMode,

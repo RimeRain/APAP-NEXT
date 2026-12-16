@@ -25,18 +25,20 @@ public sealed class MapFix
     private readonly double a, b, tx, ty, det;
 
     internal MapFix(double a, double b, double tx, double ty, PixelRect viewport,
-        Pixel? marker, double score, int inliers)
+        Pixel? marker, double score, int inliers, double? headingDeg = null)
     {
         (this.a, this.b, this.tx, this.ty) = (a, b, tx, ty);
         det = a * a + b * b;
         Viewport = viewport;
         Position = marker is { } p ? Unproject(p) : null;
+        HeadingDeg = headingDeg;
         Score = score;
         Inliers = inliers;
     }
 
     public PixelRect Viewport { get; }
     public WorldPoint? Position { get; }
+    public double? HeadingDeg { get; }
     public double Score { get; }
     public int Inliers { get; }
 

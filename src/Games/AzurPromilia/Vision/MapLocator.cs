@@ -98,29 +98,35 @@ public sealed class MapLocator : IDisposable
         double ty = transform.At<double>(1, 2) * referenceMeters - b * viewport.X - a * viewport.Y;
         token.ThrowIfCancellationRequested();
 
-        var marker = FindPlayer(frame, image, viewport);
-        return new MapFix(a, b, tx, ty, viewport, marker, inliers / (double)pairs.Length, inliers);
+        var (marker, arrowDeg) = FindPlayer(frame, image, viewport);
+        double? worldHeading = arrowDeg is { } deg
+            ? ((deg + Math.Atan2(b, a) * 180.0 / Math.PI) % 360.0 + 360.0) % 360.0
+            : null;
+        return new MapFix(a, b, tx, ty, viewport, marker, inliers / (double)pairs.Length, inliers, worldHeading);
     }
 
     // Marker detection does not assume the camera centres on the player, or that a waypoint is a player.
-    private static Pixel? FindPlayer(Frame frame, Mat image, PixelRect viewport)
+    private static (Pixel? Marker, double? HeadingDeg) FindPlayer(Frame frame, Mat image, PixelRect viewport)
     {
         double scale = frame.Content.Height / 1080.0;
         double best = 0, second = 0;
         Pixel? marker = null;
+        double? heading = null;
         foreach (var box in Compass.Candidates(image, viewport, scale))
         {
             double size = Math.Max(box.Width, box.Height) / 14.0;
             int cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2;
             double highest = 0;
+            double bestAngle = 0;
             Pixel center = default;
             for (int x = -2; x <= 2; x++)
             for (int y = -2; y <= 2; y++)
             {
                 int u = cx + (int)Math.Round(x * size), v = cy + (int)Math.Round(y * size);
-                double score = Compass.Arrow(frame, u, v, size).Score;
-                if (score <= highest) continue;
-                highest = score;
+                var arrow = Compass.Arrow(frame, u, v, size);
+                if (arrow.Score <= highest) continue;
+                highest = arrow.Score;
+                bestAngle = arrow.Angle;
                 center = new(u, v);
             }
             if (highest > best)
@@ -128,10 +134,11 @@ public sealed class MapLocator : IDisposable
                 second = best;
                 best = highest;
                 marker = center;
+                heading = bestAngle;
             }
             else second = Math.Max(second, highest);
         }
-        return best > .6 && best - second > .09 ? marker : null;
+        return best > .6 && best - second > .09 ? (marker, heading) : (null, null);
     }
 
     public void Dispose()

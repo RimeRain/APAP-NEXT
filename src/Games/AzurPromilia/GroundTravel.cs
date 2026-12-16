@@ -29,6 +29,8 @@ public sealed class GroundTravel
     private bool _lastPoint;
     private int _interactions;
     private int _reanchors;
+    private int _headingFallbacks;
+    private double? _carryHeading;
     private double _best;
     private bool _wasControlling;
     private bool _atDestination;
@@ -53,10 +55,14 @@ public sealed class GroundTravel
         _arrived = _finishAfterVertical = false;
         _used.Clear();
         _reanchors = 0;
+        _headingFallbacks = 0;
         _best = double.PositiveInfinity;
         bool carry = continuous && _canContinue && _wasControlling;
+        double? carriedHeading = continuous && _wasControlling ? _carryHeading : null;
+        _carryHeading = null;
         _canContinue = canContinue;
         _movement.Reset(newTarget: true, keepMotion: carry);
+        if (carriedHeading is { } seed) _movement.SeedHeading(seed);
         _interactions = 0;
         _atOriginSince = null;
         _reviewing = false;
@@ -81,6 +87,8 @@ public sealed class GroundTravel
         _reviewing = false;
         _atOriginSince = null;
         _landingAt = 0;
+        _headingFallbacks = 0;
+        _carryHeading = null;
         _vertical.Interrupt();
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
@@ -132,6 +140,11 @@ public sealed class GroundTravel
             return Arrival.Approaching;
         }
         _wasControlling = true;
+        if (_position.ConsumeHeadingSeed() is { } seededHeading)
+        {
+            _movement.SeedHeading(seededHeading);
+            if (target.Kind == WaypointKind.Takeoff) _carryHeading = seededHeading;
+        }
         var here = _position.Position;
         if (!_arrived && !_finishAfterVertical && !_rotation.LightEffect(frame.CapturedMs) &&
             _game.Scanner?.Scan(frame, scene, here, run) == true)
@@ -251,6 +264,15 @@ public sealed class GroundTravel
             case DriveResult.NoPath:
                 _movement.Halt(run, true);
                 return Recovery(run, "nav.gap");
+            case DriveResult.NeedHeading:
+                _movement.Halt(run, true);
+                if (_headingFallbacks++ < 2)
+                {
+                    _position.RequestHeadingFallback();
+                    run.Status("nav.heading");
+                    return Arrival.Approaching;
+                }
+                return Recovery(run, "nav.heading");
             case DriveResult.Blocked:
             case DriveResult.Reanchor:
                 return Recovery(run, "nav.reanchor");

@@ -1,0 +1,42 @@
+# Build outputs
+bin/
+obj/
+out/
+dist/
+*.user
+*.suo
+*.cache
+*.log
+*.tmp
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+*.sln.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Web / Node
+web/node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+
+# Runtime user data (NEVER commit personal configs, captures, DBs, or logs)
+data/*
+!data/.gitkeep
+
+# Local WebView2 runtime cache
+*.WebView2/
+EBWebView/
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Python offline tools caches
+tools/__pycache__/
+tools/.venv/
+*.pyc

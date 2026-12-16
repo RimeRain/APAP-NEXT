@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <Company>APAP-Next</Company>
+    <Product>APAP-Next</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>

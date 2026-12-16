@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="src/Core/APAPNext.Core.csproj" />
+  <Project Path="src/Windows/APAPNext.Windows.csproj" />
+  <Project Path="src/Games/AzurPromilia/APAPNext.Games.AzurPromilia.csproj" />
+  <Project Path="src/Tasks/APAPNext.Tasks.csproj" />
+  <Project Path="src/Desktop/APAPNext.Desktop.csproj" />
+  <Project Path="tests/APAPNext.Tests/APAPNext.Tests.csproj" />
+  <Project Path="tests/LiveProbe/LiveProbe.csproj" />
+</Solution>

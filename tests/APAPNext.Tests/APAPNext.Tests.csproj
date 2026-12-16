@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="../../src/Desktop/TaskPlan.cs" />
+        <Compile Include="../UnitTests/TaskPlanTests.cs" />
+        <ProjectReference Include="../../src/Core/APAPNext.Core.csproj" />
+        <ProjectReference Include="../../src/Games/AzurPromilia/APAPNext.Games.AzurPromilia.csproj" />
+        <ProjectReference Include="../../src/Tasks/APAPNext.Tasks.csproj" />
+    </ItemGroup>
+</Project>

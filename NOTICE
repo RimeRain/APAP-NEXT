@@ -1,0 +1,7 @@
+APAP-Next (AzurPromilia Automation Platform Next)
+
+This repository follows the upstream GNU Affero General Public License v3.0 only
+(AGPL-3.0-only) licensing model established by Autopilot-AzurPromilia (APAP).
+
+Third-party libraries, models, and game-related non-code assets retain their own
+licenses and legal boundaries. See LICENSE, LICENSE_SCOPE.md, and docs/THIRD_PARTY.md.

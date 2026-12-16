@@ -139,6 +139,37 @@
 .discovery-pin.egg:not(.illustrated)::before { content: '◇'; }
 .discovery-pin img { display: none; pointer-events: none; object-fit: contain; max-width: none; }
 .discovery-pin.illustrated img { display: block; width: 22px; height: 22px; }
+.point-table-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; padding-right: 2px; }
+.point-row {
+  display: flex; flex-direction: column; gap: 6px; padding: 7px 8px;
+  border: 1px solid var(--stroke); border-radius: 10px; background: var(--panel); cursor: pointer;
+}
+.point-row:hover { background: var(--muted); }
+.point-row.active {
+  border-color: var(--accent); background: var(--wash);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.point-row-head { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+.point-row-num { font: 600 11px/1 Consolas, monospace; color: var(--sub); min-width: 22px; }
+.point-row-head select {
+  font-size: 11px; padding: 2px 5px; min-height: 24px; border-radius: 6px; max-width: 74px;
+}
+.point-row-badge {
+  font: 600 10px/1 Consolas, monospace; padding: 2px 5px; border-radius: 5px;
+  background: var(--active); color: var(--green-text);
+}
+.point-row-ops { margin-left: auto; display: flex; align-items: center; gap: 1px; }
+.point-row-ops .icon-button { width: 21px; height: 21px; }
+.point-row-ops .icon-button svg { width: 13px; height: 13px; }
+.point-row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.point-mini-field {
+  display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--sub);
+}
+.point-mini-field span { flex: none; min-width: 14px; font-weight: 600; }
+.point-mini-field input {
+  width: 100%; min-width: 0; font-size: 11px; padding: 3px 6px; min-height: 24px; border-radius: 6px;
+}
+.point-alt-mode { font-size: 11px; padding: 3px 6px; min-height: 24px; border-radius: 6px; }
 .discovery-pin.illustrated.egg img { width: 18px; height: 18px; }
 .map-symbol .discovery-pin.manual { border-color: white; background: #308bc7; }
 .discovery-pin.manual:not(.illustrated)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: white; }

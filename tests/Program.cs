@@ -33,7 +33,12 @@ internal static partial class Program
         Check(!Route.LevelFlightLeg(null, air, 0), "do not begin with an airborne leg");
         Check(!Route.LevelFlightLeg(takeoff, air with { Height = 20 }, 0), "no height inference");
         Check(!Route.LevelFlightLeg(takeoff, air with { Layer = 2 }, 0), "cannot change floor in level flight");
-        Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
+        var land = air with { X = 3, Y = 4, Kind = WaypointKind.Land };
+        var ground = new Waypoint(5, 5);
+        Check(Route.LevelFlightLeg(air, land, 0), "explicit landing from airborne leg");
+        Check(Route.GroundLeg(land, ground, 0), "ground leg continues after landing");
+        Check(!Route.LevelFlightLeg(land, air, 0), "must take off again after landing");
+        Check(Route.LevelFlightLeg(ground, takeoff, 0), "mid-route takeoff after ground leg");
         TimedFlight(takeoff, air);
         Routing();
         DiscoveryGroups();
@@ -56,6 +61,17 @@ internal static partial class Program
         var plan = new GroundPlanner(atlas, sample).Plan(sample);
         Check(plan.Legs.Length == 2 && plan.Legs.All(x => !x.Gap && x.Travel == Travel.Air), "flight preview");
         Close(plan.Distance, Math.Sqrt(20), "flight length");
+        var mixed = new Route("mix", "mixed", atlas.Id, "1", 1, [
+            new(10, 10),
+            new(20, 10, WaypointKind.Takeoff),
+            new(40, 10, Travel: Travel.Air),
+            new(60, 10, WaypointKind.Land, Travel: Travel.Air),
+            new(70, 10),
+        ], Flight: true).Checked(atlas);
+        var mixedPlan = new GroundPlanner(atlas, mixed).Plan(mixed);
+        Check(mixedPlan.Legs.Length == 4 && mixedPlan.Legs.All(x => !x.Gap), "mixed ground-takeoff-air-land-ground preview");
+        Check(mixedPlan.Legs[0].Travel == Travel.Ground && mixedPlan.Legs[1].Travel == Travel.Air
+            && mixedPlan.Legs[2].Travel == Travel.Air && mixedPlan.Legs[3].Travel == Travel.Ground, "mixed leg travels");
         foreach (var bad in new Route[] {sample with { Loop = true }, sample with { Flight = false },
             sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = 31 }] },
             sample with { Points = [takeoff, air with { Travel = Travel.Ground }] }})

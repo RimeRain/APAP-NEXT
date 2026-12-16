@@ -158,18 +158,48 @@ export function useEditor(editing: boolean) {
     commit({ ...route, points: at(route.points, atIndex, point) },
       atIndex, group ? atIndex + ':' + group : undefined)
   }
-  function removePoint() {
-    if (!route || !current) return
-    const points = route.points.filter((_, i) => i !== index)
-    commit({ ...route, points }, Math.min(index, points.length - 1))
+  function removePoint(atIndex = index) {
+    if (!route || !route.points[atIndex]) return
+    const points = route.points.filter((_, i) => i !== atIndex)
+    const nextIndex = atIndex < index ? index - 1 : Math.min(index, points.length - 1)
+    commit({ ...route, points }, nextIndex)
     setTool(points.length ? 'pan' : 'point')
   }
-  function shift(to: number) {
-    if (!route?.points[to] || !current) return
+  function shift(to: number, from = index) {
+    if (!route?.points[to] || !route?.points[from] || from === to) return
     const points = route.points.slice()
-    points.splice(index, 1)
-    points.splice(to, 0, current)
+    const [moved] = points.splice(from, 1)
+    points.splice(to, 0, moved)
     commit({ ...route, points }, to)
+  }
+  function insertAfter(atIndex: number) {
+    if (!route) return
+    const base = route.points[atIndex] ?? current
+    const nextPoint: Waypoint = base
+      ? {
+          ...base,
+          x: Number((base.x + 8).toFixed(1)),
+          y: Number((base.y + 8).toFixed(1)),
+          kind: base.kind === 'takeoff' ? 'pass' : base.kind,
+          travel: base.kind === 'takeoff' ? 'air' : base.kind === 'land' ? 'ground' : base.travel,
+          teleport: null,
+          bossName: null,
+          altitudeSeconds: 0,
+        }
+      : {
+          x: Number((((home?.atlas.width ?? 8192) * (home?.atlas.metersPerPixel ?? 0.25)) / 2).toFixed(1)),
+          y: Number((((home?.atlas.height ?? 8192) * (home?.atlas.metersPerPixel ?? 0.25)) / 2).toFixed(1)),
+          kind: 'stop',
+          radius: 3,
+          layer: 0,
+          travel: route.flight ? 'air' : 'ground',
+          interaction: '',
+        }
+    const points = route.points.slice()
+    const target = atIndex < 0 ? points.length : Math.min(points.length, atIndex + 1)
+    points.splice(target, 0, nextPoint)
+    commit({ ...route, points }, target)
+    setSection('list')
   }
   function place(p: Point) {
     if (!route) return
@@ -232,7 +262,7 @@ export function useEditor(editing: boolean) {
     askDelete, confirmDelete, deleteRoute, exportRoute, save, section, setSection,
     switchTool, tool, sketch, minVertices, moveVertex, removeShape, finishSketch,
     undo, redo, canUndo: sketch ? !!sketch.points.length : !!draft?.past.length, canRedo: !sketch && !!draft?.future.length,
-    focus, commit, select, patch, shift, place, removePoint,
+    focus, commit, select, patch, shift, place, removePoint, insertAfter,
   }
 }
 export type Editor = ReturnType<typeof useEditor>

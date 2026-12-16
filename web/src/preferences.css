@@ -5,6 +5,29 @@
 .preferences .caption + p { margin-top: -6px; }
 .preferences .bottom { align-items: flex-end; }
 .preferences .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 38px; row-gap: 14px; }
+.preferences .atlas-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.preferences .atlas-thumb {
+  display: flex; flex-direction: column; text-align: left; padding: 0; overflow: hidden;
+  border: 1.5px solid var(--stroke); border-radius: 14px; background: var(--panel);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .12s ease; cursor: pointer;
+}
+.preferences .atlas-thumb:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.preferences .atlas-thumb.active {
+  border-color: var(--accent); background: var(--wash);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.preferences .atlas-thumb-img {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--muted);
+  display: grid; place-items: center; color: var(--dim); overflow: hidden;
+}
+.preferences .atlas-thumb-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.preferences .atlas-thumb-badge {
+  position: absolute; top: 8px; right: 8px; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; background: var(--accent); color: #fff;
+}
+.preferences .atlas-thumb-meta { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; }
+.preferences .atlas-thumb-meta strong { font-size: 13px; color: var(--ink); }
+.preferences .atlas-thumb-meta small { font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; }
 @media (max-width: 1000px) {
   .preferences .three, .preferences .two { gap: 12px; }
 }

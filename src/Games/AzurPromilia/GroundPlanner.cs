@@ -55,7 +55,11 @@ public sealed class GroundPlanner
     public WorldPoint[] Connect(Waypoint a, Waypoint b, CancellationToken token = default)
     {
         if (_flight && Route.LevelFlightLeg(a, b, _groundLayer))
+        {
+            if (b.Kind == WaypointKind.Takeoff && b.Travel == Travel.Ground)
+                return Find(a.Position, b.Position, token);
             return Clear(a.Position, b.Position) ? [a.Position, b.Position] : [];
+        }
         if (!Route.GroundLeg(a, b, _groundLayer)) return [];
         return Find(a.Position, b.Position, token);
     }

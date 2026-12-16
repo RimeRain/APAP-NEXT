@@ -36,14 +36,19 @@ public sealed record Route(
 
     public static bool GroundLeg(Waypoint? from, Waypoint to, int layer) =>
         to.Layer == layer && to.Travel == Travel.Ground && to.Kind is not (WaypointKind.Takeoff or WaypointKind.Land)
-        && (from == null || from.Layer == layer && from.Kind != WaypointKind.Takeoff && from.Travel == Travel.Ground);
+        && (from == null || from.Layer == layer && from.Kind != WaypointKind.Takeoff &&
+            (from.Travel == Travel.Ground || from.Kind == WaypointKind.Land));
 
-    // A supervised flight starts at a measured origin. Timed vertical inputs must be explicit.
+    // A supervised flight starts at a measured origin or a ground/land transition. Timed vertical inputs must be explicit.
     public static bool LevelFlightLeg(Waypoint? from, Waypoint to, int layer) =>
         to.Layer == layer && to.Height is null &&
-        (to.Kind == WaypointKind.Takeoff && to.Travel == Travel.Ground && from is null ||
-         to.Kind is WaypointKind.Pass or WaypointKind.Stop && to.Travel == Travel.Air && to.Teleport is null &&
-         from != null && from.Layer == layer && (from.Kind == WaypointKind.Takeoff || from.Travel == Travel.Air));
+        (to.Kind == WaypointKind.Takeoff && to.Travel == Travel.Ground &&
+            (from is null || from.Layer == layer && from.Kind != WaypointKind.Takeoff &&
+                (from.Travel == Travel.Ground || from.Kind == WaypointKind.Land)) ||
+         to.Kind is WaypointKind.Pass or WaypointKind.Stop or WaypointKind.Land &&
+            to.Travel == Travel.Air && to.Teleport is null &&
+            from != null && from.Layer == layer &&
+            (from.Kind == WaypointKind.Takeoff || (from.Travel == Travel.Air && from.Kind != WaypointKind.Land)));
 
     public bool CanContinueMoving(int index)
     {
@@ -75,7 +80,9 @@ public sealed record Route(
                 throw new DataError("route.bounds");
             if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > 30 ||
                 (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
-            if (!editing && Flight && (Loop || !LevelFlightLeg(i > 0 ? points[i-1] : null, point, Points[0].Layer)))
+            if (!editing && Flight && (Loop ||
+                !(LevelFlightLeg(i > 0 ? points[i - 1] : null, point, Points[0].Layer) ||
+                  GroundLeg(i > 0 ? points[i - 1] : null, point, Points[0].Layer))))
                 throw new DataError("route.flight");
             points[i] = point with
             {

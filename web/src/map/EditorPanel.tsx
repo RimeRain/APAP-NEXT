@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import {
   ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Crosshair, Download,
-  Layers, MapPin, MousePointer2, PenLine, Pentagon, Plus, Redo2, RefreshCw, Route,
-  Save, Signpost, Spline, Trash2, Undo2,
+  Layers, List, MapPin, MousePointer2, PenLine, Pentagon, Plus, Redo2, RefreshCw, Route,
+  Save, Signpost, SlidersHorizontal, Spline, Trash2, Undo2,
 } from 'lucide-react'
 import { ImportRoute } from '../Jobs'
 import type { PointKind, Waypoint } from '../model'
@@ -63,6 +64,80 @@ export function PlanInfo({ preview }: { preview: Preview }) {
   </div>
 }
 
+const viewTabs = [
+  { key: 'table', title: t('editor.tableView'), icon: List },
+  { key: 'detail', title: t('editor.detailView'), icon: SlidersHorizontal },
+] as const
+
+const pointKinds: PointKind[] = ['stop', 'pass', 'interact', 'takeoff', 'land']
+
+function PointTable({ ed, onOpenDetail }: { ed: Editor; onOpenDetail: (i: number) => void }) {
+  const route = ed.route!
+  const last = route.points.length - 1
+  return <div className="point-table stack compact-stack">
+    <div className="point-table-list">
+      {route.points.map((wp, i) => {
+        const selected = i === ed.index
+        return <div key={i} className={'point-row' + (selected ? ' active' : '')}
+          onClick={() => ed.select(i)}>
+          <div className="point-row-head">
+            <span className="point-row-num">#{i + 1}</span>
+            <select aria-label={t('editor.travel')} value={wp.travel}
+              onClick={e => e.stopPropagation()}
+              onChange={e => ed.patch({ travel: e.target.value as Waypoint['travel'] }, undefined, i)}>
+              <option value="ground">{t('travel.ground')}</option>
+              <option value="air">{t('travel.air')}</option>
+            </select>
+            <select aria-label={t('editor.kind')} value={wp.kind}
+              onClick={e => e.stopPropagation()}
+              onChange={e => {
+                const kind = e.target.value as PointKind
+                const travel = kind === 'takeoff' ? 'ground' : kind === 'land' ? 'air' : wp.travel
+                ed.patch({ kind, travel }, undefined, i)
+              }}>
+              {pointKinds.map(kind => <option key={kind} value={kind}>{t('kind.' + kind)}</option>)}
+            </select>
+            {wp.teleport && <span className="point-row-badge" title={pointLabel(wp.teleport)}>TP</span>}
+            <div className="point-row-ops" onClick={e => e.stopPropagation()}>
+              <IconButton icon={ArrowUp} label={t('common.up')} disabled={i === 0} onClick={() => ed.shift(i - 1, i)} />
+              <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last} onClick={() => ed.shift(i + 1, i)} />
+              <IconButton icon={Plus} label={t('editor.insertAfter')} onClick={() => ed.insertAfter(i)} />
+              <IconButton icon={SlidersHorizontal} label={t('editor.detailView')} onClick={() => onOpenDetail(i)} />
+              <IconButton icon={Trash2} label={t('common.delete')} className="danger" onClick={() => ed.removePoint(i)} />
+            </div>
+          </div>
+          <div className="point-row-fields" onClick={e => e.stopPropagation()}>
+            <label className="point-mini-field">
+              <span>X</span>
+              <Numeric value={wp.x} onChange={x => ed.patch({ x }, 'x', i)} />
+            </label>
+            <label className="point-mini-field">
+              <span>Y</span>
+              <Numeric value={wp.y} onChange={y => ed.patch({ y }, 'y', i)} />
+            </label>
+            {route.flight && <>
+              <label className="point-mini-field" title={t('editor.direction')}>
+                <span>{t('editor.altShort')}</span>
+                <Numeric value={wp.altitudeSeconds ?? 0} {...waypointLimits.altitudeSeconds}
+                  onChange={altitudeSeconds => ed.patch({ altitudeSeconds }, 'altitudeSeconds', i)} />
+              </label>
+              <select className="point-alt-mode" aria-label={t('editor.altitudeMode')}
+                value={wp.altitudeMode ?? 'stop'}
+                onChange={e => ed.patch({ altitudeMode: e.target.value as Waypoint['altitudeMode'] }, undefined, i)}>
+                <option value="stop">{t('editor.stopAltitude')}</option>
+                <option value="smooth">{t('editor.smoothAltitude')}</option>
+              </select>
+            </>}
+          </div>
+        </div>
+      })}
+    </div>
+    <button className="button compact" onClick={() => ed.insertAfter(route.points.length - 1)}>
+      <Plus size={14} />{t('editor.appendPoint')}
+    </button>
+  </div>
+}
+
 function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const route = ed.route!
   const { index, patch, shift } = ed
@@ -83,7 +158,7 @@ function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         <IconButton icon={Crosshair} label={t('editor.selection')} onClick={() => ed.select(index)} />
         <IconButton icon={ArrowUp} label={t('common.up')} disabled={!index} onClick={() => shift(index - 1)} />
         <IconButton icon={ArrowDown} label={t('common.down')} disabled={index === last} onClick={() => shift(index + 1)} />
-        <IconButton icon={Trash2} label={t('common.delete')} className="danger" onClick={ed.removePoint} />
+        <IconButton icon={Trash2} label={t('common.delete')} className="danger" onClick={() => ed.removePoint()} />
       </div>
     </div>
     <div className="two">
@@ -168,6 +243,7 @@ function Shapes({ ed }: { ed: Editor }) {
 
 export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const { home, go, edit } = useWorkspace()
+  const [pointView, setPointView] = useState<'table' | 'detail'>('table')
   const { route, current, busy, saved, copyOnly, inUse, conflict, changed } = ed
   const isLocal = saved?.source === 'local'
   const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && route.name.trim() && route.points.length > 0
@@ -197,7 +273,11 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
             </Field>
             <div className="caption">
               <small>{t('editor.pointCount', { n: route.points.length })} · {t('map.version', { version: route.mapVersion })}</small>
-              <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })} />
+              <div className="h-stack">
+                <Switch label={t('editor.flightMode')} checked={!!route.flight}
+                  onChange={flight => ed.commit({ ...route, flight })} />
+                <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })} />
+              </div>
             </div>
             {current && route.points.some(p => p.layer !== current.layer) &&
               <Switch label={t('editor.filterLayer', { n: current.layer })}
@@ -212,9 +292,12 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
           <section className="panel-section stack">
             <Segments items={tabs} value={ed.section} label={t('editor.section')}
               onChange={next => { if (!ed.sketch) ed.setSection(next) }} />
-            {ed.section === 'features' ? <Shapes ed={ed} /> : current ?
-              <PointEditor ed={ed} wp={current} /> :
-              <Blank icon={MapPin} title={t('editor.empty')} text={t('editor.emptyInfo')} />}
+            {ed.section === 'features' ? <Shapes ed={ed} /> : route.points.length > 0 ? <>
+              <Segments items={viewTabs} value={pointView} label={t('editor.pointView')} onChange={setPointView} />
+              {pointView === 'table'
+                ? <PointTable ed={ed} onOpenDetail={i => { ed.select(i); setPointView('detail') }} />
+                : current && <PointEditor ed={ed} wp={current} />}
+            </> : <Blank icon={MapPin} title={t('editor.empty')} text={t('editor.emptyInfo')} />}
           </section>
         </fieldset>
       </div>

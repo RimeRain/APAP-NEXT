@@ -188,14 +188,22 @@ function PatrolOptions({ settings, update }: SectionProps) {
 }
 
 function Calibration({ settings, update }: SectionProps) {
-  const { home, showMapDialog } = useWorkspace()
+  const { home, showMapDialog, selectMap, switchingMap } = useWorkspace()
+  const active = useActive()
+  const { run } = useAction()
   if (!home) return null
-  const { atlas, fusion } = home
+  const { atlas, atlases, fusion } = home
+  const pxPerMeter = atlas.metersPerPixel > 0 ? (1 / atlas.metersPerPixel).toFixed(4) : '—'
+  const mapTitle = (id: string) => {
+    const key = 'atlas.' + id
+    const label = t(key)
+    return label === key ? id : label
+  }
   return <>
     <PatrolOptions settings={settings} update={update} />
     {fusion && <section className="panel panel-section stack">
       <Caption side={<span className="tag">{t('fusion.locateFast')}</span>}>
-        {t('fusion.title')}
+        {t('fusion.title')} · {mapTitle(atlas.id)}
       </Caption>
       <div className="stat-grid">
         <Fact label={t('fusion.navMask')}>{fusion.hasNavMask
@@ -218,18 +226,45 @@ function Calibration({ settings, update }: SectionProps) {
       <Caption side={<span className="tag">{t(atlas.hasImage ? 'atlas.loaded' : 'atlas.empty')}</span>}>
         {t('atlas.title')}
       </Caption>
+      {atlases && atlases.length > 0 && <div className="atlas-thumbs" role="radiogroup" aria-label={t('atlas.chooseMap')}>
+        {atlases.map(item => {
+          const selected = item.id === atlas.id
+          const thumb = item.hasImage
+            ? 'https://atlas.next.invalid/current.png?map=' + encodeURIComponent(item.id) + '&v=' + encodeURIComponent(item.revision)
+            : ''
+          const ppm = item.metersPerPixel > 0 ? (1 / item.metersPerPixel).toFixed(2) : '—'
+          return <button key={item.id} type="button" role="radio" aria-checked={selected}
+            className={'atlas-thumb' + (selected ? ' active' : '')}
+            disabled={active || switchingMap}
+            onClick={() => !selected && run(() => selectMap(item.id))}>
+            <div className="atlas-thumb-img">
+              {thumb ? <img src={thumb} alt={mapTitle(item.id)} loading="lazy" decoding="async" /> : <Map size={26} />}
+              {selected && <span className="atlas-thumb-badge">{t('atlas.current')}</span>}
+            </div>
+            <div className="atlas-thumb-meta">
+              <strong>{mapTitle(item.id)}</strong>
+              <small>{item.width} × {item.height}</small>
+              <small>{item.metersPerPixel.toFixed(6)} m/px · {ppm} px/m</small>
+            </div>
+          </button>
+        })}
+      </div>}
       <div className="stat-grid">
-        <Fact label={t('atlas.id')}>{atlas.id}</Fact>
+        <Fact label={t('atlas.id')}>{mapTitle(atlas.id)} ({atlas.id})</Fact>
         <Fact label={t('atlas.version')}>{atlas.version}</Fact>
         <Fact label={t('atlas.size')}>{t('unit.pixels', { width: atlas.width, height: atlas.height })}</Fact>
-        <Fact label={t('atlas.ratio')}>{atlas.metersPerPixel}</Fact>
+        <Fact label={t('atlas.ratio')}>{atlas.metersPerPixel} m/px ({pxPerMeter} px/m)</Fact>
         <Fact label={t('atlas.bounds')}>{t('atlas.boundsInfo', {
           width: (atlas.width * atlas.metersPerPixel).toFixed(1), height: (atlas.height * atlas.metersPerPixel).toFixed(1),
         })}</Fact>
       </div>
       <div className="h-stack">
-        <button className="button" onClick={() => showMapDialog('import')}>{t(atlas.hasImage ? 'atlas.replace' : 'atlas.import')}</button>
-        <button className="button" onClick={() => showMapDialog('calibrate')}>{t('atlas.calibrate')}</button>
+        <button className="button" disabled={active || switchingMap} onClick={() => showMapDialog('import')}>
+          {t(atlas.hasImage ? 'atlas.replace' : 'atlas.import')} · {mapTitle(atlas.id)}
+        </button>
+        <button className="button" disabled={active || switchingMap} onClick={() => showMapDialog('calibrate')}>
+          {t('atlas.calibrate')} · {mapTitle(atlas.id)}
+        </button>
       </div>
     </section>
     <section className="panel panel-section stack">

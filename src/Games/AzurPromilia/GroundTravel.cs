@@ -18,6 +18,7 @@ public sealed class GroundTravel
     private long _noPromptAt;
     private long _lastInteract;
     private long _launchedAt;
+    private long _landingAt;
     private long? _atOriginSince;
     private bool _reviewing;
     private readonly PatrolRotation _rotation;
@@ -59,7 +60,7 @@ public sealed class GroundTravel
         _interactions = 0;
         _atOriginSince = null;
         _reviewing = false;
-        _launchedAt = _missingFlightAt = 0;
+        _launchedAt = _landingAt = _missingFlightAt = 0;
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
         _wasControlling = carry;
@@ -79,6 +80,7 @@ public sealed class GroundTravel
         _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
         _atOriginSince = null;
+        _landingAt = 0;
         _vertical.Interrupt();
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
@@ -150,6 +152,18 @@ public sealed class GroundTravel
             _movement.Reset();
         }
         double remaining = here.DistanceTo(target.Position);
+        if (target.Kind == WaypointKind.Land && _landingAt != 0)
+        {
+            if (!scene.Flying)
+            {
+                run.Status("nav.landed");
+                return Arrival.Confirmed;
+            }
+            if (run.NowMs - _landingAt >= 12000) return Skip(run, "nav.landFailed");
+            run.Send(new(InputKind.Hold, _game.Settings.Bindings["descend"], 350));
+            run.Status("nav.land");
+            return Arrival.Approaching;
+        }
         if ((_vertical.Pending || target.Travel == Travel.Air || _arrived && target.Kind == WaypointKind.Takeoff)
             && !scene.Flying)
         {
@@ -172,7 +186,7 @@ public sealed class GroundTravel
         if (_finishAfterVertical) return Arrival.Confirmed;
         if (_arrived) return FinishFlight(target, run);
 
-        if (target.Kind == WaypointKind.Takeoff)
+        if (target.Kind == WaypointKind.Takeoff && (remaining <= target.Radius || target.Teleport != null))
         {
             if (remaining > target.Radius)
             {
@@ -221,6 +235,15 @@ public sealed class GroundTravel
         {
             case DriveResult.Arrived:
                 _atDestination = true;
+                if (target.Kind == WaypointKind.Land)
+                {
+                    _movement.Halt(run, true);
+                    if (!scene.Flying) return Arrival.Confirmed;
+                    _landingAt = run.NowMs;
+                    run.Send(new(InputKind.Hold, _game.Settings.Bindings["descend"], 350));
+                    run.Status("nav.land");
+                    return Arrival.Approaching;
+                }
                 if (target.Travel == Travel.Air) return FinishFlight(target, run);
                 if (target.Kind != WaypointKind.Interact) return Arrival.Confirmed;
                 return Interact(scene, run);

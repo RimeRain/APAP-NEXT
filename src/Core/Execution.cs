@@ -310,7 +310,20 @@ public sealed class Engine : IAsyncDisposable
                     }
                     _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId);
                     began = true;
-                    var outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false);
+                    StepResult outcome;
+                    try { outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false); }
+                    finally
+                    {
+                        // Revoke before the activity drains any outstanding review work.
+                        lock (_gate)
+                        {
+                            if (_run == run && _lease != 0)
+                            {
+                                _revoke(_lease);
+                                _lease = 0;
+                            }
+                        }
+                    }
                     result = outcome switch
                     {
                         StepResult.Done => "task.done",
@@ -327,14 +340,6 @@ public sealed class Engine : IAsyncDisposable
                 }
                 finally
                 {
-                    lock (_gate)
-                    {
-                        if (_run == run && _lease != 0)
-                        {
-                            _revoke(_lease);
-                            _lease = 0;
-                        }
-                    }
                     _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start,
                         result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
                     _log.Add(result);
@@ -344,11 +349,11 @@ public sealed class Engine : IAsyncDisposable
                     if (retry >= limit)
                     {
                         partial = true;
-                        if (limit > 0) _log.Add("patrol.exhausted", _label);
+                        if (limit > 0) _log.Add("task.exhausted", _label);
                         break;
                     }
                     // Each attempt owns a new input lease, journal row and map session.
-                    _log.Add("patrol.retry", $"{_label} · {++retry}/{limit}");
+                    _log.Add("task.retry", $"{_label} · {++retry}/{limit}");
                     await Task.Delay(600, lifetime).ConfigureAwait(false);
                     continue;
                 }

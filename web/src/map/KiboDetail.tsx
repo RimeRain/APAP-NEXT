@@ -1,3 +1,4 @@
+import { discoveryDetail } from '../text'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, Copy, Crosshair, Expand, ImageOff } from 'lucide-react'
@@ -88,13 +89,13 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
       {photo}{src && src !== broken && <Expand size={15}/>}
     </button>
     <small>{caption}</small>
-    {row.reason && <p className="copy">{row.reason}</p>}
+    {row.reason && <p className="copy">{t(row.reason)}</p>}
     <button className="link" title={t('kibo.show')} onClick={() => locate(row)}>
       <Crosshair size={14}/>{t('kibo.position')} · {pointLabel(row)}
     </button>
     {expanded && createPortal(<div className="evidence-enlarged" onKeyDown={e => e.stopPropagation()}>
       <Dialog title={caption} close={() => expand(false)} footer={controls}>
-        {photo}{row.reason && <p className="copy">{row.reason}</p>}
+        {photo}{row.reason && <p className="copy">{t(row.reason)}</p>}
       </Dialog>
     </div>, document.body)}
   </section>
@@ -123,7 +124,7 @@ function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery
       <dl className="kibo-facts">
         {data.routeName && <><dt>{t('kibo.route')}</dt><dd className="copy">{data.routeName}</dd></>}
         {data.runId != null && <><dt>{t('kibo.run')}</dt><dd className="copy">{data.runId}</dd></>}
-        {data.source && <><dt>{t('kibo.source')}</dt><dd className="copy">{data.source}</dd></>}
+        {data.source && <><dt>{t('kibo.source')}</dt><dd className="copy">{t(data.source)}</dd></>}
         {data.observations > 0 && <><dt>{t('kibo.evidence')}</dt><dd>{t('kibo.count', { n: data.observations })}</dd></>}
       </dl>
     </div>
@@ -162,7 +163,7 @@ export function DiscoveryDetail({ item, center, locate }: { item: Discovery; cen
     </div> : item.association && item.association !== 'matched' && <small className="match-reason">
       {t('kibo.reason.' + item.association)}
     </small>}
-    {item.detail && <p className="copy">{item.detail}</p>}
+    {item.detail && <p className="copy">{discoveryDetail(item)}</p>}
     {!manual && (failure ? <button className="link" onClick={() => retry(n => n + 1)}>{failure} · {t('common.retry')}</button>
       : detail ? <Observation data={detail} item={item} locate={locate}/> : <small>{t('common.loading')}</small>)}
   </section>

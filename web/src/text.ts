@@ -1,12 +1,17 @@
 import labels from './zh-CN.json'
 import engine from './engine-zh.json'
-import type { Point } from './model'
+import type { Discovery, Point } from './model'
 
 const words: Record<string, string> = { ...labels, ...engine }
 export const locale = 'zh-CN'
 export function t(key: string, params?: Record<string, string | number>, fallback = 'common.unknown') {
   const text = Object.hasOwn(words, key) ? words[key] : words[fallback]
   return params ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? '')) : text
+}
+export function discoveryDetail({ detail, counts }: Discovery) {
+  if (!counts) return detail
+  const text = t(counts.key, { mini: counts.mini, world: counts.world })
+  return counts.reviewed ? t('discovery.reviewed', { text }) : text
 }
 export function message(reason: unknown) {
   return t(reason instanceof Error ? reason.message : '', undefined, 'shell.commandFailed')

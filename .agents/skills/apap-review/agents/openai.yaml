@@ -1,0 +1,4 @@
+interface:
+  display_name: "APAP NEXT 合入审查"
+  short_description: "按项目书逐项审查 C1 到 C10，区分静态核查、算法验证与实机证据"
+  default_prompt: "使用 $apap-review 核查当前变更，列出违反项目书的具体位置和仍需实机确认的行为。"

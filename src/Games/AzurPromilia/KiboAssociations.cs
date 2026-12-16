@@ -1,19 +1,39 @@
 using Apap.Core;
 using System.Runtime.CompilerServices;
 
-namespace Apap.Desktop;
+namespace Apap.Games.AzurPromilia;
 
-internal sealed record KiboAnchor(string Id, string Label, double X, double Y, double Distance);
-internal sealed record KiboAssociation(string? Association, KiboAnchor? Habitat = null)
+public sealed record KiboSpecies(string Id, string Name, int? Number, double? Probability, string Time,
+    string? Portrait = null);
+public sealed record KiboSite(string Id, string Kind, string Category, string Label, double X, double Y,
+    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species);
+public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
+
+public sealed record KiboAnchor(string Id, string Label, double X, double Y, double Distance);
+public sealed record KiboAssociation(string? Association, KiboAnchor? Habitat = null)
 {
     public static readonly KiboAssociation None = new(null, null);
 }
 
-// The reported position is always the original measurement. Snapping is a reversible display choice.
-internal sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
-    string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association);
+// The database keeps a compact note in its existing text column. Send typed counts to the UI.
+public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Reviewed)
+{
+    internal static DiscoveryCounts? Read(Discovery item)
+    {
+        if (!item.Source.StartsWith("patrol:", StringComparison.Ordinal)) return null;
+        var parts = item.Detail.Split('|');
+        if (parts is not [("discovery.near" or "discovery.bearings"), _, _, ..] ||
+            parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
+            !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
+        return new(parts[0], mini, world, parts.Length == 4);
+    }
+}
 
-internal sealed partial class KiboResources
+// The reported position is always the original measurement. Snapping is a reversible display choice.
+public sealed record MappedDiscovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
+    string MapId, string Source, string Detail, KiboAnchor? Habitat, string? Association, DiscoveryCounts? Counts);
+
+public sealed partial class KiboResources
 {
     // A new atlas calibration creates a new catalog object. A journal write creates a
     // new snapshot. Scrolling through a history page requires neither a new scan nor a new join.
@@ -45,7 +65,7 @@ internal sealed partial class KiboResources
                 match = Association(map, snapshot, item);
             }
             items.Add(new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
-                item.Detail, match.Habitat, match.Association));
+                item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item)));
         }
         return new(rows.Count, items);
     }

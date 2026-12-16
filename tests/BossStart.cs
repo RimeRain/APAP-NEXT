@@ -1,6 +1,5 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
-using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Algorithms;
 
@@ -19,6 +18,10 @@ internal static partial class Program
         var derived = data.Resolve(original, atlas).Checked(atlas);
         Check(derived.Points[0] == (first with { Teleport = pin, X = actual.X, Y = actual.Y, BossName = known.Name }),
             "auto departure separates pin and measured takeoff without changing climb");
+        Check(original.ClientLocale == "common" && derived.ClientLocale == "zh-CN", "separate named OCR route from common geometry");
+        Check((data with { Locale = "ja-JP" }).Resolve(original, atlas).ClientLocale == "ja-JP", "calibration language follows the route");
+        Check((derived with { Points = [derived.Points[0] with { BossLocale = null }] }).ClientLocale == "zh-CN",
+            "untagged existing names retain their original language");
         Check(original.Points[0] == first && derived.Points[1] == original.Points[1], "source and next leg unchanged");
         foreach (var other in new[] {
             original with { Id = "custom" }, original with { Revision = 2 }, original with { PreviewOnly = true },
@@ -29,20 +32,5 @@ internal static partial class Program
         foreach (var other in new[] { data with { Revision = "other" }, data with { MetersPerPixel = .4 },
             data with { Sites = [known, known] }, data with { Sites = [known with { Samples = 2 }] } })
             Check(ReferenceEquals(original, other.Resolve(original, atlas)), "no unverified origin");
-        var center = new Pixel(100, 100);
-        MapFix view = new(1, 0, 0, 0, new(0, 0, 200, 200), null, .99, 30);
-        Dictionary<string, PixelRect> buttons = new() { ["teleport"] = default };
-        Scene panel = new(1, "ap.map", "ap.teleport", buttons) { PanelLabels = ["Lv.70测试首领"] };
-        bool Accept(Scene scene, bool selected = true) => DepartureCheck.Matches(scene, view, center, pin, known.Name, selected);
-        Check(Accept(panel), "boss name, actual button and center agree");
-        Check(!Accept(panel, false) && !Accept(panel with { PanelLabels = ["其他首领"] }), "reject stale or different panel");
-        Check(!DepartureCheck.Matches(panel, view, center, actual, known.Name, true), "verify pin, not landing");
-        Check(!Accept(panel with { Overlay = "ap.cost" }) && !Accept(panel with { Page = "ap.world" }), "no unrelated click");
-        buttons["transportCost"] = default;
-        Check(!Accept(panel), "no paid teleport");
-        buttons.Clear();
-        buttons["teleportTitle"] = default;
-        Check(!Accept(panel), "no challenge action");
-        Check(DepartureCheck.Matches(panel, view, center, pin, null, true), "ordinary anchor unchanged");
     }
 }

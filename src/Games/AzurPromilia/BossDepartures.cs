@@ -6,7 +6,8 @@ namespace Apap.Games.AzurPromilia;
 /// <summary>The map pin and the actual flight origin are two different locations.</summary>
 internal sealed record BossDeparture(string Name, WorldPoint Pin, WorldPoint Landing, int Samples);
 
-internal sealed record BossDepartures(string MapId, string Revision, double MetersPerPixel, BossDeparture[] Sites)
+internal sealed record BossDepartures(string MapId, string Revision, double MetersPerPixel, BossDeparture[] Sites,
+    string? Locale = null)
 {
     // Patch only unedited first-generation imports in memory. The original files and editor hashes stay intact.
     internal Route Resolve(Route route, AtlasInfo atlas)
@@ -25,7 +26,8 @@ internal sealed record BossDepartures(string MapId, string Revision, double Mete
         if (options.Length != 1) return route;
         var site = options[0];
         var points = route.Points.ToArray();
-        points[0] = first with { X = site.Landing.X, Y = site.Landing.Y, Teleport = site.Pin, BossName = site.Name };
+        points[0] = first with { X = site.Landing.X, Y = site.Landing.Y, Teleport = site.Pin, BossName = site.Name,
+            BossLocale = Locale };
         return route with { Points = points };
     }
 }

@@ -14,9 +14,6 @@ const types: Record<string, Icon> = { route: Route, map: Map, visual: ScanLine, 
 const local = (work: Work) => work.source === 'local'
 const installed = (work: Work) => work.installed.length > 0
 const typeName = (work: Work) => t('pack.' + work.type, undefined, 'workshop.unknown')
-function canInstall(work: Work) {
-  return work.available && !work.installed.includes(work.version) && !work.blocked.includes(work.version)
-}
 
 function WorkDetails({ work, busy, change, exportVersion }: {
   work: Work
@@ -28,7 +25,7 @@ function WorkDetails({ work, busy, change, exportVersion }: {
   const readonly = useActive()
   const playlist = useAction()
   const [deactivating, confirm] = useState(false)
-  const { id, version, active } = work
+  const { id, remoteVersion, active } = work
   const Glyph = types[work.type] ?? Boxes
   const action = t(local(work) ? 'workshop.deactivate' : 'workshop.unsubscribe')
   return <>
@@ -46,9 +43,9 @@ function WorkDetails({ work, busy, change, exportVersion }: {
           onClick={() => playlist.run(async () => enqueue(await request('playlist', { id })))}>
           <SquareStack size={16} />{t('task.queue')}
         </button>}
-        {canInstall(work) && <button className="button primary" disabled={busy || readonly}
+        {work.available && <button className="button primary" disabled={busy || readonly}
           onClick={() => change(() => request('install', { id }))}>
-          <Download size={16} />{t(installed(work) ? 'workshop.update' : 'workshop.install')} {version}
+          <Download size={16} />{t(installed(work) ? 'workshop.update' : 'workshop.install')} {remoteVersion}
         </button>}
         <div className="stat-grid">
           <Fact label={t('workshop.origin')}>{t(local(work) ? 'workshop.local' : 'workshop.catalog')}</Fact>
@@ -57,10 +54,16 @@ function WorkDetails({ work, busy, change, exportVersion }: {
           <Fact label={t('workshop.language')}>{work.locale || t('workshop.general')}</Fact>
           <Fact label={t('workshop.targetMap')}>{work.mapId || t('workshop.general')}</Fact>
           <Fact label={t('workshop.active')}>{active || t('workshop.notActive')}</Fact>
-          {version && !local(work) && <Fact label={t('workshop.remote')}>{version}</Fact>}
+          {remoteVersion && <Fact label={t('workshop.remote')}>{remoteVersion}</Fact>}
         </div>
         {work.hash && <div className="stack compact-stack">
-          <small>{t('workshop.hash')}</small><code className="copy hash">{work.hash}</code>
+          <small>{t(installed(work) ? 'workshop.installedHash' : 'workshop.remoteHash')}</small>
+          <code className="copy hash">{work.hash}</code>
+          {installed(work) && work.remoteHash && <>
+            <small>{t('workshop.remoteHash')}</small>
+            <code className="copy hash">{work.remoteHash}</code>
+          </>}
+          {work.remoteType && work.remoteType !== work.type && <small>{t('workshop.typeConflict')}</small>}
         </div>}
       </section>
       {installed(work) && <section className="panel-section stack">
@@ -186,7 +189,7 @@ export default function Workshop() {
                       <small className="line">{typeName(work)} · {work.author} · {work.version || work.active}</small>
                     </div>
                     {installed(work) && <span className={'tag' + (work.active ? ' good' : '')}>{t(
-                      canInstall(work) ? 'workshop.upgrade' : work.active ? 'workshop.installed' : 'workshop.notActive',
+                      work.available ? 'workshop.upgrade' : work.active ? 'workshop.installed' : 'workshop.notActive',
                     )}</span>}
                   </button>
                 })}

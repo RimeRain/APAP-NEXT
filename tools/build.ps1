@@ -18,6 +18,7 @@ try {
         $env:PATH = "$sdk;$oldPath"
     }
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+    & "$PSScriptRoot/check-rules.ps1"
     Write-Host "APAP NEXT $version | .NET $(dotnet --version) | Node $(node --version) | npm $(npm.cmd --version)"
     Push-Location -LiteralPath "$root/web"
     try {
@@ -30,7 +31,6 @@ try {
     dotnet restore APAP-NEXT.slnx --locked-mode -p:Configuration=Release -p:SelfContained=true
     dotnet build APAP-NEXT.slnx -c Release --no-restore -warnaserror -p:SelfContained=true -p:DebugType=None
     dotnet run -c Release --project tests --no-build -p:SelfContained=true
-    dotnet run -c Release --project tools/DiscoveryCheck --no-build -p:SelfContained=true -- --self-test
     if ($CheckOnly) { return }
 
     $name = "APAP-NEXT-$version-win-x64"

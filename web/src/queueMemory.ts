@@ -20,9 +20,11 @@ function parseJob(value: unknown): Job | undefined {
 }
 
 export function readQueue(): QueueMemory {
-  let raw
-  try { raw = localStorage.getItem(key) }
+  try { return parseQueue(localStorage.getItem(key)) }
   catch { return { jobs: [], issue: 'queue.readError' } }
+}
+
+export function parseQueue(raw: string | null): QueueMemory {
   if (raw == null) return { jobs: [], issue: '' }
   try {
     const rows: unknown = JSON.parse(raw)

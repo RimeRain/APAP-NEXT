@@ -14,7 +14,7 @@ internal sealed class MiniSearch : IDisposable
     private const int Diameter = 184;
     private const int Half = 76;
     private const int Tile = 2 * Half;
-    private const double PhaseResponseFloor = 0.14;
+    private const double PhaseResponseFloor = 0.08;
     private const double PhaseMaxShiftPx = 42.0;
 
     private readonly Mat _scaledBgr;
@@ -126,14 +126,27 @@ internal sealed class MiniSearch : IDisposable
         token.ThrowIfCancellationRequested();
 
         // Tier 2: SIFT annular translation voting (search around prior first even when wide/recovering; only go global if local misses or no prior).
+        MiniFix? ambiguousFallback = null;
         MiniFix? tier2 = null;
         if (prior is { } p2)
         {
             double siftRadiusM = (wide || outOfRadius || _missStreak >= 1) ? 280.0 : 110.0;
             tier2 = TrySiftVote(gray, p2, siftRadiusM, token);
+            if (tier2 is { Ambiguous: true })
+            {
+                ambiguousFallback = tier2;
+                tier2 = null;
+            }
         }
         if (tier2 == null)
+        {
             tier2 = TrySiftVote(gray, null, 0, token);
+            if (tier2 is { Ambiguous: true })
+            {
+                ambiguousFallback ??= tier2;
+                tier2 = null;
+            }
+        }
         if (tier2 != null)
         {
             _missStreak = 0;
@@ -146,15 +159,16 @@ internal sealed class MiniSearch : IDisposable
         if (prior is { } p3)
         {
             var tier3 = TrySpectralE(bgrTile, p3, wide ? 160.0 : 75.0);
-            if (tier3 != null)
+            if (tier3 is { Ambiguous: false })
             {
                 _missStreak = 0;
                 return tier3;
             }
+            if (tier3 != null) ambiguousFallback ??= tier3;
         }
 
         _missStreak++;
-        return null;
+        return ambiguousFallback;
     }
 
     private MiniFix? TryPhaseCorrelate(Mat bgrTile, Mat qryEdge, WorldPoint prior, out bool outOfRadius)

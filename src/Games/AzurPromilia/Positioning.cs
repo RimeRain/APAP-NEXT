@@ -37,6 +37,7 @@ public sealed class Positioning(GameSession game)
 
     public WorldPoint Position => _continuity.Position!.Value;
     public WorldPoint? LastPosition => _continuity.Position;
+    public WorldPoint? MapSeed => _mapSeed;
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
     internal bool ReadingBoss => AwaitingDetail && _boss != null && _requestedDetail;
     public bool InMap => _needMap || _closing;

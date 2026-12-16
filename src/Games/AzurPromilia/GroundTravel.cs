@@ -81,9 +81,10 @@ public sealed class GroundTravel
 
     public void Reobserve()
     {
+        var preservedSeed = _position.LastPosition ?? _position.MapSeed;
         _game.Scanner?.Reset();
         _movement.Reset();
-        _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
+        _position.Reset(_wasControlling ? null : _target?.Teleport, hint: preservedSeed, departure: _target);
         _reviewing = false;
         _atOriginSince = null;
         _landingAt = 0;
@@ -104,8 +105,14 @@ public sealed class GroundTravel
             .ConfigureAwait(false);
         if (_game.Discontinuity != _continuity)
         {
-            // Never replay movement samples or a half-completed interaction after combat or capture loss.
-            if (_wasControlling) Reobserve();
+            // Never replay movement samples or a half-completed interaction after combat or capture loss,
+            // but do not wipe an active map relocate/heading session on transient map-open fade frames.
+            if (_position.InMap)
+            {
+                _movement.Reset();
+                _vertical.Interrupt();
+            }
+            else if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
         }
         if (scene is { Page: "ap.world", Overlay: null } && _rotation.Settling(run.NowMs) &&

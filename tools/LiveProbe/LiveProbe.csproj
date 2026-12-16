@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Core/Core.csproj" />
+    <ProjectReference Include="../../src/Windows/Windows.csproj" />
+    <ProjectReference Include="../../src/Games/AzurPromilia/AzurPromilia.csproj" />
+  </ItemGroup>
+</Project>

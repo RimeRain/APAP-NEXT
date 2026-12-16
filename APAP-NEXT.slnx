@@ -10,6 +10,7 @@
   <Folder Name="/tools/">
     <Project Path="tools/VisionInspector/VisionInspector.csproj" />
     <Project Path="tools/DiscoveryCheck/DiscoveryCheck.csproj" />
+    <Project Path="tools/LiveProbe/LiveProbe.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Algorithms.csproj" />

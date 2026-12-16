@@ -206,6 +206,11 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
 
     private PixelRect? FlightKeys()
     {
+        if (FlightKeycapDetector.IsAirborne(frame))
+        {
+            var fastZone = Area("keys");
+            return fastZone.Width > 1 && fastZone.Height > 1 ? fastZone : FlightKeycapDetector.KeycapZone(content);
+        }
         PixelRect zone = Area("keys");
         if (zone.Width < 2 || zone.Height < 2) return null;
         using var sample = pixels.Crop(zone);

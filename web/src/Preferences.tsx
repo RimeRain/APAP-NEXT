@@ -158,6 +158,13 @@ function PatrolOptions({ settings, update }: SectionProps) {
       onChange={switchParty => update({ switchParty })} />
     <Switch label={t('settings.enableSprint')} help={t('settings.sprintHelp')} checked={settings.enableSprint}
       onChange={enableSprint => update({ enableSprint })} />
+    <Field label={t('settings.takeoffMode')} help={t('settings.takeoffModeHelp')}>
+      <select value={settings.takeoffMode || 'tripleSpace'}
+        onChange={e => update({ takeoffMode: e.target.value as 'tripleSpace' | 'shortcut' })}>
+        <option value="tripleSpace">{t('settings.takeoffTripleSpace')}</option>
+        <option value="shortcut">{t('settings.takeoffShortcut')}</option>
+      </select>
+    </Field>
     <div className="two">
       <Field label={t('settings.switchSeconds')} help={t('settings.secondsHelp')}>
         <Numeric value={settings.switchSeconds} {...limits.switchSeconds} onChange={switchSeconds => update({ switchSeconds })} />

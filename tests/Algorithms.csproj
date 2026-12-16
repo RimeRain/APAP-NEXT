@@ -9,6 +9,7 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/MenuReturn.cs" Link="MenuReturn.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/DeliveryPopup.cs" Link="DeliveryPopup.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/FlightKeycapDetector.cs" Link="FlightKeycapDetector.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>

@@ -74,6 +74,7 @@ export type Settings = {
   switchSeconds: number
   partyKeys: string
   enableSprint: boolean
+  takeoffMode: 'tripleSpace' | 'shortcut'
 }
 export type Job = {
   plugin: 'patrol' | 'rewards'

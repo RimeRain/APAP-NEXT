@@ -195,6 +195,11 @@ public sealed class GroundTravel
             if (scene.Mounted) return Skip(run, "nav.stillMounted");
             run.Status("nav.takeoff");
             _launchedAt = run.NowMs;
+            if (_game.Settings.TakeoffMode == "shortcut")
+            {
+                _game.Key(run, scene, "takeoff", 120);
+                return Arrival.Approaching;
+            }
             for (int press = 0; press < 3; press++)
             {
                 if (press != 0) await Task.Delay(180, token).ConfigureAwait(false);

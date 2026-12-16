@@ -1,4 +1,5 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Algorithms;
 
@@ -43,5 +44,32 @@ internal static partial class Program
         // Out-of-bounds initial prior falls back to safe default prior.
         var fallback = new YawSensitivityLearner(initialPixelsPerDegree: 0.2);
         Check(Math.Abs(fallback.PixelsPerDegree - YawSensitivityLearner.DefaultPrior) < 1e-6, "invalid prior falls back to default");
+
+        // Stage 2: Space / Ctrl dual-keycap flight posture detection (pure pixel span, zero OpenCV).
+        Check(!FlightKeycapDetector.IsAirborne(ReadOnlySpan<byte>.Empty, 1920, 1080, 1920 * 4, 4), "empty buffer rejected");
+        const int w = 1920, h = 1080, stride = w * 4;
+        var bgra = new byte[h * stride];
+        Check(!FlightKeycapDetector.IsAirborne(bgra, w, h, stride, 4), "blank ground frame is not airborne");
+
+        static void PaintPill(byte[] buf, int s, int x0, int y0, int x1, int y1)
+        {
+            for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++)
+            {
+                int idx = y * s + x * 4;
+                // ~75% bright white pill background, ~25% dark glyph interior
+                bool glyph = x >= x0 + (x1 - x0) / 3 && x < x1 - (x1 - x0) / 3 && y >= y0 + 5 && y < y1 - 5;
+                byte v = glyph ? (byte)60 : (byte)238;
+                buf[idx] = v; buf[idx + 1] = v; buf[idx + 2] = v; buf[idx + 3] = 255;
+            }
+        }
+
+        // Only top pill (Space) present -> not airborne (requires both Space and Ctrl pills).
+        PaintPill(bgra, stride, 1792, 603, 1859, 624);
+        Check(!FlightKeycapDetector.IsAirborne(bgra, w, h, stride, 4), "single pill alone is not airborne");
+
+        // Both Space and Ctrl pills present -> airborne detected.
+        PaintPill(bgra, stride, 1836, 639, 1861, 662);
+        Check(FlightKeycapDetector.IsAirborne(bgra, w, h, stride, 4), "dual Space/Ctrl pills detected as airborne");
     }
 }

@@ -279,7 +279,7 @@ public sealed class Positioning(GameSession game)
                     run.Status("nav.panning");
                     return LocationState.Observing;
                 }
-                var (start, end) = Geometry.MapPan(safe, target, _stalledPans);
+                var (start, end) = MapScaleContract.MapPan(safe, target, _stalledPans);
                 game.Act(run, scene, new(InputKind.Drag, DurationMs: 320, From: start, To: end), 660);
                 run.Status("nav.panning");
                 return LocationState.Observing;

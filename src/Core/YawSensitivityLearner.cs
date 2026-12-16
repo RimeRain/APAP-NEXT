@@ -1,4 +1,4 @@
-namespace Apap.Games.AzurPromilia;
+namespace Apap.Core;
 
 /// <summary>
 /// Online self-calibrating yaw sensitivity estimator (pixels per degree).

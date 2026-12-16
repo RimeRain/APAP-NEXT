@@ -8,7 +8,6 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/FlightKeycapDetector.cs" Link="FlightKeycapDetector.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/VisionAlgorithms.cs" Link="VisionAlgorithms.cs"/>
-    <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MapContracts.cs" Link="MapContracts.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMask.cs" Link="NavMask.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ElevationField.cs" Link="ElevationField.cs"/>
@@ -17,6 +16,5 @@
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
-    <Compile Include="../src/Games/AzurPromilia/YawSensitivityLearner.cs" Link="YawSensitivityLearner.cs"/>
   </ItemGroup>
 </Project>

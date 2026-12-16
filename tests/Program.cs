@@ -121,11 +121,11 @@ internal static partial class Program
         var view = new PixelRect(70, 90, 1420, 870);
         foreach (var dest in new Pixel[] { new(-490, 4817), new(1550, 250), new(1340, -4700), new(7000, 7000) })
         {
-            var (start, end) = Geometry.MapPan(view, dest);
+            var (start, end) = MapScaleContract.MapPan(view, dest);
             Check(view.Contains(start) && view.Contains(end), "map drag stays inside observed viewport");
             foreach (int attempt in new[] { 1, 2 })
             {
-                var (retryStart, retryEnd) = Geometry.MapPan(view, dest, attempt);
+                var (retryStart, retryEnd) = MapScaleContract.MapPan(view, dest, attempt);
                 Check(retryStart != start && view.Contains(retryStart) && view.Contains(retryEnd), "retry changes drag strip inside the map");
                 Check(retryEnd.X - retryStart.X == end.X - start.X && retryEnd.Y - retryStart.Y == end.Y - start.Y, "retry preserves drag vector");
             }

@@ -60,9 +60,11 @@ public sealed class GameLibrary
         {
             try { Inspect(pack, path); }
             catch (OpenCVException e) { throw new DataError("pack.manifest", e); }
-        }, log);
+        }, log, AllowsPackFile);
         Reload();
     }
+
+    public static bool AllowsPackFile(string type, string file) => MapScaleContract.AllowsPackFile(type, file);
 
     public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMask);
 
@@ -386,7 +388,7 @@ public sealed class GameLibrary
             "local", "playlist", GameId, _version.ToString(3), bound.Where(j => j.Plugin == "patrol").Any() && jobs.Where(j => j.Plugin == "patrol")
                 .Select(j => Get(j.RouteId).MapId).Distinct().Count() == 1
                 ? Get(jobs.First(j => j.Plugin == "patrol").RouteId).MapId : "", hashes, locale);
-        PackFiles.Validate(spec, GameId, _version, _locale);
+        PackFiles.Validate(spec, GameId, _version, _locale, AllowsPackFile);
         PackFiles.Archive(destination, spec, name => new MemoryStream(members[name], false));
     }
 

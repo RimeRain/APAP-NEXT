@@ -254,7 +254,11 @@ internal static partial class Program
 
         var mapWithNav = new PackManifest("map-pack", "1.0.0", "Map", "Team", "map", "azur-promilia", "1.0.0", "sprout-valley",
             new() { ["atlas.json"] = validHash, ["atlas.png"] = validHash, ["nav2d.json"] = validHash, ["nav2d.png"] = validHash });
-        PackFiles.Validate(mapWithNav, "azur-promilia", hostVer, "zh-CN");
+        bool rejectedWithoutGameRule = false;
+        try { PackFiles.Validate(mapWithNav, "azur-promilia", hostVer, "zh-CN"); }
+        catch (DataError) { rejectedWithoutGameRule = true; }
+        Check(rejectedWithoutGameRule, "Core PackFiles rejects game-specific map files without game policy");
+        PackFiles.Validate(mapWithNav, "azur-promilia", hostVer, "zh-CN", MapScaleContract.AllowsPackFile);
 
         bool rejectedTraversal = false;
         try

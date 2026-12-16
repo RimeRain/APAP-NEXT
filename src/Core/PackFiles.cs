@@ -40,7 +40,8 @@ public static class PackFiles
     // A three-component package version compares equally to a .NET assembly's trailing zero.
     private static Version Full(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
 
-    public static void Validate(PackManifest spec, string game, Version host, string locale)
+    public static void Validate(PackManifest spec, string game, Version host, string locale,
+        Func<string, string, bool>? allowExtraFile = null)
     {
         if (!ValidName(spec.Id) || !ValidName(spec.Version) || !Version.TryParse(spec.Version, out _) ||
             !Supports(spec.Type) || string.IsNullOrWhiteSpace(spec.Title) ||
@@ -59,8 +60,7 @@ public static class PackFiles
             bool allowed = spec.Type switch
             {
                 "route" => file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal),
-                "map" => file is "atlas.json" or "atlas.png" or "nav2d.json" or "nav2d.png"
-                    or "map_scale_and_tp.json" or "elevation.json" or "z_cal_pins.json",
+                "map" => file is "atlas.json" or "atlas.png",
                 "reference" => file.StartsWith("tables/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal),
                 "playlist" => file == "playlist.json" ||
                     (file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal)),
@@ -68,7 +68,7 @@ public static class PackFiles
                 "visual" => file.StartsWith("visual/common/", StringComparison.Ordinal)
                     || file.StartsWith($"visual/{locale}/", StringComparison.Ordinal),
                 _ => false
-            };
+            } || (allowExtraFile?.Invoke(spec.Type, file) == true);
             if (!allowed) throw new DataError("pack.type");
         }
         if (spec.Type == "playlist" && !spec.Files.ContainsKey("playlist.json")) throw new DataError("pack.manifest");
@@ -151,14 +151,15 @@ public static class PackFiles
         }
     }
 
-    public static PackManifest Check(string directory, string game, Version host, string locale)
+    public static PackManifest Check(string directory, string game, Version host, string locale,
+        Func<string, string, bool>? allowExtraFile = null)
     {
         var names = Members(directory).Take(MaxFiles + 1).ToHashSet(StringComparer.Ordinal);
         if (names.Count > MaxFiles || !names.Remove("manifest.json")) throw new DataError("pack.manifest");
         string manifest = Path.Combine(directory, "manifest.json");
         long total = CheckSize("manifest.json", new FileInfo(manifest).Length, 0);
         var spec = JsonFile.Read<PackManifest>(manifest);
-        Validate(spec, game, host, locale);
+        Validate(spec, game, host, locale, allowExtraFile);
         if (!names.SetEquals(spec.Files.Keys)) throw new DataError("pack.manifest");
         foreach (var (file, expected) in spec.Files)
         {
@@ -187,21 +188,22 @@ public static class PackFiles
     }
 
     public static (PackManifest Spec, string Hash) Install(string source, string library, string game,
-        Version host, string locale, Action<PackManifest, string> inspect)
+        Version host, string locale, Action<PackManifest, string> inspect,
+        Func<string, string, bool>? allowExtraFile = null)
     {
         string temp = Path.Combine(library, ".stage-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {
             Extract(source, temp);
-            var spec = Check(temp, game, host, locale);
+            var spec = Check(temp, game, host, locale, allowExtraFile);
             inspect(spec, temp);
             JsonFile.Save(Path.Combine(temp, "manifest.json"), spec);
             var hash = Digest(Path.Combine(temp, "manifest.json"));
             string destination = Path.Combine(library, spec.Id, spec.Version);
             if (Directory.Exists(destination))
             {
-                Check(destination, game, host, locale);
+                Check(destination, game, host, locale, allowExtraFile);
                 if (Digest(Path.Combine(destination, "manifest.json")) != hash)
                     throw new DataError("pack.versionConflict");
             }

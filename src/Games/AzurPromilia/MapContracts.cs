@@ -279,4 +279,23 @@ public sealed record MapScaleContract(
     private static string ReadString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
             ? (prop.GetString() ?? "").Trim() : "";
+
+    public static bool AllowsPackFile(string type, string file) =>
+        type == "map" && file is "nav2d.json" or "nav2d.png"
+            or "map_scale_and_tp.json" or "elevation.json" or "z_cal_pins.json";
+
+    public static (Pixel Start, Pixel End) MapPan(PixelRect safe, Pixel target, int retry = 0)
+    {
+        // Keep both ends well inside the viewport, even for a multi-screen journey.
+        var center = safe.Center;
+        int dx = Math.Clamp(center.X - target.X, -safe.Width * 2 / 3, safe.Width * 2 / 3);
+        int dy = Math.Clamp(center.Y - target.Y, -safe.Height * 2 / 3, safe.Height * 2 / 3);
+        var from = new Pixel(center.X - dx / 2, center.Y - dy / 2);
+        // A quest pin can eat a drag. Retry on an adjacent strip without changing the vector.
+        int offset = retry switch { 1 => -1, 2 => 1, _ => 0 };
+        int x = offset * (safe.Width - Math.Abs(dx)) / 4;
+        int y = offset * (safe.Height - Math.Abs(dy)) / 4;
+        from = new Pixel(from.X + x, from.Y + y);
+        return (from, new(from.X + dx, from.Y + dy));
+    }
 }

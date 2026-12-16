@@ -93,19 +93,23 @@ internal sealed class IconCnnDetector : IDisposable
             Environment.GetEnvironmentVariable("APAP_ICON_PRECISION"),
             "int8", StringComparison.OrdinalIgnoreCase);
 
-        static string? PickModel(string dir, string stem, bool int8First)
+        static string? PickModel(string dir, string stem, bool int8First, ModelManifest? manifest)
         {
-            string first = Path.Combine(dir, int8First ? $"{stem}_int8.onnx" : $"{stem}.onnx");
-            if (File.Exists(first)) return first;
-            string second = Path.Combine(dir, int8First ? $"{stem}.onnx" : $"{stem}_int8.onnx");
-            return File.Exists(second) ? second : null;
+            string first = int8First ? $"{stem}_int8.onnx" : $"{stem}.onnx";
+            if (ModelCatalog.VerifyFile(dir, first, manifest, out var firstPath) == ModelVerificationStatus.Verified)
+                return firstPath;
+            string second = int8First ? $"{stem}.onnx" : $"{stem}_int8.onnx";
+            return ModelCatalog.VerifyFile(dir, second, manifest, out var secondPath) == ModelVerificationStatus.Verified
+                ? secondPath : null;
         }
 
         foreach (string dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            string? miniPath = PickModel(dir, "special_kibo_cnn", preferInt8);
+            if (!Directory.Exists(dir)) continue;
+            ModelCatalog.TryLoadManifest(dir, out var manifest);
+            string? miniPath = PickModel(dir, "special_kibo_cnn", preferInt8, manifest);
             if (miniPath == null) continue;
-            string? worldPath = PickModel(dir, "world_buoy_cnn", preferInt8);
+            string? worldPath = PickModel(dir, "world_buoy_cnn", preferInt8, manifest);
             Classifier? mini = null;
             Classifier? world = null;
             try

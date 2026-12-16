@@ -353,5 +353,61 @@ internal static partial class Program
         Check(chosen != null && chosen.Point.Id == 10 && Math.Abs(chosen.CoverageRatio - 1.0) < 1e-6 &&
               chosen.MeanDistanceMeters < 10.0,
             "SelectTrackAnchor chooses highest-coverage lowest-mean-distance reference point");
+
+        // P2: External ONNX model manifest validation, SHA-256 verification, graceful missing degradation, and 1080p ROI scaling.
+        Check(ModelCatalog.ValidModelPath("special_kibo_cnn.onnx"), "valid .onnx model path accepted");
+        Check(ModelCatalog.ValidModelPath("discovery/world_buoy_cnn_int8.onnx"), "nested .onnx path accepted");
+        Check(!ModelCatalog.ValidModelPath("../escape.onnx"), "traversal .onnx path rejected");
+        Check(!ModelCatalog.ValidModelPath("model.bin"), "non-onnx model extension rejected");
+
+        string modelTmpDir = Path.Combine(Path.GetTempPath(), "apap_model_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(modelTmpDir);
+        try
+        {
+            byte[] payload = [0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x50];
+            string modelFile = Path.Combine(modelTmpDir, "special_kibo_cnn.onnx");
+            File.WriteAllBytes(modelFile, payload);
+            string sha = PackFiles.Digest(modelFile);
+
+            string manifestJson = $$"""
+                {
+                  "schema": 1,
+                  "models": [
+                    { "id": "special_kibo_cnn", "path": "special_kibo_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "fp32", "baseline_height": 1080, "optional": true },
+                    { "id": "world_buoy_cnn", "path": "world_buoy_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "int8", "baseline_height": 1080, "optional": true }
+                  ]
+                }
+                """;
+            Check(ModelCatalog.TryParseJson(manifestJson, out var modelManifest, out _) && modelManifest != null,
+                "valid external ONNX model manifest parses");
+            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out var verifiedPath) ==
+                  ModelVerificationStatus.Verified && verifiedPath == modelFile,
+                "listed ONNX model with matching size and SHA-256 verifies");
+            Check(ModelCatalog.VerifyFile(modelTmpDir, "world_buoy_cnn.onnx", modelManifest, out _) ==
+                  ModelVerificationStatus.Missing,
+                "missing optional ONNX model reports Missing for graceful fallback");
+
+            // Tamper with a byte (same length -> HashMismatch).
+            byte[] tampered = [0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x51];
+            File.WriteAllBytes(modelFile, tampered);
+            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out _) ==
+                  ModelVerificationStatus.HashMismatch,
+                "tampered ONNX model rejected with HashMismatch");
+
+            // Different length -> SizeMismatch.
+            File.WriteAllBytes(modelFile, [0x01, 0x02]);
+            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out _) ==
+                  ModelVerificationStatus.SizeMismatch,
+                "truncated ONNX model rejected with SizeMismatch");
+        }
+        finally
+        {
+            if (Directory.Exists(modelTmpDir)) Directory.Delete(modelTmpDir, true);
+        }
+
+        var roi1080 = ModelCatalog.ScaleRoiFrom1080p(1792, 603, 67, 21, 1920, 1080, rightAnchored: true);
+        var roi4k = ModelCatalog.ScaleRoiFrom1080p(1792, 603, 67, 21, 3840, 2160, rightAnchored: true);
+        Check(roi1080 == new ScaledRoi(1792, 603, 67, 21), "1080p baseline ROI is identity");
+        Check(roi4k == new ScaledRoi(3584, 1206, 134, 42), "4K right-anchored ROI scales exactly 2x from 1080p");
     }
 }

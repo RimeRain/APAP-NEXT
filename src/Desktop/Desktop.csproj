@@ -12,6 +12,7 @@
     <ProjectReference Include="../Games/AzurPromilia/AzurPromilia.csproj"/>
     <ProjectReference Include="../Plugins/Patrol/Patrol.csproj"/>
     <ProjectReference Include="../Plugins/Rewards/Rewards.csproj"/>
+    <ProjectReference Include="../Plugins/Home/Home.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Content Include="../../web/src/engine-zh.json" Link="content/ui/engine-zh.json" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../web/src/zh-CN.json" Link="content/ui/zh-CN.json" CopyToOutputDirectory="PreserveNewest"/>

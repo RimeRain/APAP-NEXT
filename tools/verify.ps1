@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.4
+#Requires -Version 7.4
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path)
 
@@ -8,7 +8,7 @@ $discoveryProfile = 'content/games/azur-promilia/visual/common/discovery/profile
 $discoveryHash = '21f060fd9242db062cc5682419952d588a8997738abe559d5de24adca202a658'
 $required = @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
-    'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Rewards.dll',
+    'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
@@ -18,6 +18,13 @@ $required = @(
     'content/games/azur-promilia/kibo/v1/sources.json',
     'content/games/azur-promilia/models/zh-CN/det.onnx', 'content/games/azur-promilia/models/zh-CN/rec.onnx',
     'content/games/azur-promilia/models/zh-CN/keys.txt',
+    'content/games/azur-promilia/icons/zh-CN/main_guide_book_1920x1080_0_0.png',
+    'content/games/azur-promilia/icons/zh-CN/home_kibo_manage_1920x1080_1776_943.png',
+    'content/games/azur-promilia/icons/zh-CN/home_building_manage_1920x1080_23_652.png',
+    'content/games/azur-promilia/icons/zh-CN/home_building_check_1920x1080_1689_157.png',
+    'content/games/azur-promilia/icons/zh-CN/home_building_mill_1920x1080_249_484.png',
+    'content/games/azur-promilia/icons/zh-CN/home_production_idle_1920x1080_234_869.png',
+    'content/games/azur-promilia/icons/zh-CN/home_hatch_collect_2560x1440_555_728.png',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
 )
 $source = @{}
@@ -69,7 +76,7 @@ try {
             (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr) -or
             ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
-            ($name -like '*.png' -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait)) {
+            ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait)) {
             throw "包含发布范围外的数据 $name"
         }
         $stream = Open-ReleaseStream $name

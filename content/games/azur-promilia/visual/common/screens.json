@@ -6,6 +6,10 @@
     "arcDeg": 92
   },
   "pages": [
+    {"id":"ap.home","all":["manage"],"any":["sale","kiboManage"],"exclude":["loading"]},
+    {"id":"ap.buildings","all":["buildingList"],"any":["farmTab","buildingCheck"],"exclude":["loading"]},
+    {"id":"ap.mill","all":["millTitle","produce"],"exclude":["loading"]},
+    {"id":"ap.hatch","all":["hatchTitle","hatchInfo"],"exclude":["loading"]},
     {
       "id": "ap.loading",
       "any": ["loading"]
@@ -37,7 +41,7 @@
     },
     {
       "id": "ap.world",
-      "any": ["minimap","combat"],
+        "any": ["minimap","combat","guideBook"],
       "exclude": ["loading"]
     }
   ],

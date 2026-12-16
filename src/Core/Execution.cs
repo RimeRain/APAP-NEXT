@@ -1,6 +1,8 @@
 namespace Apap.Core;
 
-public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "");
+public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
+    int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
+    bool Rescan = false);
 public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
 public enum StepResult { Continue, Done, Partial, Unavailable }
@@ -20,7 +22,7 @@ public sealed record ProgressView(
     string Status = "task.idle", string Page = "", string Overlay = "",
     int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
-    WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null);
+    WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,

@@ -25,6 +25,7 @@ public sealed class GameSession : IDisposable
     private string? _block;
     private bool _disengaged;
     private bool _recovering;
+    internal int MinimumSettleMs { get; private set; }
 
     public Settings Settings { get; }
     public string TargetMap { get; }
@@ -70,6 +71,8 @@ public sealed class GameSession : IDisposable
 
     public void Act(RunContext run, Scene scene, InputAction action, int settleMs)
     {
+        if (action.Kind is InputKind.Click or InputKind.Scroll)
+            settleMs = Math.Max(MinimumSettleMs, settleMs);
         run.Send(action);
         _afterFrame = scene.FrameId;
         _waitUntil = run.NowMs + settleMs;
@@ -128,8 +131,10 @@ public sealed class GameSession : IDisposable
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool inTransit = false, bool bossDetail = false)
+        bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
+        bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false)
     {
+        MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
         {
             Lost(run, cancel);
@@ -154,7 +159,7 @@ public sealed class GameSession : IDisposable
         if (now < _waitUntil) return null;
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
-        string? target = lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null);
+        string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel, bossDetail).ConfigureAwait(false);
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
@@ -203,7 +208,16 @@ public sealed class GameSession : IDisposable
             _recovering = false;
             run.Log.Add("session.reacquire");
         }
-        if (scene.Transition && scene.Overlay == null)
+        bool hatchResult = pendingHatchResult && scene.Hits.ContainsKey("resultClose") && scene.Hits.ContainsKey("resultTools");
+        if (insideHatch && HomeSchedule.WaitForNest(scene.Page, scene.Overlay, scene.Transition, hatchResult))
+        {
+            if (run.Live.Status != "hatch.recheck")
+                run.Log.Add("hatch.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
+            run.Status("hatch.recheck");
+            _waitUntil = run.NowMs + 350;
+            return null;
+        }
+        if (scene.Transition && scene.Overlay == null && !hatchResult)
         {
             Interrupt(run, "session.loading");
             _waitUntil = now + 180;
@@ -216,10 +230,27 @@ public sealed class GameSession : IDisposable
             _waitUntil = run.NowMs + 180;
             return null;
         }
-        bool accepted = (scene.Overlay == "ap.teleport" && acceptTeleport) ||
+        // A temporary OCR miss must not invalidate an in-flight submission or trigger Escape.
+        if (insideMill && MillView.ShouldWait(scene.Page, scene.Overlay, awaitingReward))
+        {
+            if (run.Live.Status != "mill.recheck")
+                run.Log.Add("mill.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
+            run.Status("mill.recheck");
+            _waitUntil = run.NowMs + 350;
+            return null;
+        }
+        bool accepted = (pendingCard && scene.Overlay == "ap.cost" && scene.Hits.ContainsKey("confirmCard")) ||
+                        (hatchResult && scene.Overlay is null or "ap.blocker" or "ap.settlement") ||
+                        (scene.Overlay == "ap.teleport" && acceptTeleport) ||
                         (scene.Overlay == "ap.settlement" && awaitingReward);
         if (!accepted && (scene.Overlay != null || scene.Page == "ap.unknown"))
         {
+            if (pendingCard || pendingHatchResult)
+            {
+                run.Status("session.needsReview");
+                _waitUntil = now + 280;
+                return null;
+            }
             Obstruction(scene, run);
             return null;
         }

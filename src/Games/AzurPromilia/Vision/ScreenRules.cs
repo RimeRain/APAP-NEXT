@@ -167,6 +167,8 @@ internal sealed class ScreenRules : IDisposable
                 Path.GetExtension(file) is not (".png" or ".jpg" or ".jpeg"))
                 throw new InvalidDataException("vision.shapeFile");
             string path = Path.Combine(dir, file);
+            if (!File.Exists(path))
+                path = Path.Combine(dir, "..", "..", "icons", Path.GetFileName(dir), file);
             if (!File.Exists(path)) throw new InvalidDataException("vision.shapeFile");
             try { return Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Grayscale); }
             catch (OpenCVException e) { throw new InvalidDataException("vision.shapeFile", e); }

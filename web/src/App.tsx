@@ -115,11 +115,11 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     <IconButton icon={dark ? Sun : Moon} label={t(dark ? 'shell.light' : 'shell.dark')} onClick={toggle} />
     {(page !== 'home' || active || starting) && <>
     <div className="divider" />
-    <button className="button compact" disabled={!active} onClick={() => {
+    {!(active && data?.plugin === 'hatch') && <button className="button compact" disabled={!active} onClick={() => {
       void request(paused ? 'resume' : 'pause').then(receive, report)
     }}>
       {paused ? <Play size={16} /> : <CirclePause size={16} />}{t(paused ? 'task.goOn' : 'task.pause')}
-    </button>
+    </button>}
     <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.device.windowId && !data.device.heldCount)}
       onClick={emergencyStop} title={t('task.stopAll')}>
       <Square size={13} strokeWidth={2.5} />{t('task.stop')}

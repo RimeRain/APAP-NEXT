@@ -4,7 +4,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
-internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, LineReader? model,
+internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, LineReader? model,
     PageGraph? graph) : IDisposable
 {
     private readonly Mat pixels = frame.View();
@@ -14,10 +14,12 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
     private readonly Dictionary<string, PixelRect?> shapes = [];
     private double? heading, camera;
     private readonly HashSet<string> panelLabels = [];
+    private bool preferSystemText;
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, bool bossDetail)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
+        preferSystemText = target is "ap.buildings" or "ap.mill" or "ap.hatch";
 
         var mini = DetectCompass();
         if (mini is { } area)
@@ -94,6 +96,8 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
 
+        if (mini is null && target is "ap.buildings" or "ap.hatch" or "ap.mill")
+            await HomeControls(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
         if (page == "ap.loading")
@@ -105,6 +109,12 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         string? overlay = layers.FirstOrDefault();
         if (overlay == "ap.cost")
         {
+            if (target == "ap.hatch" && hits.ContainsKey("cardPrompt") && hits.TryGetValue("confirmCard", out var confirm))
+            {
+                hits.Clear();
+                hits["confirmCard"] = confirm;
+                return Scene(page, layers);
+            }
             // Never expose the underlying page's controls while a protected prompt is on top.
             PixelRect warning = hits.GetValueOrDefault("danger", hits.GetValueOrDefault("transportCost", Area("centerPanel")));
             hits.Clear();
@@ -147,14 +157,32 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
-        var words = model?.Read(pixels, area, token);
+        var words = preferSystemText ? null : model?.Read(pixels, area, token);
         if (words is null || words.Count == 0)
             words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
+        // Blank optional controls are common. Only retry a missing page or menu entry with the model.
+        if (preferSystemText && model != null && words.Count == 0 && scope is "all" or "homeEntry")
+        {
+            preferSystemText = false;
+            words = model.Read(pixels, area, token) ?? words;
+        }
 
         Dictionary<string, double> quality = [];
+        if (scope is "duration" or "firstClock")
+        {
+            var joined = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
+            HomeLine(TextMatch.Compact(joined), area, scope);
+            if (scope == "firstClock") return;
+        }
+        if (scope == "cardPrompt" && rules.Words.TryGetValue(scope, out var prompt))
+        {
+            string sentence = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
+            if (TextMatch.Accepts(sentence, prompt.Positive, exact: true)) hits[scope] = area;
+        }
         foreach (var line in words)
         {
             string text = TextMatch.Compact(line.Text);
+            if (scope is "all" or "amount" or "queue" or "recipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
             if (Area("panelHeader").Contains(line.Bounds.Center)) panelLabels.Add(text);
             foreach (var (name, condition) in rules.Words)
@@ -163,6 +191,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
                 if (rank == 0) continue;
+                if (name is "idleSlot" or "readySlot") Slot(name, line.Bounds);
                 double score = line.Score + rank;
                 if (quality.TryGetValue(name, out double current))
                 {

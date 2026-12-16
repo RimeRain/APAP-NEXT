@@ -7,7 +7,7 @@ type QueueMemory = { jobs: Job[]; issue: string }
 
 function parseJob(value: unknown): Job | undefined {
   if (!value || typeof value !== 'object') return
-  const { plugin, routeId, rounds, resume, category } = value as Record<string, unknown>
+  const { plugin, routeId, rounds, resume, category, recipe, quantity, recipes, preferHighQuality, loop, intervalSec } = value as Record<string, unknown>
   if (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > 999 ||
       typeof resume !== 'boolean') return
   if (plugin === 'patrol' && typeof routeId === 'string' && routeId.trim()) {
@@ -17,6 +17,36 @@ function parseJob(value: unknown): Job | undefined {
   if (plugin === 'rewards' && !routeId && (category === 'daily' || category === 'mail')) {
     return { plugin, routeId: '', rounds, resume, category }
   }
+  if (routeId || resume) return
+  if (plugin === 'hatch') {
+    const { rescan } = value as Record<string, unknown>
+    if ((loop != null && typeof loop !== 'boolean') || (loop && rounds !== 1) ||
+        (rescan != null && typeof rescan !== 'boolean')) return
+    return { plugin, routeId: '', rounds, resume, category: 'daily', ...(loop ? { loop } : {}), ...(rescan ? { rescan } : {}) }
+  }
+  if (plugin === 'mill' && typeof recipe === 'number' && Number.isInteger(recipe) && recipe >= 0 && recipe < 7 &&
+    typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 && quantity <= 99) {
+    const base: Job = { plugin, routeId: '', rounds, resume, category: 'daily', recipe, quantity }
+    if (recipes == null && !loop && !preferHighQuality && !intervalSec) return base
+    if (!Array.isArray(recipes) || !recipes.length || recipes.length > 7 || new Set(recipes).size !== recipes.length ||
+        recipes.some(i => !Number.isInteger(i) || i < 0 || i > 6) || typeof preferHighQuality !== 'boolean' ||
+        typeof loop !== 'boolean' || (loop && rounds !== 1) || typeof intervalSec !== 'number' ||
+        !Number.isInteger(intervalSec) || intervalSec < 0 || intervalSec > 86400) return
+    return { ...base, recipes, preferHighQuality, loop, intervalSec }
+  }
+}
+
+export function lastMill(): Job | undefined {
+  try {
+    const job = parseJob(JSON.parse(localStorage.getItem('task.mill.v1') ?? 'null'))
+    if (job?.plugin === 'mill' && job.recipes) return job
+  } catch { return }
+}
+
+export function rememberMill(job: Job) {
+  try { localStorage.setItem('task.mill.v1', JSON.stringify(job)) }
+  catch { return false }
+  return true
 }
 
 export function readQueue(): QueueMemory {
@@ -49,5 +79,5 @@ export function saveQueue(jobs: Job[]): QueueMemory {
 // Do not mutate the plan when a map pack is offline, a route goes missing or a run starts.
 export function availableJobs(jobs: Job[], routes: Summary[]) {
   const available = new Set(routes.filter(route => !route.previewOnly).map(route => route.id))
-  return jobs.filter(job => job.plugin === 'rewards' || available.has(job.routeId))
+  return jobs.filter(job => job.plugin !== 'patrol' || available.has(job.routeId))
 }

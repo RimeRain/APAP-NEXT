@@ -1,6 +1,7 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
+using Apap.Plugins.Home;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -10,6 +11,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
     private static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
+    private readonly HomeSchedule _homeSchedule = new();
+    private HomeIndex? _savedIndex;
+    private string IndexFile => Path.Combine(_root, "home-index.json");
     private readonly string _settingsFile;
     private readonly string _content;
     private readonly RecentLog _log;
@@ -66,6 +70,24 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         _root = Directory.CreateDirectory(root).FullName;
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
+        if (File.Exists(IndexFile))
+        {
+            try
+            {
+                var index = JsonFile.Read<HomeIndex>(IndexFile);
+                var nests = index.Nests ?? [];
+                if (index.Mill is >= 0 and <= 400 && index.MillScroll is >= 0 and < 36 && nests.Length <= 3 &&
+                    nests.All(p => p != null && p.Number is > 0 and <= 400 && p.Scroll is >= 0 and < 36 &&
+                        p.Seconds is { Length: <= 4 } && p.Seconds.All(s => s is >= 0 and <= 86400)) &&
+                    nests.Select(p => p.Number).Distinct().Count() == nests.Length)
+                    _homeSchedule.Index = index;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        _savedIndex = _homeSchedule.Index;
         _settingsFile = Path.Combine(root, "settings.json");
         _content = content;
         _text = text;
@@ -112,7 +134,12 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             _intent++;
-            _engine.Pause();
+            if (_engine.View().Plugin == "hatch")
+            {
+                _engine.Stop();
+                UnbindIdle();
+            }
+            else _engine.Pause();
         }
     }
 
@@ -155,9 +182,10 @@ internal sealed partial class Workbench : IAsyncDisposable
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
         return new
         {
+            Nests = _homeSchedule.Index.Nests ?? [],
             state.RunId, state.State, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
-            RouteName = state.Plugin == Rewards.Spec.Id ? _text(state.RouteName) : state.RouteName,
-            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page,
+            RouteName = state.Plugin is "rewards" or "mill" or "hatch" ? _text(state.RouteName) : state.RouteName,
+            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
             live.Confidence, state.Measured, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
@@ -187,15 +215,25 @@ internal sealed partial class Workbench : IAsyncDisposable
     public void Maintain()
     {
         lock (_control) UnbindIdle();
+        SaveHomeIndex();
         _diagnostics.TraceIfEnabled(_settings.Developer);
         _tiles.TrimIdle();
+    }
+
+    private void SaveHomeIndex()
+    {
+        var current = _homeSchedule.Index;
+        if (ReferenceEquals(current, _savedIndex)) return;
+        try { JsonFile.Save(IndexFile, current); _savedIndex = current; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
     private static void ValidateJob(Job job)
     {
         if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
         bool valid = job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
-            job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) : throw new DataError("error.plugin");
+            job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
+            job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
 
@@ -236,7 +274,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             {
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
                                   levelFlight: routes[job.RouteId].Flight)
-                              : new Rewards(session, job.Category);
+                              : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
+                              : new HomeTask(session, job, _homeSchedule);
             }
             catch { session.Dispose(); throw; }
         }
@@ -293,6 +332,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             _tiles.Dispose();
             _device.Dispose();
+            SaveHomeIndex();
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();
         }

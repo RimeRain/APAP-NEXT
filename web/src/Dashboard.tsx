@@ -42,6 +42,9 @@ export default function Dashboard() {
         <div className="overview-info">
           <div className="h-stack"><StateTag snapshot={snapshot} />
             <span className="h-stack"><MapPinned size={15} />{mapName(currentMap)}</span>
+            {home?.fusion && <span className="tag">{t('fusion.locateFast')}</span>}
+            {home?.fusion?.hasNavMask && <span className="tag">{t('fusion.navShort')}</span>}
+            {home?.fusion?.hasMinimapModel && <span className="tag">{t('fusion.onnxShort', { p: home.fusion.iconPrecision.toUpperCase() })}</span>}
           </div>
           {active && snapshot ? <>
             <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>

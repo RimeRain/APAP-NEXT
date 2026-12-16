@@ -76,6 +76,22 @@ export type Settings = {
   partyKeys: string
   enableSprint: boolean
   takeoffMode: 'tripleSpace' | 'shortcut'
+  iconPrecision?: 'fp32' | 'int8'
+}
+export type FusionStatus = {
+  locateMode: string
+  hasNavMask: boolean
+  navWidth: number
+  navHeight: number
+  hasMapScale: boolean
+  teleportCount: number
+  hasElevation: boolean
+  zCalPinCount: number
+  referencePointCount: number
+  hasMinimapModel: boolean
+  hasWorldModel: boolean
+  modelManifestVerified: boolean
+  iconPrecision: string
 }
 export type Job = {
   plugin: 'patrol' | 'rewards'
@@ -136,6 +152,7 @@ export type Home = {
   snapshot: Snapshot
   version: string
   dataRoot: string
+  fusion?: FusionStatus
 }
 export type WindowItem = {
   windowId: number
@@ -204,7 +221,7 @@ export interface Commands {
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
   chooseMap: [Calibration, Atlas | null]
-  selectMap: [ById, Pick<Home, 'atlas' | 'atlases' | 'routes' | 'preferredRoute'>]
+  selectMap: [ById, Pick<Home, 'atlas' | 'atlases' | 'routes' | 'preferredRoute' | 'fusion'>]
   calibrate: [Calibration, Atlas]
   routes: [void, Summary[]]
   route: [ById, Route]

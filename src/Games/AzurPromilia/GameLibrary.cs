@@ -480,4 +480,78 @@ public sealed class GameLibrary
         }
         return null;
     }
+
+    public FusionAssetsStatus FusionStatus(string? iconPrecision = null)
+    {
+        var dir = Path.GetDirectoryName(MapPath) ?? _atlasDirectory;
+        bool hasMapScale = false;
+        int teleportCount = 0;
+        string scalePath = Path.Combine(dir, "map_scale_and_tp.json");
+        if (File.Exists(scalePath))
+        {
+            try
+            {
+                if (MapScaleContract.TryParseV91Json(File.ReadAllText(scalePath), Atlas.Id, Atlas.Version, out var contract, out _) && contract != null)
+                {
+                    hasMapScale = true;
+                    teleportCount = contract.SameMapTeleports.Count();
+                }
+            }
+            catch (IOException) { }
+        }
+
+        bool hasElevation = false;
+        string? legacy = MapIdCatalog.ToLegacyId(Atlas.Id);
+        foreach (string elevPath in legacy is null
+            ? new[] { Path.Combine(dir, "elevation.json") }
+            : new[] { Path.Combine(dir, "elevation.json"), Path.Combine(dir, $"{legacy}.json") })
+        {
+            if (!File.Exists(elevPath)) continue;
+            try
+            {
+                if (ElevationReference.TryParseV91Json(File.ReadAllText(elevPath), Atlas.Id, out var elev, out _) && elev != null)
+                {
+                    hasElevation = true;
+                    break;
+                }
+            }
+            catch (IOException) { }
+        }
+
+        int zCalPinCount = 0;
+        foreach (string zPath in legacy is null
+            ? new[] { Path.Combine(dir, "z_cal_pins.json") }
+            : new[] { Path.Combine(dir, "z_cal_pins.json"), Path.Combine(dir, $"z_cal_pins_{legacy}.json") })
+        {
+            if (!File.Exists(zPath)) continue;
+            try
+            {
+                if (ZCalPinTable.TryParseV91Json(File.ReadAllText(zPath), Atlas.Id, Atlas, out var pins, out _) && pins != null)
+                {
+                    zCalPinCount = pins.Pins.Length;
+                    break;
+                }
+            }
+            catch (IOException) { }
+        }
+
+        int refCount = ReferenceTables.LoadFromDirectory(Path.Combine(dir, "tables"), Atlas).Length;
+        if (refCount == 0) refCount = ReferenceTables.LoadFromDirectory(dir, Atlas).Length;
+
+        var model = IconCnnDetector.InspectStatus(ModelsPath, iconPrecision);
+        return new FusionAssetsStatus(
+            LocateMode: "fast-scheme-f",
+            HasNavMask: NavMask != null,
+            NavWidth: NavMask?.Meta.Width ?? 0,
+            NavHeight: NavMask?.Meta.Height ?? 0,
+            HasMapScale: hasMapScale,
+            TeleportCount: teleportCount,
+            HasElevation: hasElevation,
+            ZCalPinCount: zCalPinCount,
+            ReferencePointCount: refCount,
+            HasMinimapModel: model.HasMinimap,
+            HasWorldModel: model.HasWorld,
+            ModelManifestVerified: model.ManifestVerified,
+            IconPrecision: model.Precision);
+    }
 }

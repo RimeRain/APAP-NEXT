@@ -158,13 +158,22 @@ function PatrolOptions({ settings, update }: SectionProps) {
       onChange={switchParty => update({ switchParty })} />
     <Switch label={t('settings.enableSprint')} help={t('settings.sprintHelp')} checked={settings.enableSprint}
       onChange={enableSprint => update({ enableSprint })} />
-    <Field label={t('settings.takeoffMode')} help={t('settings.takeoffModeHelp')}>
-      <select value={settings.takeoffMode || 'tripleSpace'}
-        onChange={e => update({ takeoffMode: e.target.value as 'tripleSpace' | 'shortcut' })}>
-        <option value="tripleSpace">{t('settings.takeoffTripleSpace')}</option>
-        <option value="shortcut">{t('settings.takeoffShortcut')}</option>
-      </select>
-    </Field>
+    <div className="two">
+      <Field label={t('settings.takeoffMode')} help={t('settings.takeoffModeHelp')}>
+        <select value={settings.takeoffMode || 'tripleSpace'}
+          onChange={e => update({ takeoffMode: e.target.value as 'tripleSpace' | 'shortcut' })}>
+          <option value="tripleSpace">{t('settings.takeoffTripleSpace')}</option>
+          <option value="shortcut">{t('settings.takeoffShortcut')}</option>
+        </select>
+      </Field>
+      <Field label={t('settings.iconPrecision')} help={t('settings.iconPrecisionHelp')}>
+        <select value={settings.iconPrecision || 'fp32'}
+          onChange={e => update({ iconPrecision: e.target.value as 'fp32' | 'int8' })}>
+          <option value="fp32">{t('settings.precisionFp32')}</option>
+          <option value="int8">{t('settings.precisionInt8')}</option>
+        </select>
+      </Field>
+    </div>
     <div className="two">
       <Field label={t('settings.switchSeconds')} help={t('settings.secondsHelp')}>
         <Numeric value={settings.switchSeconds} {...limits.switchSeconds} onChange={switchSeconds => update({ switchSeconds })} />
@@ -181,9 +190,30 @@ function PatrolOptions({ settings, update }: SectionProps) {
 function Calibration({ settings, update }: SectionProps) {
   const { home, showMapDialog } = useWorkspace()
   if (!home) return null
-  const { atlas } = home
+  const { atlas, fusion } = home
   return <>
     <PatrolOptions settings={settings} update={update} />
+    {fusion && <section className="panel panel-section stack">
+      <Caption side={<span className="tag">{t('fusion.locateFast')}</span>}>
+        {t('fusion.title')}
+      </Caption>
+      <div className="stat-grid">
+        <Fact label={t('fusion.navMask')}>{fusion.hasNavMask
+          ? t('fusion.navReady', { width: fusion.navWidth, height: fusion.navHeight }) : t('fusion.notLoaded')}</Fact>
+        <Fact label={t('fusion.mapScale')}>{fusion.hasMapScale
+          ? t('fusion.teleports', { n: fusion.teleportCount }) : t('fusion.notLoaded')}</Fact>
+        <Fact label={t('fusion.elevation')}>{fusion.hasElevation
+          ? t('fusion.zPins', { n: fusion.zCalPinCount }) : t('fusion.notLoaded')}</Fact>
+        <Fact label={t('fusion.reference')}>{fusion.referencePointCount > 0
+          ? t('fusion.refCount', { n: fusion.referencePointCount }) : t('fusion.notLoaded')}</Fact>
+        <Fact label={t('fusion.modelMini')}>{fusion.hasMinimapModel
+          ? t(fusion.modelManifestVerified ? 'fusion.modelVerified' : 'fusion.modelLoaded', { p: fusion.iconPrecision.toUpperCase() })
+          : t('fusion.modelFallback')}</Fact>
+        <Fact label={t('fusion.modelWorld')}>{fusion.hasWorldModel
+          ? t(fusion.modelManifestVerified ? 'fusion.modelVerified' : 'fusion.modelLoaded', { p: fusion.iconPrecision.toUpperCase() })
+          : t('fusion.modelFallback')}</Fact>
+      </div>
+    </section>}
     <section className="panel panel-section stack">
       <Caption side={<span className="tag">{t(atlas.hasImage ? 'atlas.loaded' : 'atlas.empty')}</span>}>
         {t('atlas.title')}
@@ -231,6 +261,7 @@ function General({ settings, update }: SectionProps) {
         <Field label={t('settings.game')} help={t('settings.gameHelp')}>
           <select value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value })}>
             <option value="zh-CN">{t('settings.zhCN')}</option>
+            <option value="zh-TW">{t('settings.zhTW')}</option>
           </select>
         </Field>
       </div>

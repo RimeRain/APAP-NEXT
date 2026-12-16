@@ -76,7 +76,34 @@ internal sealed class IconCnnDetector : IDisposable
         _world = world;
     }
 
-    public static IconCnnDetector? TryOpen(string? modelRoot)
+    public static (bool HasMinimap, bool HasWorld, bool ManifestVerified, string Precision) InspectStatus(
+        string? modelRoot, string? iconPrecision = null)
+    {
+        bool preferInt8 = ResolvePreferInt8(iconPrecision);
+        string precision = preferInt8 ? "int8" : "fp32";
+        foreach (string dir in CandidateDirs(modelRoot))
+        {
+            if (!Directory.Exists(dir)) continue;
+            bool hasManifest = ModelCatalog.TryLoadManifest(dir, out var manifest);
+            string? miniPath = PickModel(dir, "special_kibo_cnn", preferInt8, manifest);
+            if (miniPath == null) continue;
+            string? worldPath = PickModel(dir, "world_buoy_cnn", preferInt8, manifest);
+            bool usedInt8 = Path.GetFileName(miniPath).Contains("_int8", StringComparison.OrdinalIgnoreCase);
+            return (true, worldPath != null, hasManifest, usedInt8 ? "int8" : "fp32");
+        }
+        return (false, false, false, precision);
+    }
+
+    private static bool ResolvePreferInt8(string? iconPrecision)
+    {
+        if (!string.IsNullOrWhiteSpace(iconPrecision))
+            return string.Equals(iconPrecision, "int8", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(
+            Environment.GetEnvironmentVariable("APAP_ICON_PRECISION"),
+            "int8", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static IEnumerable<string> CandidateDirs(string? modelRoot)
     {
         var dirs = new List<string>();
         if (!string.IsNullOrWhiteSpace(modelRoot))
@@ -84,26 +111,27 @@ internal sealed class IconCnnDetector : IDisposable
             dirs.Add(Path.Combine(modelRoot, "discovery"));
             dirs.Add(modelRoot);
         }
-        string localModels = Path.Combine(
+        dirs.Add(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "APAP-Next", "data", "models");
-        dirs.Add(localModels);
+            "APAP-Next", "data", "models"));
+        return dirs.Distinct(StringComparer.OrdinalIgnoreCase);
+    }
 
-        bool preferInt8 = string.Equals(
-            Environment.GetEnvironmentVariable("APAP_ICON_PRECISION"),
-            "int8", StringComparison.OrdinalIgnoreCase);
+    private static string? PickModel(string dir, string stem, bool int8First, ModelManifest? manifest)
+    {
+        string first = int8First ? $"{stem}_int8.onnx" : $"{stem}.onnx";
+        if (ModelCatalog.VerifyFile(dir, first, manifest, out var firstPath) == ModelVerificationStatus.Verified)
+            return firstPath;
+        string second = int8First ? $"{stem}.onnx" : $"{stem}_int8.onnx";
+        return ModelCatalog.VerifyFile(dir, second, manifest, out var secondPath) == ModelVerificationStatus.Verified
+            ? secondPath : null;
+    }
 
-        static string? PickModel(string dir, string stem, bool int8First, ModelManifest? manifest)
-        {
-            string first = int8First ? $"{stem}_int8.onnx" : $"{stem}.onnx";
-            if (ModelCatalog.VerifyFile(dir, first, manifest, out var firstPath) == ModelVerificationStatus.Verified)
-                return firstPath;
-            string second = int8First ? $"{stem}.onnx" : $"{stem}_int8.onnx";
-            return ModelCatalog.VerifyFile(dir, second, manifest, out var secondPath) == ModelVerificationStatus.Verified
-                ? secondPath : null;
-        }
+    public static IconCnnDetector? TryOpen(string? modelRoot, string? iconPrecision = null)
+    {
+        bool preferInt8 = ResolvePreferInt8(iconPrecision);
 
-        foreach (string dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (string dir in CandidateDirs(modelRoot))
         {
             if (!Directory.Exists(dir)) continue;
             ModelCatalog.TryLoadManifest(dir, out var manifest);

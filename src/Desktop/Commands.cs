@@ -48,9 +48,10 @@ internal sealed partial class Workbench
                     try
                     {
                         var input = Body<Route>(body.GetProperty("route"));
-                        var atlas = _library.AssetsFor(input.MapId).Atlas;
+                        var assets = _library.AssetsFor(input.MapId);
+                        var atlas = assets.Atlas;
                         var route = input.Checked(atlas, editing: true);
-                        return new GroundPlanner(atlas, route).Plan(route, local.Token);
+                        return new GroundPlanner(atlas, route, assets.NavMask).Plan(route, local.Token);
                     }
                     finally
                     {
@@ -86,6 +87,7 @@ internal sealed partial class Workbench
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins = new[] { Patrol.Spec, Rewards.Spec }, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
+                        Fusion = _library.FusionStatus(_settings.IconPrecision),
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "settings":
@@ -95,7 +97,11 @@ internal sealed partial class Workbench
                     return SaveSettings(next);
                 case "selectMap":
                     _library.SelectMap(Id());
-                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes() };
+                    return new
+                    {
+                        _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
+                        Fusion = _library.FusionStatus(_settings.IconPrecision)
+                    };
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
                 case "routes": return _library.Routes();

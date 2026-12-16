@@ -9,7 +9,7 @@ public sealed record Settings(
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50, bool EnableSprint = false,
-    string TakeoffMode = "tripleSpace")
+    string TakeoffMode = "tripleSpace", string IconPrecision = "fp32")
 {
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
@@ -52,10 +52,26 @@ public sealed record Settings(
             SwitchParty = SwitchParty && !conflict, PartyKeys = partyKeys,
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
-            TakeoffMode = string.Equals(TakeoffMode, "shortcut", StringComparison.OrdinalIgnoreCase) ? "shortcut" : "tripleSpace"
+            TakeoffMode = string.Equals(TakeoffMode, "shortcut", StringComparison.OrdinalIgnoreCase) ? "shortcut" : "tripleSpace",
+            IconPrecision = string.Equals(IconPrecision, "int8", StringComparison.OrdinalIgnoreCase) ? "int8" : "fp32"
         };
     }
 }
 
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
     AtlasInfo Atlas, string? MapPath, NavMask? NavMask = null);
+
+public sealed record FusionAssetsStatus(
+    string LocateMode,
+    bool HasNavMask,
+    int NavWidth,
+    int NavHeight,
+    bool HasMapScale,
+    int TeleportCount,
+    bool HasElevation,
+    int ZCalPinCount,
+    int ReferencePointCount,
+    bool HasMinimapModel,
+    bool HasWorldModel,
+    bool ModelManifestVerified,
+    string IconPrecision);

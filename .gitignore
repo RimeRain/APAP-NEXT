@@ -12,6 +12,8 @@ dist/
 *.db*
 *.sqlite*
 *.binlog
+*.bin
+!content/games/azur-promilia/visual/common/discovery/profile-v1.bin
 *.tmp
 *.zip
 **/bin/

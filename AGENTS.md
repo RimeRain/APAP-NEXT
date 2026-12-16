@@ -5,5 +5,5 @@
 - `src/Core` 维护通用执行、帧、导航、数据存储和工坊。系统捕获、输入与急停统一走 `src/Windows`。游戏规则在 `src/Games/AzurPromilia`，目标、进度和完成条件在各自的 `src/Plugins`。桌面与网页只做展示和命令桥接。
 - 以当前画面和实测位置判断进展。先重认、再局部修正，必要时重定位或跳过坏点。输入回执只做诊断。人工暂停、停止和急停优先。持键释放独立于帧和 UI。
 - 改动前先查共享实现。按已出现的问题简化逻辑。保持 C# nullable 和 TypeScript strict。界面文案放 `web/src/*zh*.json`，游戏内文字规则放 `content/games/azur-promilia/visual/<语种>`。
-- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图、截图、账号配置和本机模型不进入版本库或发布包。
+- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图、截图、账号配置和个人模型不进入版本库或发布包。内置图标特征仅允许 `content/games/azur-promilia/visual/common/discovery/profile-v1.bin`，更新时核对来源和 `tools/verify.ps1` 的 SHA-256。
 - 在仓库根目录用 PowerShell 7.4+ 运行 `./tools/build.ps1 -CheckOnly`。去掉参数生成独立发布目录与 ZIP。每次合入前按 [apap-review](.agents/skills/apap-review/SKILL.md) 逐项核查，区分构建、算法、实图与实机结论。

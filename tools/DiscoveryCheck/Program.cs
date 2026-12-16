@@ -58,11 +58,13 @@ try
         return 0;
     }
 
+    string visual = Option("--visual") ?? "content/games/azur-promilia/visual";
+    using var detector = DiscoveryVision.Open(root, visual) ?? throw new InvalidDataException("Missing or invalid profile-v1.bin");
+    Console.Error.WriteLine(detector.UsesBundledProfile ? "Discovery profile: bundled" : "Discovery profile: local");
     if (Option("--archive") is { } archive)
     {
-        using var model = DiscoveryVision.Open(root) ?? throw new InvalidDataException("Missing or invalid profile-v1.bin");
         bool valid = true;
-        foreach (var check in DiscoveryArchive.Inspect(archive, model))
+        foreach (var check in DiscoveryArchive.Inspect(archive, detector))
         {
             Emit(check);
             valid &= check.Valid;
@@ -70,14 +72,12 @@ try
         return valid ? 0 : 1;
     }
     string input = Option("--input") ?? throw new ArgumentException("--input required");
-    string visual = Option("--visual") ?? "content/games/azur-promilia/visual";
     bool crop = args.Contains("--crop");
     if (args.Contains("--interval-ms") || args.Contains("--review"))
         throw new ArgumentException("Use --archive for review of recorded observations.");
     double scale = Scale("--mini-meters-per-pixel", .5845);
     var atlas = new AtlasInfo(Option("--map-id") ?? "local", MetersPerPixel: Scale("--meters-per-pixel", .256348));
     using var locator = Option("--map") is { } map ? new MapLocator(map, atlas.MetersPerPixel, scale) : null;
-    using var detector = DiscoveryVision.Open(root) ?? throw new InvalidDataException("Missing or invalid profile-v1.bin");
     using var sensor = crop ? null : new GameVision(visual, Option("--locale") ?? "zh-CN", GameDevice.ReadTextAsync, root);
     long index = 0;
     foreach (var path in Files(input))

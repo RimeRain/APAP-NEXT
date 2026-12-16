@@ -4,12 +4,14 @@ param([Parameter(Mandatory)][string]$Path)
 
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
+$discoveryProfile = 'content/games/azur-promilia/visual/common/discovery/profile-v1.bin'
+$discoveryHash = '21f060fd9242db062cc5682419952d588a8997738abe559d5de24adca202a658'
 $required = @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Rewards.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
-    'content/games/azur-promilia/visual/common/screens.json',
+    'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
 )
@@ -58,6 +60,7 @@ try {
         if (!$verified.Add($name) -or !$source.ContainsKey($name)) { throw "重复或缺失 $name" }
         if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|routes|maps|records|workshop|WebView2|models)(/|$)|\.sqlite3?$|\.db$|\.onnx$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
             ($name -like 'content/*' -and $name -notin $required) -or
+            ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
             ($name -like '*.png' -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$')) {
             throw "包含首版范围外的数据 $name"
         }
@@ -65,6 +68,7 @@ try {
         try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
         finally { $stream.Dispose() }
         if ($expected -ne $actual) { throw "校验失败 $name" }
+        if ($name -eq $discoveryProfile -and $actual -ne $discoveryHash) { throw "发现图标特征与发布版本不符 $name" }
     }
     if ($verified.Count + 1 -ne $source.Count) { throw '存在未登记文件' }
     Write-Host "$($item.Name) 已核验 $($verified.Count) 个文件"

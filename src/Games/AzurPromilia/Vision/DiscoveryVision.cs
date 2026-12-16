@@ -5,15 +5,17 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 public readonly record struct IconHit(string Kind, double Dx, double Dy, double Score, bool InWorld);
 
-/// <summary>Local numerical colour profiles. No screenshot data is embedded in the application.</summary>
+/// <summary>Four icon colour profiles shared by live patrol and archive review.</summary>
 public sealed class DiscoveryVision : IDisposable
 {
     public const string Egg = "discovery.egg", Special = "discovery.special";
+    public bool UsesBundledProfile { get; }
     public string? Fingerprint { get; private set; }
     private readonly Mat _egg, _special, _worldEgg, _worldSpecial;
     private readonly Mat _eggProbe = new(), _specialProbe = new();
-    private DiscoveryVision(byte[] bytes)
+    private DiscoveryVision(byte[] bytes, bool bundled)
     {
+        UsesBundledProfile = bundled;
         int offset = 8;
         Mat Read(int width, int height)
         {
@@ -29,7 +31,15 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.Resize(_worldSpecial, _specialProbe, new Size(7, 8), interpolation: InterpolationFlags.Area);
     }
 
-    public static DiscoveryVision? Open(string? modelRoot)
+    public static DiscoveryVision? Open(string? modelRoot, string? bundledVisualRoot = null)
+    {
+        if (TryOpen(modelRoot, bundled: false) is { } local) return local;
+        // Workshop screen packs can replace the active rules but do not carry binary profiles.
+        bundledVisualRoot ??= Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual");
+        return TryOpen(Path.Combine(bundledVisualRoot, "common"), bundled: true);
+    }
+
+    private static DiscoveryVision? TryOpen(string? modelRoot, bool bundled)
     {
         if (string.IsNullOrEmpty(modelRoot)) return null;
         var file = new FileInfo(Path.Combine(modelRoot, "discovery", "profile-v1.bin"));
@@ -37,7 +47,7 @@ public sealed class DiscoveryVision : IDisposable
         {
             if (!file.Exists || file.Length != 7625) return null;
             var data = File.ReadAllBytes(file.FullName);
-            return data.Length == 7625 && data.AsSpan(0, 8).SequenceEqual("APAPVIS1"u8) ? new(data) : null;
+            return data.Length == 7625 && data.AsSpan(0, 8).SequenceEqual("APAPVIS1"u8) ? new(data, bundled) : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or OpenCVException) { return null; }
     }

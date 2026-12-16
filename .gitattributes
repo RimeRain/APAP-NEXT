@@ -3,4 +3,5 @@
 *.jpg binary
 *.ico binary
 *.onnx binary
+*.bin binary
 *.woff2 binary

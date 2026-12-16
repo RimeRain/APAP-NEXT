@@ -451,7 +451,7 @@
   "editor.exportSaved": "导出已保存的版本，不包含未保存的改动",
   "discovery.egg": "奇波蛋",
   "discovery.special": "特殊奇波",
-  "discovery.disabled": "缺少本地图标标定",
+  "discovery.disabled": "本地和内置图标特征均无法加载，已关闭自动发现",
   "discovery.failed": "发现图标识别失败",
   "history.history": "任务历史",
   "history.scope": "发现时间",

@@ -39,12 +39,6 @@
 .findings-warning { left: 12px; top: 106px; color: var(--amber); }
 .findings-panel { width: clamp(280px, 26vw, 388px); overflow: auto; background: var(--panel); border-left: 1px solid var(--stroke); }
 .findings-panel > .caption { padding: 12px 16px; border-bottom: 1px solid var(--stroke); }
-.finding-detail { padding: 20px; display: grid; gap: 12px; }
-.finding-detail p { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.8; }
-.finding-kind, .finding-position, .finding-step { display: flex; align-items: center; gap: 8px; }
-.finding-kind > .discovery-icon { width: 30px; height: 30px; }
-.finding-position { padding: 5px 7px 5px 12px; background: var(--wash); border-radius: 12px; gap: 1px; }
-.finding-position b { flex: 1; font: 14px Consolas, monospace; }
 .finding-step { justify-content: center; padding: 12px; border-top: 1px solid var(--stroke); color: var(--sub); font-size: 13px; }
 @container (min-width: 1130px) {
   .findings-filters { top: 12px; left: 365px; right: 190px; }

@@ -1,0 +1,21 @@
+.drag-handle {
+  display: grid; flex: none; place-items: center; width: 21px; min-height: 30px; align-self: stretch;
+  padding: 0; color: var(--dim); border-radius: 7px; background: var(--muted); cursor: grab; touch-action: none;
+}
+.drag-handle:hover:not(:disabled), .drag-handle:focus-visible, [data-sort-source] .drag-handle {
+  background: var(--active); color: var(--green-text);
+}
+[data-sort-source] { opacity: .58; }
+[data-sort-source] .drag-handle { cursor: grabbing; }
+[data-sort-drop] { position: relative; }
+[data-sort-drop]::after {
+  content: ''; position: absolute; inset-inline: 1px; height: 3px; border-radius: 3px;
+  background: var(--accent); box-shadow: 0 0 0 1px var(--panel); pointer-events: none; z-index: 2;
+}
+[data-sort-drop=before]::after { top: -2px; }
+[data-sort-drop=after]::after { bottom: -2px; }
+.sort-hint {
+  position: fixed; z-index: 1800; display: block; overflow: hidden; pointer-events: none; white-space: nowrap;
+  text-overflow: ellipsis; padding: 6px 10px; border: 1px solid var(--accent); border-radius: 9px;
+  color: var(--green-text); background: var(--panel); box-shadow: var(--shadow); font-size: 12px; font-weight: 600;
+}

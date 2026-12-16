@@ -63,7 +63,7 @@ public sealed class GroundTravel
         if (!continuous || point.Teleport != null)
         {
             _game.Scanner?.Reset();
-            _position.Reset(point.Teleport, lastMeasured);
+            _position.Reset(point.Teleport, lastMeasured, point);
         }
         if (point.Teleport is { } a) _used.Add(a);
         _continuity = _game.Discontinuity;
@@ -73,7 +73,7 @@ public sealed class GroundTravel
     {
         _game.Scanner?.Reset();
         _movement.Reset();
-        _position.Reset(_wasControlling ? null : _target?.Teleport);
+        _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
         _atOriginSince = null;
         _vertical.Interrupt();
@@ -87,7 +87,7 @@ public sealed class GroundTravel
         var target = _target!;
         var scene = await _game.ObserveAsync(frame, run, token, acceptTeleport: _position.AwaitingDetail,
             lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, seekMap: _position.InMap,
-            inTransit: _position.InTransit(run.NowMs))
+            inTransit: _position.InTransit(run.NowMs), bossDetail: _position.ReadingBoss)
             .ConfigureAwait(false);
         if (_game.Discontinuity != _continuity)
         {
@@ -152,7 +152,7 @@ public sealed class GroundTravel
             _movement.Halt(run, true);
             if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;
             run.Status("nav.checkFlight");
-            return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Arrival.Skip;
+            return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Skip(run, "nav.flightLost");
         }
         _missingFlightAt = 0;
         if (_vertical.Pending)
@@ -172,8 +172,7 @@ public sealed class GroundTravel
         {
             if (remaining > target.Radius)
             {
-                run.Log.Add("nav.originFar");
-                return Arrival.Skip;
+                return Skip(run, "nav.originFar");
             }
             if (scene.Flying)
             {
@@ -181,7 +180,7 @@ public sealed class GroundTravel
                 return FinishFlight(target, run);
             }
             if (_launchedAt != 0)
-                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Arrival.Skip;
+                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
             _atOriginSince ??= run.NowMs;
             // The mounted and flight indicators can lag the first world frame after teleportation.
             long stable = run.NowMs - _atOriginSince.Value;
@@ -190,7 +189,7 @@ public sealed class GroundTravel
                 run.Status("nav.checkFlight");
                 return Arrival.Approaching;
             }
-            if (scene.Mounted) return Arrival.Skip;
+            if (scene.Mounted) return Skip(run, "nav.stillMounted");
             run.Status("nav.takeoff");
             _launchedAt = run.NowMs;
             for (int press = 0; press < 3; press++)
@@ -260,16 +259,21 @@ public sealed class GroundTravel
         }
         _noPromptAt = _noPromptAt == 0 ? run.NowMs : _noPromptAt;
         if (run.NowMs - _noPromptAt < 3000) return Arrival.Approaching;
-        run.Log.Add("nav.noInteraction");
+        return Skip(run, "nav.noInteraction");
+    }
+
+    private static Arrival Skip(RunContext run, string reason)
+    {
+        run.Fail(reason);
         return Arrival.Skip;
     }
 
     private Arrival Recovery(RunContext run, string reason)
     {
         _movement.Halt(run, false);
-        run.Log.Add(reason);
         if (_target is { Kind: WaypointKind.Takeoff } or { Travel: Travel.Air } || _reanchors >= 2)
-            return Arrival.Skip;
+            return Skip(run, reason == "nav.reanchor" ? "nav.stalled" : reason);
+        run.Log.Add(reason);
         _reanchors++;
         var nearest = _anchors.Where(p => !_used.Contains(p))
             .OrderBy(p => p.DistanceTo(_target!.Position)).Select(p => (WorldPoint?)p).FirstOrDefault();

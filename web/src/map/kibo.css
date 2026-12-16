@@ -1,0 +1,85 @@
+.finding-detail { padding: 20px; display: grid; gap: 12px; }
+.finding-detail p { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.8; }
+.finding-kind, .finding-position, .finding-step { display: flex; align-items: center; gap: 8px; }
+.finding-kind > .discovery-icon { width: 30px; height: 30px; }
+.finding-position { padding: 5px 7px 5px 12px; background: var(--wash); border-radius: 12px; gap: 1px; }
+.finding-position b { flex: 1; font: 14px Consolas, monospace; }
+.canvas .layer-menu.with-kibo { width: min(302px, 78cqw); max-height: min(74vh, 78cqh); overflow-y: auto; }
+.kibo-layers { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
+.layer-menu .kibo-layers .check { padding: 6px 8px; font-size: 12px; }
+.kibo-layers .check small, .kibo-choice small { margin-left: auto; }
+.kibo-layers .link { font-size: 12px; }
+.kibo-layers summary, .related-sites summary { cursor: pointer; padding: 9px 5px; color: var(--green-text); font-weight: 600; }
+.kibo-layers summary small, .related-sites summary small { float: right; font-weight: 400; }
+.kibo-layers details { padding: 2px 6px 6px; border-top: 1px solid var(--stroke); }
+.kibo-layers .kibo-search { margin-top: 8px; display: flex; align-items: center; position: relative; }
+.kibo-search svg { position: absolute; left: 9px; color: var(--dim); }
+.kibo-search input:not([type=checkbox]) { min-height: 34px; padding: 5px 10px 5px 30px; font-size: 12px; }
+.kibo-choices { max-height: 185px; overflow-y: auto; overscroll-behavior: contain; padding-block: 4px; }
+.kibo-choices .kibo-choice { display: flex; align-items: center; gap: 2px; }
+.kibo-choice .icon-button { width: 28px; height: 28px; }
+.kibo-portrait { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--active); color: var(--green-text); }
+.kibo-portrait img { border-radius: inherit; object-fit: contain; width: 100%; height: 100%; }
+.map-symbol .site-symbol, .layer-menu .check .site-symbol, .finding-kind .site-symbol {
+  display: grid; place-items: center; width: 8px; height: 8px; border-radius: 50%; background: #5bd1b9;
+  border: 1px solid #224855; box-shadow: 0 0 0 .8px #fff9; transition: transform .12s;
+}
+.map-symbol .site-symbol.egg, .layer-menu .check .site-symbol.egg, .finding-kind .site-symbol.egg {
+  width: 9px; height: 10px; background: #ffe194; border-color: #885123; border-radius: 55% 55% 48% 48% / 63% 63% 40% 40%;
+}
+.map-symbol .site-symbol.boss, .layer-menu .check .site-symbol.boss, .finding-kind .site-symbol.boss {
+  width: 11px; height: 11px; border: 1.5px solid white; background: #df5a59; border-radius: 3px;
+  box-shadow: 0 0 0 1.4px #ff5c65, 0 0 0 2.4px #15243d; rotate: 45deg;
+}
+.map-symbol .site-symbol.with-portrait {
+  width: 26px; height: 26px; background: #d4f8eb; color: #166552; font-size: 11px; rotate: none;
+  box-shadow: 0 0 0 1px #eee; border-radius: 50%; border: 1.5px solid #147254;
+}
+.map-symbol .site-symbol img { width: 24px; height: 24px; max-width: none; border-radius: 50%; object-fit: contain; }
+.map-symbol:hover .site-symbol, .map-symbol .site-symbol.picked-site { transform: scale(1.23); }
+.map-symbol .site-symbol.picked-site { box-shadow: 0 0 0 2px white, 0 0 0 4px #157d5b, 0 2px 8px #173c3b80; }
+.kibo-tooltip { max-width: 250px; white-space: normal; line-height: 1.6; }
+.canvas .kibo-pop {
+  position: absolute; z-index: 3; top: calc(var(--space) + 88px); left: var(--space); width: min(318px, 66cqw);
+  max-height: calc(100% - 160px); border-radius: 15px; overflow-y: auto; background: var(--panel);
+}
+.kibo-pop > .caption, .findings-panel > .caption {
+  position: sticky; top: 0; z-index: 2; padding: 6px 12px; border-bottom: 1px solid var(--stroke); background: var(--panel);
+}
+.kibo-pop > .link { padding: 0 14px 14px; }
+.kibo-pop .finding-detail { padding: 13px; gap: 8px; }
+.kibo-pop h2 { font-size: 15px; }
+.kibo-pop .finding-position b { font-size: 12px; }
+.kibo-species { display: grid; gap: 6px; }
+.kibo-species h3, .kibo-source h3, .related-sites h3, .kibo-evidence h3 { font-size: 12px; font-weight: 620; }
+.kibo-profile { display: flex; align-items: center; gap: 10px; background: var(--muted); border-radius: 10px; padding: 8px 10px; }
+.kibo-profile .kibo-portrait { width: 38px; height: 38px; }
+.kibo-profile b { font-size: 13px; margin-right: 8px; }
+.kibo-profile small, .kibo-meta { font-size: 11px; color: var(--dim); }
+.kibo-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 2px; }
+.kibo-meta code { font: 11px Consolas, monospace; }
+.kibo-facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 12px; }
+.kibo-facts dt { color: var(--dim); }
+.kibo-facts dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); }
+.related-sites, .kibo-source, .kibo-evidence {
+  padding-top: 12px; border-top: 1px solid var(--stroke); display: grid; gap: 6px; font-size: 12px;
+}
+.related-sites summary { font-size: 13px; padding: 6px 0; }
+.related-sites .finding-position { margin: 8px 0; }
+.kibo-evidence-step { display: flex; align-items: center; }
+.kibo-evidence-step small { white-space: nowrap; }
+.evidence-photo { position: relative; border-radius: 10px; overflow: hidden; background: var(--muted); }
+.evidence-photo img { width: 100%; object-fit: contain; display: block; max-height: 200px; }
+.evidence-photo small { display: flex; align-items: center; gap: 5px; padding: 10px; }
+.evidence-photo > svg { position: absolute; bottom: 6px; right: 6px; color: white; filter: drop-shadow(0 0 3px black); }
+.evidence-enlarged .shade { z-index: 1500; position: fixed; }
+.evidence-enlarged .dialog { width: min(88vw, 1250px); max-height: 92vh; }
+.evidence-enlarged .dialog-body img { width: 100%; height: min(65vh,760px); object-fit: contain; }
+@container (max-width: 625px) {
+  .canvas .kibo-pop { top: calc(var(--space) + 49px); max-height: calc(100% - 116px); }
+}
+.habitat-match { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 10px 0 5px; font-size: 13px; }
+.habitat-match strong { color: var(--accent); }
+.measured-point { margin: 8px 0; }
+.measured-point .finding-position { margin-top: 4px; background: transparent; border: 1px dashed var(--edge); }
+.match-reason { display: block; line-height: 1.5; margin: 6px 0; }

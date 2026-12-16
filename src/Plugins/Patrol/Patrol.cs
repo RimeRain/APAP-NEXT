@@ -53,7 +53,7 @@ public sealed class Patrol : IActivity
     {
         if (_game.Locator == null)
         {
-            run.Log.Add("atlas.required");
+            run.Fail("atlas.required");
             return StepResult.Unavailable;
         }
         int current = _next % _route.Points.Length;
@@ -66,7 +66,7 @@ public sealed class Patrol : IActivity
             if (!Route.GroundLeg(previous, point, _route.Points[0].Layer) &&
                 !(_levelFlight && Route.LevelFlightLeg(previous, point, _route.Points[0].Layer)))
             {
-                run.Log.Add("nav.gap");
+                run.Fail("nav.gap");
                 return Commit(run, false);
             }
             _travel.Target(point, _hint, _continuous, _route.CanContinueMoving(_next), _next + 1 == Count);

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { desktop, request, useActive, useRunId } from '../bridge'
 import type { Discovery, HistoryRow, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
@@ -86,7 +87,11 @@ function initial(home?: Home): RoutePrefs {
   try {
     const prefs = JSON.parse(localStorage.getItem(storage) || 'null')
     const ids = (a: unknown) => Array.isArray(a) && a.every(v => typeof v === 'string')
-    if (prefs && ids(prefs.checked) && ids(prefs.hidden) && ids(prefs.order)) return prefs
+    if (prefs && ids(prefs.checked) && ids(prefs.hidden) && ids(prefs.order)) {
+      const checked = [...new Set<string>(prefs.checked)]
+      const order = [...new Set<string>(prefs.order)]
+      return { checked, hidden: prefs.hidden, order: restoreOrder(home?.routes ?? [], order, checked) }
+    }
   } catch { /* 无有效本地偏好时按路线库排序。 */ }
   const preferred = home?.routes.find(row => row.id === home.preferredRoute && !row.previewOnly)
   return { checked: preferred ? [preferred.id] : [], hidden: [], order: [] }
@@ -103,17 +108,18 @@ export function usePatrol(home?: Home) {
   const [rounds, setRounds] = useState(1)
   const [resume, setResume] = useState(false)
   const [query, search] = useState('')
+  const saveFailed = useRef(false)
   useEffect(() => {
-    if (!loaded) return
-    try { localStorage.setItem(storage, JSON.stringify(prefs)) } catch { /* 仍可在本次会话中勾选。 */ }
-  }, [prefs, loaded])
-  const routes = useMemo(() => {
-    const priority = new Map(prefs.order.map((id, index) => [id, index]))
-    const group = (r: Summary) => r.name.split(' · ')[1] || r.source
-    return (home?.routes.slice() ?? []).sort((a, b) =>
-      (priority.get(a.id) ?? Infinity) - (priority.get(b.id) ?? Infinity) ||
-      group(a).localeCompare(group(b), 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-  }, [home?.routes, prefs.order])
+    if (!loaded || loaded !== home?.dataRoot) return
+    try {
+      localStorage.setItem(storage, JSON.stringify(prefs))
+      saveFailed.current = false
+    } catch {
+      if (!saveFailed.current) report(new Error('patrol.prefsFailed'))
+      saveFailed.current = true
+    }
+  }, [prefs, loaded, home?.dataRoot])
+  const routes = useMemo(() => sortedRoutes(home?.routes ?? [], prefs.order), [home?.routes, prefs.order])
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   const checked = useMemo(() => prefs.checked.map(id => byId.get(id))
     .filter((r): r is Summary => !!r && !r.previewOnly), [prefs.checked, byId])
@@ -121,17 +127,22 @@ export function usePatrol(home?: Home) {
     return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
   }
   function toggle(ids: string[], add: boolean) {
-    set(p => ({ ...p, checked: add ? [...new Set([...p.checked, ...ids])] : p.checked.filter(id => !ids.includes(id)) }))
+    set(p => ({ ...p, checked: selectRoutes(routes, p.checked, ids, add) }))
   }
   function visibility(id: string) {
     set(p => ({ ...p, hidden: p.hidden.includes(id) ? p.hidden.filter(v => v !== id) : p.hidden.concat(id) }))
   }
-  function swap(a: string, b: string) {
-    const switchIds = (ids: string[]) => ids.map(id => id === a ? b : id === b ? a : id)
-    set(p => ({ ...p, order: switchIds(routes.map(row => row.id)),
-      checked: p.checked.includes(a) && p.checked.includes(b) ? switchIds(p.checked) : p.checked }))
+  function move(visible: Summary[], from: number, to: number) {
+    const ids = visible.map(row => row.id)
+    const [moved] = ids.splice(from, 1)
+    ids.splice(to, 0, moved)
+    set(p => ({ ...p, ...reorderRoutes(routes, p.checked, visible[from].mapId, ids) }))
   }
-  return { routes, checked, jobs, toggle, hidden: prefs.hidden, visibility, swap, rounds, setRounds, resume, setResume, query, search }
+  function resetOrder(map: string) {
+    const ids = sortedRoutes(routes.filter(row => row.mapId === map)).map(row => row.id)
+    set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
+  }
+  return { routes, checked, jobs, toggle, hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
 }
 export type Patrol = ReturnType<typeof usePatrol>
 export type Today = ReturnType<typeof useToday>

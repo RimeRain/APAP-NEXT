@@ -78,10 +78,10 @@ function MultiRoute({ choices, setChoices }: { choices: string[]; setChoices: (i
       </button>}
     </div>
     {routes.length ? <div className="check-list">
-      {routes.map(route => <label className="check-row" key={route.id}>
+      {routes.map(route => <label className="check-row" key={route.id} data-preview-route={route.id}>
         <input type="checkbox" checked={choices.includes(route.id)}
           onChange={e => setChoices(e.target.checked ? choices.concat(route.id) : choices.filter(id => id !== route.id))} />
-        <span className="line fill" title={route.name}><small>{mapName(route.mapId)} · </small>{route.manualStart && t('task.manual')}{route.name}</span><small>{t('task.pointTotal', { n: route.pointCount })}</small>
+        <span className="line fill"><small>{mapName(route.mapId)} · </small>{route.manualStart && t('task.manual')}{route.name}</span><small>{t('task.pointTotal', { n: route.pointCount })}</small>
       </label>)}
     </div> : <div className="h-stack">
       <button className="button" onClick={() => edit('')}><Plus size={15} />{t('editor.create')}</button><ImportRoute />
@@ -180,9 +180,10 @@ export function StateTag({ snapshot }: { snapshot?: Snapshot }) {
   </span>
 }
 
-export function Progress({ data }: { data: Snapshot }) {
+export function Progress({ data, preview = false }: { data: Snapshot; preview?: boolean }) {
   const current = Math.min(data.goalIndex, data.goalCount)
-  return <div className="run-progress">
+  const route = preview && data.plugin === 'patrol' ? data.routeId : undefined
+  return <div className="run-progress" data-preview-route={route} tabIndex={route ? 0 : undefined}>
     <div className="caption">
       <b className="line">{data.routeName || t('task.' + data.plugin)}</b>
       {data.rounds > 0 && <small>{t('task.roundInfo', { n: data.round, all: data.rounds })}</small>}

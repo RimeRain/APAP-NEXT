@@ -8,6 +8,7 @@ public sealed record Scene(
     double? HeadingDeg = null, double? CameraDeg = null)
 {
     public IReadOnlyList<string> Layers { get; init; } = Overlay is null ? [] : [Overlay];
+    public string[] PanelLabels { get; init; } = [];
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
     public bool Mounted => Hits.ContainsKey("mounted") || Flying;

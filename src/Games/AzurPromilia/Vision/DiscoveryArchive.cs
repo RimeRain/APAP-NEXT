@@ -14,6 +14,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     private readonly List<Snapshot> _entries = [];
     private readonly Dictionary<string, long> _verified = [];
     private readonly Dictionary<string, DiscoveryProof> _proofs = [];
+    private readonly HashSet<string> _photographed = [];
     private long _bytes;
     private long _last;
     private WorldPoint? _previous;
@@ -69,7 +70,11 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         bool due = Due(frame.CapturedMs, here);
         _last = frame.CapturedMs;
         bool review = survey.Reviewing || survey.Review != ReviewEvent.None;
-        if (!due && !review) return;
+        // If the entire encounter falls between two distance samples, retain a single
+        // same-frame dual observation. Do not borrow another icon or reset the odometer.
+        bool confirmation = survey.Seen.Any(s => s.Hit.InWorld && !_photographed.Contains(s.Track) &&
+            _proofs.ContainsKey(s.Track) && (s.Hit.Kind == DiscoveryVision.Egg || s.Verified));
+        if (!due && !review && !confirmation) return;
         try
         {
             if (Count >= MaxFrames) { Limit(); return; }
@@ -82,13 +87,16 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             Directory.CreateDirectory(Folder);
             string name = $"{Count + 1:D4}-{frame.Sequence}.png";
             var item = new Snapshot(name, atlas.Id, runId, frame.CapturedMs, now, here, miniMetersPerPixel,
-                review ? survey.Review == ReviewEvent.None ? "review" : survey.Review.ToString() : "distance",
+                review ? survey.Review == ReviewEvent.None ? "review" : survey.Review.ToString() :
+                    due ? "distance" : "confirmation",
                 Convert.ToHexString(SHA256.HashData(png)), survey.Seen, survey.Approved, survey.ApprovedAfter);
             using (var file = new FileStream(Path.Combine(Folder, name), FileMode.CreateNew, FileAccess.Write))
                 file.Write(png);
             File.AppendAllText(Path.Combine(Folder, "frames.jsonl"),
                 JsonSerializer.Serialize(item, JsonSerializerOptions.Web) + "\n");
             _entries.Add(item);
+            foreach (var icon in item.Hits)
+                if (icon.Hit.InWorld) _photographed.Add(icon.Track);
             _bytes += png.Length;
             if (due) _traveled = Math.Max(0, _traveled - sampleMeters);
         }

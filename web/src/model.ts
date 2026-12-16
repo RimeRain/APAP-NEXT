@@ -7,6 +7,7 @@ export type Waypoint = Point & {
   travel: 'ground' | 'air'
   interaction: string
   teleport?: Point | null
+  bossName?: string | null
   height?: number | null
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
@@ -141,6 +142,7 @@ export type WindowItem = {
   height: number
 }
 export type HistoryRow = {
+  reason?: string
   id: number
   routeId?: string
   mapId?: string
@@ -152,7 +154,11 @@ export type HistoryRow = {
   goalCount: number
   durationMs: number
 }
-export type Discovery = {
+export type HabitatMatch = {
+  habitat?: (Point & { id: string; label: string; distance: number }) | null
+  association?: 'matched' | 'ambiguous' | 'occupied' | 'far' | 'unavailable' | 'unverified' | 'boss' | null
+}
+export type Discovery = HabitatMatch & {
   id: number
   time: string
   kind: string
@@ -184,7 +190,7 @@ type Calibration = Pick<Atlas, 'version' | 'metersPerPixel'>
 type ById = { id: string }
 type Version = ById & { version: string }
 
-export type Commands = {
+export interface Commands {
   init: [void, Home]
   cycles: [void, Cycles]
   windows: [void, WindowItem[]]
@@ -207,6 +213,7 @@ export type Commands = {
   stop: [void, Snapshot]
   ping: [void, Snapshot]
   history: [PageQuery, PageResult<HistoryRow>]
+  lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number }, TrackPage]
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]

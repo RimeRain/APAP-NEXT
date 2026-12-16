@@ -64,7 +64,7 @@ window.addEventListener('pagehide', event => {
 
 // 原生文件选择、控制及写入命令等待宿主回执，避免界面超时后操作仍被执行。
 const timedReads = new Set<keyof Commands>([
-  'init', 'windows', 'routes', 'route', 'preview', 'ping', 'history', 'discoveries', 'track', 'playlist', 'cycles',
+  'init', 'kiboCatalog', 'kiboDetail', 'windows', 'route', 'preview', 'ping', 'lastPatrol', 'history', 'discoveries', 'track', 'playlist', 'cycles',
 ])
 export function request<K extends keyof Commands>(
   command: K,

@@ -120,6 +120,10 @@ internal static partial class Program
             Check(journal.Track(1, null).Points is [{ X: 70, Y: 55 }], "migration keeps legacy track");
             journal.Begin(3, "patrol", "new", 6, "route-a", "felis");
             journal.Finish(3, "task.completed", 6, 456);
+            journal.Begin(17, "patrol", "obstacle", 5, "route-b", "felis");
+            journal.Finish(17, "task.unavailable", 2, 3120, "nav.flightLost");
+            journal.Begin(18, "rewards", "daily", 1);
+            journal.Finish(18, "task.done", 1, 123);
             journal.Mark(egg, p, "felis", "manual", "personal");
             journal.RecordDiscovery(3, egg, new(96, 200), "felis", "bearing", 103);
             journal.RecordDiscovery(4, egg, p, "felis", "near", 202);
@@ -129,6 +133,10 @@ internal static partial class Program
         // verify that the ranking survives a process restart.
         await using (var journal = new RunJournal(folder, log))
         {
+            Check(journal.LastPatrol() is { Id: 17, Reason: "nav.flightLost", GoalIndex: 2, GoalCount: 5 },
+                "last patrol survives restart and excludes later rewards");
+            Check(journal.History(1, 10).Items.Single(x => x.Id == 1).Reason == "",
+                "do not invent causes for old records");
             Check(journal.History(1, 10).Items.Single(x => x.Id == 3) is
                 { RouteId: "route-a", MapId: "felis", DurationMs: 456 }, "new run preserves map and route");
             journal.RecordDiscovery(5, egg, new(102, 201), "felis", "weaker", 105);

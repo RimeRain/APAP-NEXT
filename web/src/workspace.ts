@@ -4,6 +4,7 @@ import type { Atlas, Discovery, HistoryRow, Home, Job, Settings, Summary, TrackP
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
+import { readQueue, saveQueue } from './queueMemory'
 
 export type Page = 'home' | 'map' | 'editor' | 'queue' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
@@ -28,7 +29,8 @@ export function useWorkspaceState() {
   const [discoveryTarget, setDiscoveryTarget] = useState<DiscoveryTarget>({})
   const [allDates, setAllDates] = useState(false)
   const [selected, setSelected] = useState('')
-  const [queue, setQueue] = useState<Job[]>([])
+  const [{ jobs: queue, issue: queueIssue }, showQueue] = useState(readQueue)
+  const pending = useRef(queue)
   const [starting, setStarting] = useState(false)
   const [highlight, setHighlight] = useState<Highlight>()
   const [editRequest, setEditRequest] = useState<{ id: string }>()
@@ -130,16 +132,22 @@ export function useWorkspaceState() {
       if (commitDraft) setSettingsEdits(current => current === settingsEdits ? undefined : current)
     } finally { setSavingSettings(false) }
   }
-  function enqueue(jobs: Job[]) {
-    setQueue(list => list.concat(jobs))
-    notify(t('queue.added', { n: jobs.length }))
+  // Save synchronously on edits only. Async workshop imports append to the latest plan.
+  function setQueue(jobs: Job[]) {
+    pending.current = jobs
+    const result = saveQueue(jobs)
+    showQueue(result)
+    if (result.issue) report(new Error(result.issue))
+    return !result.issue
   }
-  async function start(jobs: Job[], consume = false) {
+  function enqueue(jobs: Job[]) {
+    if (jobs.length && setQueue(pending.current.concat(jobs))) notify(t('queue.added', { n: jobs.length }))
+  }
+  async function start(jobs: Job[]) {
     if (starting) return
     setStarting(true)
     try {
       receive(await request('start', { jobs }))
-      if (consume) setQueue(previous => previous.filter(job => !jobs.includes(job)))
       setHighlight(undefined)
       go('map')
     } finally {
@@ -155,7 +163,7 @@ export function useWorkspaceState() {
     page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
-    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, setQueue, enqueue, start, starting, markRevision,
+    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, queueIssue, setQueue, enqueue, start, starting, markRevision,
     highlight, inspect, loadEarlier, clearHighlight: () => setHighlight(undefined), editRequest, edit,
     clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, draftChanged, setDraftChanged,
   }

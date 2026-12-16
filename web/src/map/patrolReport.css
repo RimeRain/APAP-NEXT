@@ -1,0 +1,13 @@
+.patrol-report { font-size: 12px; flex: none; min-width: 0; border-radius: 8px; background: var(--muted); }
+.patrol-report summary, .patrol-upcoming { display: flex; gap: 7px; align-items: center; }
+.patrol-report summary { list-style: none; padding: 6px 8px; cursor: pointer; }
+.patrol-report summary:hover { background: var(--hover); border-radius: inherit; }
+.patrol-report summary > svg { color: var(--sub); }
+.patrol-report[open] summary svg:last-child { transform: rotate(180deg); }
+.patrol-report .report-ok { color: var(--green-text); }
+.patrol-report .report-check { color: var(--red); }
+.patrol-report-body { padding: 4px 10px 9px; display: grid; gap: 5px; overflow-wrap: anywhere; max-height: min(165px, 20vh); overflow-y: auto; }
+.patrol-report-body strong { font-size: 13px; }
+.patrol-report-body .h-stack { justify-content: space-between; }
+.patrol-upcoming { min-width: 0; }
+.patrol-upcoming > small:first-child { flex-shrink: 0; }

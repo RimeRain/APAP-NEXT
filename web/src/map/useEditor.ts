@@ -176,7 +176,7 @@ export function useEditor(editing: boolean) {
     if (sketch) {
       setSketch({ ...sketch, points: sketch.points.concat(p) })
     } else if (tool === 'teleport') {
-      patch({ teleport: p })
+      patch({ teleport: p, bossName: null })
       setTool('pan')
     } else if (tool === 'point' || tool === 'insert') {
       const points = route.points.slice()

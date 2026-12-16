@@ -82,10 +82,20 @@ internal sealed partial class Shell
         if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
         bool icon = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
+        bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+            (!icon && !kibo && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
+        }
+        if (kibo)
+        {
+            var bytes = _workspace.KiboImage(uri.AbsolutePath);
+            args.Response = bytes == null
+                ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
+                : core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
+                    "Content-Type: image/png\r\nCache-Control: private, max-age=300\r\nX-Content-Type-Options: nosniff");
             return;
         }
         var map = System.Web.HttpUtility.ParseQueryString(uri.Query)["map"];

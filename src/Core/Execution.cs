@@ -53,6 +53,14 @@ public sealed class RunContext
     internal void Bind(long lease) => _lease = lease;
     internal long CaptureId { get; set; }
     internal long FrameSequence { get; set; }
+    // Record a specific failure, independent of transient UI statuses or the next route's logs.
+    public string FailureReason { get; private set; } = "";
+    public void Fail(string key)
+    {
+        FailureReason = key;
+        Log.Add(key);
+    }
+
     public long LastCommandFrame { get; private set; } = -1;
 
     public void Send(InputAction action)
@@ -314,7 +322,7 @@ public sealed class Engine : IAsyncDisposable
                 catch (Exception ex)
                 {
                     if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId);
-                    ReportError(ex);
+                    run.Fail(ex is DataError problem ? problem.Key : "task.exception");
                     result = "task.failed";
                 }
                 finally
@@ -327,7 +335,8 @@ public sealed class Engine : IAsyncDisposable
                             _lease = 0;
                         }
                     }
-                    _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start);
+                    _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start,
+                        result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
                     _log.Add(result);
                 }
                 if (result is "task.failed" or "task.unavailable")
@@ -416,8 +425,12 @@ public sealed class Engine : IAsyncDisposable
             catch (Exception ex)
             {
                 run.Release();
+                if (++consecutiveErrors >= 3)
+                {
+                    run.Fail(ex is DataError problem ? problem.Key : "task.exception");
+                    return StepResult.Unavailable;
+                }
                 ReportError(ex);
-                if (++consecutiveErrors >= 3) return StepResult.Unavailable;
                 run.Status("task.recovering");
                 reset = true;
                 await Task.Delay(350, lifetime).ConfigureAwait(false);

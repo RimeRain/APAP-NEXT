@@ -22,6 +22,7 @@ try {
     Push-Location -LiteralPath "$root/web"
     try {
         npm.cmd ci --no-fund --no-audit --ignore-scripts
+        npm.cmd test
         npm.cmd run build
     }
     finally { Pop-Location }

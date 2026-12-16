@@ -128,7 +128,7 @@ public sealed class GameSession : IDisposable
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
-        bool inTransit = false)
+        bool inTransit = false, bool bossDetail = false)
     {
         if (frame == null)
         {
@@ -155,7 +155,7 @@ public sealed class GameSession : IDisposable
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
         string? target = lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null);
-        var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel).ConfigureAwait(false);
+        var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel, bossDetail).ConfigureAwait(false);
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
         {

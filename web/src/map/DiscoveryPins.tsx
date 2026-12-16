@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { markerType, portrait, type Category } from './DiscoveryIcon'
 import type { Map as LeafletMap } from 'leaflet'
 import type { Discovery } from '../model'
+import { displayPoint } from '../kibo'
 import { pointLabel, t, time } from '../text'
 import { pin, useGroup } from './Drawing'
 
@@ -32,8 +33,10 @@ export function DiscoveryPins({ map, items, selected, choose }: {
       const kind = markerType(item)
       const node = symbol(kind)
       const order = kind === 'special' ? 920 : 900
-      const title = t(item.kind) + ' · ' + pointLabel(item.position) + ' · ' + time(item.time, true)
-      const marker = pin(group, item.position, node, title, {
+      const point = displayPoint(item)
+      const destination = point !== item.position ? ' · ' + t('kibo.destination') : ''
+      const title = t(item.kind) + destination + ' · ' + pointLabel(point) + ' · ' + time(item.time, true)
+      const marker = pin(group, point, node, title, {
         zIndexOffset: order,
         interactive: true, keyboard: true, bubblingMouseEvents: false, riseOnHover: true,
       }, kind === 'special' ? 32 : kind === 'egg' ? 26 : 20)

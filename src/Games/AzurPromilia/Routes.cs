@@ -18,7 +18,7 @@ public enum RouteSource { Local, Builtin, Workshop }
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
-    AltitudeMode AltitudeMode = AltitudeMode.Stop)
+    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -76,6 +76,8 @@ public sealed record Route(
             {
                 Radius = Math.Clamp(point.Radius, .5, 60),
                 Interaction = (point.Interaction ?? "").Trim(),
+                BossName = i == 0 && point.Kind == WaypointKind.Takeoff && point.Teleport.HasValue
+                    ? point.BossName?.Trim() : null,
                 Layer = Math.Clamp(point.Layer, -128, 128)
             };
         }

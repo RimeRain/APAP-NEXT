@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, ChevronRight, CircleHelp, Eye, EyeOff, FolderInput, ListOrdered, PencilLine, Play, Plus,
-  RefreshCw, Search, Waypoints, X,
+  ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, FolderInput, ListOrdered, PencilLine, Play, Plus,
+  RefreshCw, RotateCcw, Search, Waypoints, X,
 } from 'lucide-react'
 import { useActive, useRunningRoute, useSnapshot } from '../bridge'
 import type { Atlas, Summary } from '../model'
@@ -11,7 +11,10 @@ import { Blank, Field, IconButton, Numeric, Switch, report, useAction, validNumb
 import { useWorkspace } from '../workspace'
 import { PlanInfo } from './EditorPanel'
 import type { Preview } from './usePlan'
+import { DragHandle } from '../DragHandle'
 import { routeColor } from './usePatrol'
+import { sortedRoutes } from './routeOrder'
+import { PatrolReport, RemainingPatrol } from './PatrolReport'
 import './patrol.css'
 
 const limits = { min: 1, max: 999, step: 1 }
@@ -26,38 +29,46 @@ function LiveProgress() {
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
     <Progress data={data} />
+    <RemainingPatrol data={data} />
     <details><summary>{t('task.currentFrame')}</summary><Frame snapshot={data} /></details>
   </div>
 }
-function Card({ row, previous, next, showing, live }: {
-  row: Summary; previous?: Summary; next?: Summary; showing: boolean; live: boolean
+function Card({ row, index, visible, showing, live, flat }: {
+  row: Summary; index: number; visible: Summary[]; showing: boolean; live: boolean; flat: boolean
 }) {
   const { patrol, today, page, enqueue, focusRoute, starting, switchingMap } = useWorkspace()
-  const { checked, hidden, visibility, swap, toggle } = patrol
+  const { checked, hidden, visibility, move, toggle } = patrol
   const order = checked.findIndex(r => r.id === row.id)
   const selected = order >= 0
   const invisible = hidden.includes(row.id)
   const state = today.results.get(row.id) || 'pending'
   const color = routeColor(row.id)
-  const title = row.name.split(' · ')[0]
+  const title = flat ? row.name : row.name.split(' · ')[0]
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!showing || page !== 'map') return
     const card = button.current?.closest('.route-card')
     const list = card?.closest('.route-list')
     if (!card || !list) return
+    let viewport = ''
     const ensureVisible = () => {
       const row = card.getBoundingClientRect(), box = list.getBoundingClientRect()
-      if (row.top < box.top || row.bottom > box.bottom) card.scrollIntoView({ block: 'center' })
+      // 勾选整组可能增减底部提示。用户已经滚到别处时，面板变高不应拉回当前预览。
+      if (!box.height) return
+      const windowSize = window.innerWidth + 'x' + window.innerHeight
+      const intersects = row.top < box.bottom && row.bottom > box.top
+      if ((viewport !== windowSize || intersects) && (row.top < box.top || row.bottom > box.bottom))
+        card.scrollIntoView({ block: 'center' })
+      viewport = windowSize
     }
     const size = new ResizeObserver(ensureVisible)
     size.observe(list)
     return () => size.disconnect()
   }, [showing, page])
-  return <div className={'route-card' + (selected ? ' checked' : '') + (showing ? ' current' : '')}>
+  return <div data-sort-row={index} className={'route-card' + (selected ? ' checked' : '') + (showing ? ' current' : '')}>
     <div className="route-check">
       <input type="checkbox" aria-label={row.name} checked={selected}
-        disabled={row.previewOnly || starting || switchingMap} onChange={e => {
+        disabled={live || row.previewOnly || starting || switchingMap} onChange={e => {
           const enabled = e.currentTarget.checked
           toggle([row.id], enabled)
           if (enabled && !live) void focusRoute(row).catch(report)
@@ -69,17 +80,12 @@ function Card({ row, previous, next, showing, live }: {
         <button ref={button} type="button" data-route-id={row.id} title={row.name} className="line fill"
           aria-current={showing ? 'true' : undefined} disabled={live || switchingMap}
           onClick={() => void focusRoute(row).catch(report)}>{title}</button>
-        <small className="route-type">{t(row.previewOnly ? 'patrol.preview' : 'task.patrol')}</small>
-        <small className={'route-mode' + (row.manualStart ? ' warn-ink' : '')}>
-          {t(row.manualStart ? 'patrol.manual' : row.flight ? 'travel.air' : 'travel.ground')}
-        </small>
+        {(row.previewOnly || row.manualStart) && <small className="warn-ink">
+          {t(row.previewOnly ? 'patrol.preview' : 'patrol.manual')}
+        </small>}
         <div className="route-tools">
           <IconButton icon={FolderInput} label={t('task.queue')} disabled={row.previewOnly || !validNumber(patrol.rounds, limits)}
             onClick={() => enqueue(patrol.jobs([row]))} />
-          <IconButton icon={ArrowUp} label={t('common.up')} disabled={!previous}
-            onClick={() => previous && swap(row.id, previous.id)} />
-          <IconButton icon={ArrowDown} label={t('common.down')} disabled={!next}
-            onClick={() => next && swap(row.id, next.id)} />
           <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
             onClick={() => visibility(row.id)} />
         </div>
@@ -88,9 +94,11 @@ function Card({ row, previous, next, showing, live }: {
         <code className="line" title={row.id}>{shortId(row.id)}</code>
         <code className="route-color" style={{ color }}>{color}</code>
         <span>· {t('patrol.points', { n: row.pointCount })}</span>
-        {selected && <b title={t('home.routes')}>#{order + 1}</b>}
+        {selected && <b title={t('patrol.orderHelp')}>#{order + 1}</b>}
       </div>
     </div>
+    <DragHandle label={row.name} index={index} count={visible.length}
+      disabled={live || starting || switchingMap} onMove={(from, to) => move(visible, from, to)} />
   </div>
 }
 function routeGroup(row: Summary) {
@@ -98,33 +106,84 @@ function routeGroup(row: Summary) {
   return suffix || t('task.' + row.source)
 }
 
+function GroupHeader({ name, rows, selected, folded, disabled, onFold }: {
+  name: string; rows: Summary[]; selected: Set<string>; folded: boolean; disabled: boolean; onFold: () => void
+}) {
+  const { patrol } = useWorkspace()
+  const runnable = rows.filter(row => !row.previewOnly).map(row => row.id)
+  const count = runnable.filter(id => selected.has(id)).length
+  const Chevron = folded ? ChevronRight : ChevronDown
+  return <div className="route-group">
+    <input type="checkbox" checked={count > 0 && count === runnable.length}
+      title={t('patrol.selectGroup', { name })} aria-label={t('patrol.selectGroup', { name })}
+      ref={el => { if (el) el.indeterminate = count > 0 && count < runnable.length }}
+      disabled={disabled || !runnable.length} onChange={e => patrol.toggle(runnable, e.currentTarget.checked)} />
+    <button type="button" aria-expanded={!folded} title={t(folded ? 'patrol.expandGroup' : 'patrol.foldGroup', { name })}
+      onClick={onFold}>
+      <span className="line">{name}</span><span>{count}/{runnable.length}</span><Chevron size={14}/>
+    </button>
+  </div>
+}
+
 export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; preview: Preview; routeId: string }) {
   const { home, patrol, start, starting, today, selectMap, switchingMap, selected, edit, go, queue, enqueue } = useWorkspace()
   const { checked, toggle, rounds, setRounds, resume, setResume, query, search } = patrol
   const [group, setGroup] = useState('')
   const [checkedOnly, filterChecked] = useState(false)
+  const [folded, setFolded] = useState<string[]>([])
   const active = useActive()
   const liveRoute = useRunningRoute()
   const { busy, run } = useAction()
   const map = atlas?.id
-  const local = patrol.routes.filter(row => row.mapId === map)
-  const groups = [...new Set(local.map(routeGroup))]
+  const local = useMemo(() => patrol.routes.filter(row => row.mapId === map), [patrol.routes, map])
+  const groups = useMemo(() => {
+    const grouped = new Map<string, Summary[]>()
+    for (const row of local) {
+      const name = routeGroup(row)
+      if (!grouped.has(name)) grouped.set(name, [])
+      grouped.get(name)!.push(row)
+    }
+    return grouped
+  }, [local])
   const current = local.find(row => row.id === routeId)
   const ids = new Set(checked.map(row => row.id))
   const match = query.trim().toLowerCase()
   const filtered = local.filter(row => (!group || group === routeGroup(row)) &&
     (!checkedOnly || ids.has(row.id)) && (row.name + row.id).toLowerCase().includes(match))
-  const runnable = filtered.filter(row => !row.previewOnly).map(row => row.id)
+  const grouped = !group && !checkedOnly && !match && !active
+  const visible = grouped ? filtered.filter(row => !folded.includes(routeGroup(row))) : filtered
+  const runnable = visible.filter(row => !row.previewOnly).map(row => row.id)
+  const custom = useMemo(() => sortedRoutes(local).some((row, i) => row.id !== local[i].id), [local])
+  const locked = active || starting || switchingMap || busy
   const all = runnable.length > 0 && runnable.every(id => ids.has(id))
   const pending = checked.filter(row => today.results.get(row.id) !== 'success')
   const disabled = !home || active || starting || switchingMap || busy || !checked.length ||
     checked.length > 256 || !validNumber(rounds, limits)
-  const remoteCount = checked.filter(row => row.mapId !== map).length
-  useEffect(() => { setGroup(''); filterChecked(false); search('') }, [map, search, liveRoute])
+  const remote = checked.filter(row => row.mapId !== map).map(row => row.id)
+  const outside = checked.filter(row => row.mapId === map && !runnable.includes(row.id)).map(row => row.id)
+  useEffect(() => { setGroup(''); setFolded([]); filterChecked(false); search('') }, [map, search, liveRoute])
+  const headers = new Set<string>()
+  const indexes = new Map(visible.map((row, i) => [row.id, i]))
+  const cards = filtered.map((row, i) => {
+    const name = routeGroup(row)
+    const collapsed = grouped && folded.includes(name)
+    const header = grouped && (collapsed ? !headers.has(name) : !i || routeGroup(filtered[i - 1]) !== name)
+    if (collapsed && !header) return null
+    if (header) headers.add(name)
+    return <div className="route-wrap" key={row.id}>
+      {header && <GroupHeader name={name} rows={groups.get(name)!} selected={ids}
+        folded={collapsed} disabled={locked}
+        onFold={() => setFolded(list => collapsed ? list.filter(g => g !== name) : list.concat(name))} />}
+      {!collapsed && <Card row={row} index={indexes.get(row.id)!} visible={visible} flat={!grouped && !group}
+        showing={routeId === row.id} live={active} />}
+    </div>
+  })
   return <aside className="inspector patrol-panel">
     <div className="patrol-top">
       <div className="caption"><h2>{t('task.route')}</h2>
         <div className="actions">
+          {custom && <IconButton icon={RotateCcw} label={t('patrol.restoreOrder')} disabled={locked}
+            onClick={() => map && patrol.resetOrder(map)} />}
           <ImportRoute compact />
           <IconButton icon={Plus} label={t('editor.create')} onClick={() => edit('')} />
           <IconButton icon={PencilLine} label={t('editor.open')} disabled={!selected || !!liveRoute || map !== home?.atlas.id}
@@ -138,21 +197,22 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
             {mapName(a.id)}<b>{checked.filter(row => row.mapId === a.id).length}</b>
           </button>)}
       </div>
+      {!active && <PatrolReport/>}
       {active ? <LiveProgress/> : <div className="patrol-filter">
         <label><Search size={14} /><input value={query} aria-label={t('patrol.search')} placeholder={t('patrol.search')}
           onChange={e => search(e.target.value)} />
           {query && <IconButton icon={X} label={t('common.clear')} onClick={() => search('')}/>}</label>
         <select value={group} aria-label={t('patrol.group')} onChange={e => setGroup(e.target.value)}>
-          <option value="">{t('patrol.all')}</option>{groups.map(g => <option key={g}>{g}</option>)}
+          <option value="">{t('patrol.all')}</option>{[...groups.keys()].map(g => <option key={g}>{g}</option>)}
         </select>
       </div>}
       <div className="patrol-selection">
-        <label className="check"><input type="checkbox" disabled={!runnable.length || starting} checked={all}
+        <label className="check"><input type="checkbox" disabled={locked || !runnable.length} checked={all}
           ref={el => { if (el) el.indeterminate = !all && runnable.some(id => ids.has(id)) }}
           onChange={e => toggle(runnable, e.currentTarget.checked)}/>
-          {t('common.selectAll')} · {filtered.length}
+          {t('common.selectAll')} · {runnable.length}
         </label>
-        <button type="button" className="link" onClick={() => filterChecked(!checkedOnly)} aria-pressed={checkedOnly}>
+        <button type="button" className="link" disabled={active} onClick={() => filterChecked(!checkedOnly)} aria-pressed={checkedOnly}>
           {t(checkedOnly ? 'patrol.showAll' : 'patrol.onlyChecked')}
         </button>
         <span className="fill" />
@@ -162,11 +222,8 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
         <IconButton icon={RefreshCw} label={t('common.refresh')} onClick={today.refresh} />
       </div>
     </div>
-    <div className="route-list panel-scroll" aria-label={t('task.route')}>
-      {filtered.length ? filtered.map((row, i) => <div className="route-wrap" key={row.id}>
-        {!group && (!i || routeGroup(filtered[i - 1]) !== routeGroup(row)) && <p className="route-group">{routeGroup(row)}</p>}
-        <Card row={row} showing={routeId === row.id} previous={filtered[i - 1]} next={filtered[i + 1]} live={active} />
-      </div>) : <Blank icon={Waypoints} title={t(local.length ? 'patrol.none' : 'task.empty')}
+    <div data-sort-list className="route-list panel-scroll" aria-label={t('task.route')}>
+      {filtered.length ? cards : <Blank icon={Waypoints} title={t(local.length ? 'patrol.none' : 'task.empty')}
         action={local.length ? <button className="link" onClick={() => { search(''); setGroup(''); filterChecked(false) }}>{t('common.reset')}</button>
           : <ImportRoute/>} />}
     </div>
@@ -182,8 +239,12 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
         <Switch label={t('task.resume')} checked={resume} onChange={setResume} />
       </div>
       <div className="selection-info">
-        <span className="line">{t('patrol.checked', { n: checked.length })}{!!remoteCount && ' · ' + t('patrol.remote', { n: remoteCount })}</span>
-        <button type="button" disabled={!checked.length || starting} onClick={() => toggle([...ids], false)}>{t('patrol.clear')}</button>
+        <span title={t('patrol.orderHelp')}>{t('patrol.checked', { n: checked.length })}</span>
+        {!!remote.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.otherMap')}
+          onClick={() => toggle(remote, false)}>{t('patrol.remote', { n: remote.length })}<X size={12}/></button>}
+        {!!outside.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.deselectOther')}
+          onClick={() => toggle(outside, false)}>{t('patrol.other', { n: outside.length })}<X size={12}/></button>}
+        <button type="button" disabled={!checked.length || locked} onClick={() => toggle([...ids], false)}>{t('patrol.clear')}</button>
         <button className="link" onClick={() => go('queue')}><ListOrdered size={14}/>{t('patrol.queue')} {queue.length}</button>
       </div>
       <div className="job-buttons h-stack">

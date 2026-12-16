@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LocationIndicator } from './LocationIndicator'
 import { useAtlasMap } from './useAtlasMap'
 import 'leaflet/dist/leaflet.css'
 import {
@@ -6,7 +7,10 @@ import {
   MapPinPlus, MapPinned, Minus, Plus, Settings2, X,
 } from 'lucide-react'
 import { request, useActive, useRunningMap, useSnapshot } from '../bridge'
-import type { Atlas, Point, Route } from '../model'
+import type { Atlas, Discovery, Point, Route } from '../model'
+import { displayPoint, type KiboSite } from '../kibo'
+import { KiboLayers, KiboSites, useKibo, type CatalogState } from './KiboCatalog'
+import { DiscoveryDetail, SiteDetail } from './KiboDetail'
 import { pointLabel, t } from '../text'
 import { Dialog, Field, IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
@@ -39,10 +43,12 @@ export function MarkDialog({ position, close, mapId }: { position: Point; close:
   </Dialog>
 }
 
-function LayerMenu({ layers, set, editing }: {
+function LayerMenu({ layers, set, editing, catalog, choose }: {
   layers: LayerState; set: (next: LayerState) => void; editing: boolean
+  catalog: CatalogState; choose: (site: KiboSite) => void
 }) {
-  return <div className="layer-menu float">
+  return <div className={'layer-menu float' + (editing ? '' : ' with-kibo')}>
+    {!editing && <KiboLayers data={catalog} locate={choose}/>}
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
       !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'manual'].includes(key)).map(key =>
@@ -95,7 +101,7 @@ type CanvasProps = {
   preview: Preview
 }
 export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
-  const { showMapDialog, edit, configure, highlight, selectMap, home } = useWorkspace()
+  const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
   const liveVisible = !liveMap || liveMap === atlas?.id
@@ -111,11 +117,33 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
   const active = visible && show
   const taskActive = useActive()
   const editing = !!ed
+  const catalog = useKibo(active && !editing ? atlas?.id : undefined)
+  const [picked, choose] = useState<Discovery | KiboSite>()
+  const [observation, setObservation] = useState<Point>()
+  const choice = picked && 'position' in picked
+    ? today.marks.find(mark => mark.id === picked.id && mark.mapId === atlas?.id) : picked
+  const discovery = choice && 'position' in choice ? choice : undefined
+  function locate(point: Point, showObservation = false) {
+    if (!map) return
+    setObservation(showObservation ? point : undefined)
+    setFollow(false)
+    const detailZoom = discovery?.habitat && point === discovery.position ? 4 : 2
+    map.setView(latLng(point), Math.max(map.getZoom(), detailZoom), { animate: false })
+    const offset = map.getContainer().parentElement?.querySelector('.kibo-pop')?.clientWidth ?? 307
+    map.panBy([-Math.min(offset / 2, map.getSize().x / 2 - 90), 0], { animate: false })
+  }
+  function view(item: Discovery | KiboSite) {
+    setMenu(undefined)
+    mark(false)
+    choose(item)
+    locate('position' in item ? displayPoint(item) : item)
+  }
   const hasImage = atlas?.hasImage && !imageError
   const empty = !hasImage && !editing && !route?.points.length && !focus && !marking
 
   click.current = point => {
     setMenu(undefined)
+    choose(undefined)
     if (!atlas || !boundsOf(atlas).contains(latLng(point))) return
     if (ed) { if (!ed.busy) ed.place(point) }
     else if (marking) { mark(false); setPosition(point) }
@@ -129,6 +157,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
   useEffect(() => {
     mark(false)
     setPosition(undefined)
+    choose(undefined)
     setMenu(undefined)
     setFollow(false)
   }, [editing, visible])
@@ -161,6 +190,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
       if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [role=dialog]')) return
       if (event.key === 'Escape') {
         setMenu(undefined)
+        choose(undefined)
         mark(false)
         if (!ed?.sketch) ed?.switchTool('pan')
       }
@@ -182,7 +212,10 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
       <div ref={box} className="map-surface" aria-label={t('map.title')} />
       {map && atlas && active && <>
         <Drawing map={map} atlas={atlas} route={route} plan={preview.plan} ed={ed} focus={focus} layers={layers} />
-        {!ed && <PatrolDrawing map={map} atlas={atlas} layers={layers} route={route} />}
+        {!ed && !marking && <KiboSites map={map} data={catalog} choose={view}
+          selected={choice && !('position' in choice) ? choice.id : undefined}/>}
+        {!ed && !marking && discovery && <LocationIndicator map={map} target={observation} item={discovery}/>}
+        {!ed && <PatrolDrawing map={map} atlas={atlas} layers={layers} route={route} selected={discovery?.id} choose={view}/>}
         {taskActive && liveVisible && <LiveDrawing map={map} layers={layers} follow={follow} />}
       </>}
       <div className="atlas-controls">
@@ -213,8 +246,18 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
           active={marking} onClick={() => { mark(!marking); setMenu(undefined) }} />}
         <IconButton className="float" icon={Layers} label={t('map.layers')} active={menu === 'layers'}
           onClick={() => setMenu(menu === 'layers' ? undefined : 'layers')} />
-        {menu === 'layers' && <LayerMenu layers={layers} set={setLayers} editing={editing} />}
+        {menu === 'layers' && <LayerMenu layers={layers} set={setLayers} editing={editing} catalog={catalog} choose={view} />}
       </div>
+      {choice && !ed && !marking && <aside className="kibo-pop float" key={choice.id}>
+        <div className="caption">
+          <h3>{t(discovery ? 'find.details' : 'kibo.site')}</h3>
+          <IconButton icon={X} label={t('common.close')} onClick={() => choose(undefined)}/>
+        </div>
+        {'position' in choice ? <>
+          <DiscoveryDetail item={choice} center={() => locate(displayPoint(choice))} locate={point => locate(point, true)}/>
+          <button className="link" onClick={() => inspect({ discovery: choice })}>{t('kibo.see')}</button>
+        </> : <SiteDetail site={choice} locate={locate}/>}
+      </aside>}
       {empty && <div className="atlas-empty">
         <span className="atlas-emblem"><MapPinned size={32} /></span>
         <h2>{t(imageError ? 'map.imageError' : 'map.empty')}</h2>

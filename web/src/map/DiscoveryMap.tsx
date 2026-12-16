@@ -1,41 +1,28 @@
 import { useEffect, useMemo, useState } from 'react'
-import L from 'leaflet'
+import type L from 'leaflet'
+import { LocationIndicator } from './LocationIndicator'
 import {
-  ChevronLeft, ChevronRight, Copy, Crosshair, Expand, Focus, Layers, LocateFixed, MapPinned,
+  ChevronLeft, ChevronRight, Expand, Focus, Layers, LocateFixed, MapPinned,
   MapPinPlus, Minus, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, X,
 } from 'lucide-react'
 import { useActive, useRunningMap, useSnapshot } from '../bridge'
 import type { Atlas, Discovery, Point } from '../model'
-import { mapName, pointLabel, t, time } from '../text'
+import { mapName, t } from '../text'
 import { Blank, IconButton, notify, Segments } from '../ui'
 import { useWorkspace } from '../workspace'
 import { boundsOf, defaults, fitPoints, latLng, LiveDrawing } from './Drawing'
 import { categories, DiscoveryIcon, markerType, type Category } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { MarkDialog } from './MapCanvas'
+import { displayPoint, type KiboSite } from '../kibo'
+import { KiboLayers, KiboSites, useKibo } from './KiboCatalog'
+import { DiscoveryDetail, SiteDetail } from './KiboDetail'
 import { useAtlasMap } from './useAtlasMap'
 import './discovery.css'
 
 const scopes = [{ key: 'today', title: t('map.today') }, { key: 'all', title: t('history.all') }] as const
 const options = { special: true, egg: true, manual: true, image: true, player: true }
 const locatorLayers = { ...defaults, prediction: false, measured: false, rejoin: false, target: false }
-
-function Detail({ item, center }: { item: Discovery; center: () => void }) {
-  async function copyPoint() {
-    try { await navigator.clipboard.writeText(pointLabel(item.position)); notify(t('find.copied')) }
-    catch { notify(t('find.copyHint')) }
-  }
-  return <section className="finding-detail">
-    <div className="finding-kind"><DiscoveryIcon kind={markerType(item)} /><h2>{t(item.kind)}</h2></div>
-    <small>{mapName(item.mapId)} · {time(item.time, true)}</small>
-    <div className="finding-position">
-      <b className="copy">{pointLabel(item.position)}</b>
-      <IconButton label={t('find.copy')} icon={Copy} onClick={copyPoint} />
-      <IconButton label={t('find.center')} icon={Crosshair} onClick={center} />
-    </div>
-    {item.detail && <p className="copy">{item.detail}</p>}
-  </section>
-}
 
 function PlayerLocator({ map, follow, set }: { map: L.Map; follow: boolean; set: (value: boolean) => void }) {
   const pose = useSnapshot()?.pose
@@ -54,6 +41,8 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
   const [menu, setMenu] = useState(false)
   const [panel, open] = useState(false)
   const [selected, select] = useState<number>()
+  const [site, setSite] = useState<KiboSite>()
+  const catalog = useKibo(atlas.id)
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
   const [query, search] = useState('')
@@ -70,22 +59,39 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
 
   function center(point: Point) {
     setFollow(false)
-    map?.setView(latLng(point), Math.max(2, map.getZoom()), { animate: false })
+    const detailZoom = current?.habitat && point === current.position ? 4 : 2
+    map?.setView(latLng(point), Math.max(detailZoom, map.getZoom()), { animate: false })
   }
   function focusItem(item: Discovery) {
     if (!map) return
+    const point = displayPoint(item)
     let nearest = Infinity
     for (const other of visible) {
       if (item.id === other.id) continue
-      const spacing = Math.hypot(item.position.x - other.position.x, item.position.y - other.position.y)
+      const neighbor = displayPoint(other)
+      const spacing = Math.hypot(point.x - neighbor.x, point.y - neighbor.y)
       if (spacing > 0) nearest = Math.min(nearest, spacing)
     }
     // 保留真实坐标。选中重叠图标时，放大到最近两个标记可以分别点选的级别。
     const zoom = Math.min(map.getMaxZoom(), Math.ceil(Math.log2(42 / nearest) * 4) / 4)
     setFollow(false)
-    map.setView(latLng(item.position), Math.max(2, zoom, map.getZoom()), { animate: false })
+    map.setView(latLng(point), Math.max(2, zoom, map.getZoom()), { animate: false })
+  }
+  function chooseSite(item: KiboSite) {
+    setSite(item)
+    select(undefined)
+    open(true)
+    setMenu(false)
+    mark(false)
+    setTarget(undefined)
+    center(item)
+  }
+  function locate(point: Point) {
+    setTarget(point)
+    center(point)
   }
   function choose(item: Discovery) {
+    setSite(undefined)
     select(item.id)
     open(true)
     setMenu(false)
@@ -103,7 +109,7 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
   function fitResults() {
     if (!map || !visible.length) return
     setFollow(false)
-    fitPoints(map, visible.map(item => item.position))
+    fitPoints(map, visible.map(displayPoint))
   }
   function jump(delta: number) {
     if (!visible.length) return
@@ -118,6 +124,7 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
       return
     }
     setTarget(point)
+    setSite(undefined)
     select(undefined)
     setMenu(false)
     center(point)
@@ -136,25 +143,18 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
   useEffect(() => {
     if (!map) return
     const item = discoveryTarget.mark
-    if (item && item.mapId === atlas.id) choose(item)
+    if (item && item.mapId === atlas.id) choose(visible.find(m => m.id === item.id) ?? item)
     else fit()
   }, [map, discoveryTarget])
   useEffect(() => {
     if (!showPlayer) setFollow(false)
   }, [showPlayer, setFollow])
   useEffect(() => {
-    if (!map || !target) return
-    const circle = L.circleMarker(latLng(target), {
-      radius: 9, color: '#fff', weight: 3, fillOpacity: 1, fillColor: '#13935a', interactive: false,
-    }).addTo(map)
-    return () => { circle.remove() }
-  }, [map, target])
-  useEffect(() => {
     function close(e: KeyboardEvent) {
       if (e.key !== 'Escape' || position) return
       if (menu) setMenu(false)
       else if (marking) mark(false)
-      else { open(false); select(undefined); setTarget(undefined) }
+      else { open(false); select(undefined); setSite(undefined); setTarget(undefined) }
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
@@ -164,6 +164,8 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
     <section className={'canvas findings-map' + (marking ? ' picking' : '')}>
       <div className="map-surface" ref={box} aria-label={t('nav.discover')} />
       {map && <>
+        {!marking && <KiboSites map={map} data={catalog} selected={site?.id} choose={chooseSite}/>}
+        <LocationIndicator map={map} target={target} item={current}/>
         <DiscoveryPins map={map} items={visible} selected={selected} choose={choose} />
         {showPlayer && <LiveDrawing map={map} layers={locatorLayers} follow={follow} />}
       </>}
@@ -187,17 +189,18 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
         </button>
         <IconButton icon={panel ? PanelRightClose : PanelRightOpen} className="float"
           label={t(panel ? 'find.collapse' : 'find.expand')} onClick={() => { open(!panel); setMenu(false) }} />
-        {menu && <div className="layer-menu float">
+        {menu && <div className="layer-menu with-kibo float">
           <h3>{t('map.layers')}</h3>
           {([...categories, 'image', 'player'] as const).map(kind =>
             <label key={kind} className="check"><input type="checkbox" checked={layers[kind]} onChange={() => toggle(kind)} />
               {kind === 'image' || kind === 'player' ? t(kind === 'image' ? 'layer.image' : 'map.player') :
                 <><DiscoveryIcon kind={kind}/>{t('discovery.' + kind)}</>}</label>)}
+          <KiboLayers data={catalog} locate={chooseSite}/>
         </div>}
       </div>
       <div className="findings-filters">
         <Segments label={t('history.scope')} value={allDates ? 'all' : 'today'} items={scopes} onChange={key => {
-          if ((key === 'all') !== allDates) { setAllDates(key === 'all'); select(undefined); open(false) }
+          if ((key === 'all') !== allDates) { setAllDates(key === 'all'); select(undefined); setSite(undefined); open(false) }
         }} />
         <div className="finding-chips float">
           {categories.map(kind => <button type="button" key={kind} className={kind} onClick={() => toggle(kind)}
@@ -228,18 +231,19 @@ function MapView({ atlas, switchTo }: { atlas: Atlas; switchTo: (id: string) => 
         {today.error || t(!ready ? 'common.loading' : local.length ? 'find.hidden' : allDates ? 'history.emptyDiscoveries' : 'history.emptyToday')}
       </span>}
     </section>
-    {panel && <aside className="findings-panel">
+    {panel && <aside className="findings-panel" key={site?.id ?? current?.id}>
       <div className="caption">
-        <h2>{t('find.details')}</h2>
-        <IconButton icon={X} label={t('history.clear')} onClick={() => { open(false); select(undefined) }}/>
+        <h2>{t(site ? 'kibo.site' : 'find.details')}</h2>
+        <IconButton icon={X} label={t('history.clear')} onClick={() => { open(false); select(undefined); setSite(undefined); setTarget(undefined) }}/>
       </div>
-      {current ? <Detail item={current} center={() => focusItem(current)}/> :
+      {site ? <SiteDetail site={site} locate={locate}/> :
+        current ? <DiscoveryDetail item={current} center={() => { setTarget(undefined); focusItem(current) }} locate={locate}/> :
         <Blank icon={MapPinned} title={t('find.pick')} text={t('find.hint')}/>}
-      <div className="finding-step">
+      {!site && <div className="finding-step">
         <IconButton icon={ChevronLeft} label={t('find.prev')} disabled={!visible.length} onClick={() => jump(-1)} />
         <span>{current ? t('unit.range', { current: index + 1, total: visible.length }) : t('history.total', { n: visible.length })}</span>
         <IconButton icon={ChevronRight} label={t('find.next')} disabled={!visible.length} onClick={() => jump(1)} />
-      </div>
+      </div>}
     </aside>}
     {position && <MarkDialog position={position} close={() => setPosition(undefined)} mapId={atlas.id} />}
   </div>

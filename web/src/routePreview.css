@@ -1,0 +1,32 @@
+.queue-route-preview {
+  position: fixed;
+  z-index: 800;
+  width: min(376px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r);
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: var(--elevated);
+  pointer-events: none;
+}
+.queue-route-preview .caption { min-width: 0; flex-wrap: nowrap; padding-inline: 2px; }
+.queue-route-preview .tag { flex-shrink: 0; }
+.queue-route-preview-map {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 352 / 212;
+  max-height: calc(100vh - 120px);
+  background: var(--muted);
+  border-radius: 8px;
+}
+.queue-route-preview-map canvas { width: 100%; height: auto; }
+.queue-route-preview-map .tag { position: absolute; right: 6px; bottom: 6px; color: var(--sub); background: var(--float); }
+.job-list li[data-preview-route]:hover { background: var(--hover); }
+.job-list li[data-preview-route]:focus-visible,
+.run-progress[data-preview-route]:focus-visible { outline: 2px solid var(--bright); outline-offset: -2px; }

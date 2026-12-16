@@ -3,7 +3,7 @@ import L from 'leaflet'
 import { DiscoveryIcon, markerType } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { request } from '../bridge'
-import type { Atlas, Route } from '../model'
+import type { Atlas, Discovery, Route } from '../model'
 import { t } from '../text'
 import { useWorkspace } from '../workspace'
 import { report } from '../ui'
@@ -27,10 +27,10 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
   </div>
 }
 
-export function PatrolDrawing({ map, atlas, layers, route }: {
-  map: L.Map; atlas: Atlas; layers: Layers; route?: Route
+export function PatrolDrawing({ map, atlas, layers, route, selected, choose }: {
+  map: L.Map; atlas: Atlas; layers: Layers; route?: Route; selected?: number; choose: (item: Discovery) => void
 }) {
-  const { patrol, today, inspect } = useWorkspace()
+  const { patrol, today } = useWorkspace()
   const ghosts = useGroup(map)
   const items = useMemo(() => today.marks.filter(mark => mark.mapId === atlas.id && layers[markerType(mark)]),
     [today.marks, atlas.id, layers])
@@ -61,5 +61,5 @@ export function PatrolDrawing({ map, atlas, layers, route }: {
     void render().catch(error => { if (live) report(error) })
     return () => { live = false; ghosts.clearLayers() }
   }, [patrol.checked, patrol.hidden, atlas.id, atlas.version, route?.id, layers.otherRoutes, layers.path, ghosts])
-  return <DiscoveryPins map={map} items={items} choose={discovery => inspect({ discovery })} />
+  return <DiscoveryPins map={map} items={items} choose={choose} selected={selected} />
 }

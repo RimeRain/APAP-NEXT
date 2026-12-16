@@ -60,7 +60,9 @@ export default function History() {
                     </td>
                     <td className="copy">{row.plugin === 'rewards' ? t(row.routeName, undefined, 'task.rewards')
                       : row.routeName || t('task.' + row.plugin)}</td>
-                    <td><span className="tag">{t(row.status)}</span></td>
+                    <td><span className="tag">{t(row.status)}</span>
+                      {row.reason && <div><small>{t(row.reason)}</small></div>}
+                    </td>
                     <td>{row.goalCount > 0 ? t('unit.range', {
                       current: Math.min(row.goalIndex, row.goalCount), total: row.goalCount,
                     }) : t('common.empty')}</td>

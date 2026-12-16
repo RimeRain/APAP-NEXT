@@ -137,10 +137,10 @@ function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         <span className="label">{t('editor.teleportLabel')}</span>
         <div className="h-stack">
           <button className="link" onClick={() => ed.switchTool('teleport')}><Signpost size={15} />{t('editor.setTp')}</button>
-          {wp.teleport && <IconButton icon={Trash2} label={t('editor.removeTp')} onClick={() => patch({ teleport: null })} />}
+          {wp.teleport && <IconButton icon={Trash2} label={t('editor.removeTp')} onClick={() => patch({ teleport: null, bossName: null })} />}
         </div>
       </div>
-      {wp.teleport ? <small className="copy">{pointLabel(wp.teleport)}</small> : <small>{t('editor.tpHint')}</small>}
+      {wp.teleport ? <small className="copy">{wp.bossName && wp.bossName + ' · '}{pointLabel(wp.teleport)}</small> : <small>{t('editor.tpHint')}</small>}
     </div>
   </div>
 }

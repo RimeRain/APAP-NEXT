@@ -124,19 +124,26 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   </header>
 }
 
+function appearancePreference(key: string) {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+function rememberAppearance(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* Keep the in-memory preference. */ }
+}
+
 function Shell() {
   const { page, mapDialog, home, failure, retry, historyTab } = useWorkspace()
-  const [dark, setDark] = useState(() => localStorage.getItem('appearance') === 'dark')
+  const [dark, setDark] = useState(() => appearancePreference('appearance') === 'dark')
   const [folded, setFolded] = useState(() => {
-    const setting = localStorage.getItem('rail')
+    const setting = appearancePreference('rail')
     return setting ? setting === 'small' : window.innerWidth < 1160
   })
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('appearance', dark ? 'dark' : 'light')
+    rememberAppearance('appearance', dark ? 'dark' : 'light')
   }, [dark])
   function fold() {
-    localStorage.setItem('rail', !folded ? 'small' : 'wide')
+    rememberAppearance('rail', !folded ? 'small' : 'wide')
     setFolded(!folded)
   }
   const isMap = page === 'map' || page === 'editor'

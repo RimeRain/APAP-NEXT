@@ -211,6 +211,21 @@ public sealed class GameLibrary
         foreach (var (pack, directory) in Workshop.Active("route").Concat(Workshop.Active("playlist")))
             LoadRoutes(Path.Combine(directory, "routes"), RouteSource.Workshop, "workshop-" + pack.Manifest.Id);
         LoadRoutes(_routes, RouteSource.Local, "");
+        foreach (var atlas in Atlases().Where(item => item.HasImage))
+        {
+            string file = Path.Combine(_home, "maps", atlas.Id, "departures.json");
+            if (!File.Exists(file)) continue;
+            try
+            {
+                var origins = JsonFile.Read<BossDepartures>(file);
+                foreach (var (id, item) in _library.Where(kv => kv.Value.Source == RouteSource.Local).ToArray())
+                    _library[id] = (origins.Resolve(item.Route, atlas), item.Source, item.Path, item.Hash);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or DataError)
+            {
+                _log.Add("nav.departuresInvalid", atlas.Id);
+            }
+        }
     }
 
     private static Route CheckStored(Route route)

@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 namespace Apap.Core;
 
 public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, string RouteName, string Status,
-    int GoalIndex, int GoalCount, long DurationMs, string RouteId = "", string MapId = "");
+    int GoalIndex, int GoalCount, long DurationMs, string RouteId = "", string MapId = "", string Reason = "");
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail);
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
@@ -14,7 +14,7 @@ public sealed record TrackPage(IReadOnlyList<WorldPoint> Points, long? Before);
 public sealed record Checkpoint(int Next, int Skipped, WorldPoint? LastPosition);
 
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
-public sealed class RunJournal : IAsyncDisposable
+public sealed partial class RunJournal : IAsyncDisposable
 {
     private readonly string _connection;
     private readonly RecentLog _log;
@@ -60,7 +60,7 @@ public sealed class RunJournal : IAsyncDisposable
             UPDATE runs SET status='task.interrupted' WHERE status='task.running';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.
-        foreach (var column in new[] { "route_id", "map_id" })
+        foreach (var column in new[] { "route_id", "map_id", "reason" })
         {
             using var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name=$0", column);
             if ((long)check.ExecuteScalar()! == 0)
@@ -113,8 +113,9 @@ public sealed class RunJournal : IAsyncDisposable
             """, id, stamp, plugin, name, count, routeId, mapId));
     }
 
-    public void Finish(long id, string status, int next, long durationMs) => Enqueue(db =>
-        Execute(db, "UPDATE runs SET status=$1,goal=$2,duration=$3 WHERE id=$0", id, status, next, durationMs));
+    public void Finish(long id, string status, int next, long durationMs, string reason = "") => Enqueue(db =>
+        Execute(db, "UPDATE runs SET status=$1,goal=$2,duration=$3,reason=$4 WHERE id=$0",
+            id, status, next, durationMs, reason));
 
     public void Sample(long run, WorldPoint point) => Enqueue(db =>
         Execute(db, "INSERT INTO samples(run,x,y) VALUES($0,$1,$2)", run, point.X, point.Y));
@@ -242,9 +243,23 @@ public sealed class RunJournal : IAsyncDisposable
     }
 
     private static DateTimeOffset Local(long stamp) => DateTimeOffset.FromUnixTimeMilliseconds(stamp).ToLocalTime();
-    public ResultPage<HistoryRow> History(int page, int size) => Page("runs", page, size, r =>
-        new HistoryRow(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2), r.GetString(3),
-            r.GetString(4), r.GetInt32(5), r.GetInt32(6), r.GetInt64(7), r.GetString(r.GetOrdinal("route_id")), r.GetString(r.GetOrdinal("map_id"))));
+    private static HistoryRow HistoryItem(SqliteDataReader r) =>
+        new(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2), r.GetString(3),
+            r.GetString(4), r.GetInt32(5), r.GetInt32(6), r.GetInt64(7), r.GetString(r.GetOrdinal("route_id")),
+            r.GetString(r.GetOrdinal("map_id")), r.GetString(r.GetOrdinal("reason")));
+
+    public ResultPage<HistoryRow> History(int page, int size) => Page("runs", page, size, HistoryItem);
+
+    public HistoryRow? LastPatrol()
+    {
+        using var db = Open();
+        using var cmd = Query(db, """
+            SELECT * FROM runs WHERE plugin='patrol' AND status<>'task.running'
+            ORDER BY started DESC, id DESC LIMIT 1
+            """);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? HistoryItem(reader) : null;
+    }
 
     private long _revision;
     private (long Revision, Discovery[]? Rows) _shown;
@@ -289,6 +304,7 @@ public sealed class RunJournal : IAsyncDisposable
             using var r = cmd.ExecuteReader();
             var days = new Dictionary<(DateTime, string, string), List<List<Observation>>>();
             var visible = new List<Discovery>();
+            var locations = new Dictionary<long, DiscoveryMeasurement>();
             var views = new Dictionary<(DateTime, string, string), WorldPoint>();
             while (r.Read())
             {
@@ -324,9 +340,11 @@ public sealed class RunJournal : IAsyncDisposable
                 {
                     groups.Add([obs]);
                     visible.Add(d);
+                    if (IsAutoSpecial(d)) locations[d.Id] = new(d, obs.Rank, proof);
                 }
             }
             var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
+            _locations = new(Array.AsReadOnly(rows), locations.AsReadOnly());
             _shown = (revision, rows);
             return rows;
         }

@@ -19,11 +19,11 @@ public sealed class GameVision : IDisposable
     }
 
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
-        CancellationToken token)
+        CancellationToken token, bool bossDetail = false)
     {
         token.ThrowIfCancellationRequested();
         using var analysis = new ScreenAnalysis(frame, rules, readText, model, graph);
-        return await analysis.RecognizeAsync(previousPage, targetPage, token).ConfigureAwait(false);
+        return await analysis.RecognizeAsync(previousPage, targetPage, token, bossDetail).ConfigureAwait(false);
     }
 
     public void Dispose()

@@ -20,27 +20,27 @@ public sealed class Positioning(GameSession game)
     private long _landingUntil;
     private long _clickUntil;
     private int _registrationMisses;
-    private int _miniMisses;
+    private readonly PositionContinuity _continuity = new();
     private int _pans;
     private Pixel? _priorTarget;
     private int _stalledPans;
     private int _zoomAttempts;
     private int _teleportTries;
+    private int _dismissals;
     private int _mapCycles;
     private WorldPoint? _anchor;
+    private Waypoint? _boss;
     private WorldPoint? _mapSeed;
-    private WorldPoint? _latest;
-    private long _lastSample;
-    private int _jumps;
     private long _lastAcceptedId = -1;
 
-    public WorldPoint Position => _latest!.Value;
+    public WorldPoint Position => _continuity.Position!.Value;
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
+    internal bool ReadingBoss => AwaitingDetail && _boss != null && _requestedDetail;
     public bool InMap => _needMap || _closing;
     public bool InTransit(long now) => _waitingForLanding && now < _landingUntil;
-    public int Failures => _miniMisses;
+    public int Failures => _continuity.Failures;
 
-    public void Reset(WorldPoint? anchor, WorldPoint? hint = null)
+    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null)
     {
         _needMap = true;
         _closing = _waitingForLanding = _requestedDetail = _triedOtherLayer = false;
@@ -48,9 +48,10 @@ public sealed class Positioning(GameSession game)
         _selectorAttempts = _stalledPans = _zoomAttempts = 0;
         _priorTarget = null;
         _anchor = anchor;
+        _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
         _mapSeed = hint;
-        _latest = null;
-        _registrationMisses = _miniMisses = _pans = _teleportTries = _mapCycles = _jumps = 0;
+        _continuity.Reset();
+        _registrationMisses = _pans = _dismissals = _teleportTries = _mapCycles = 0;
         _lastAcceptedId = -1;
         game.Navigation.Reset();
     }
@@ -62,14 +63,17 @@ public sealed class Positioning(GameSession game)
             run.Status("atlas.required");
             return LocationState.Unavailable;
         }
+        MiniFix? initial = null;
         // Starting at the selected node is common after a manual teleport or resuming a probe.
         if (!_checkedOrigin && _needMap && _anchor is { } origin && scene is { Page: "ap.world", Overlay: null })
         {
             _checkedOrigin = true;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
             if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
-                current.DistanceTo(origin) < 8 && game.IsCurrent(frame))
+                current.DistanceTo(_boss?.Position ?? origin) < 8 && game.IsCurrent(frame))
             {
+                initial = local;
+                _continuity.Reset(_boss?.Position ?? origin);
                 _anchor = null;
                 _needMap = false;
                 _mapSeed = current;
@@ -81,7 +85,7 @@ public sealed class Positioning(GameSession game)
             if (scene.Page == "ap.world")
             {
                 _waitingForLanding = false;
-                _miniMisses = _jumps = 0;
+                _continuity.Reset(_mapSeed);
                 run.Status("nav.landing");
             }
             else if (run.NowMs < _landingUntil)
@@ -131,10 +135,17 @@ public sealed class Positioning(GameSession game)
                 var view = game.CurrentMap ?? game.Locator.LocateMap(frame, scene, token);
                 if (scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
                     return LocationState.Unavailable;
-                if (view == null || !scene.Hits.ContainsKey("teleportTitle") ||
-                    view.Unproject(frame.Content.Center).DistanceTo(_anchor!.Value) > 3)
-                    return _requestedDetail && run.NowMs < _clickUntil
-                        ? LocationState.Observing : LocationState.Unavailable;
+                if (!DepartureCheck.Matches(scene, view, frame.Content.Center, _anchor!.Value,
+                        _boss?.BossName, _requestedDetail))
+                {
+                    if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
+                    // Starting a retry while the previous target is still open must not trap the route.
+                    if (_dismissals++ >= 2 || !game.IsCurrent(frame)) return LocationState.Unavailable;
+                    _requestedDetail = false;
+                    game.Key(run, scene, "menu", 650);
+                    run.Status("nav.reselect");
+                    return LocationState.Observing;
+                }
                 if (!_requestedDetail)
                 {
                     _requestedDetail = true;
@@ -144,9 +155,9 @@ public sealed class Positioning(GameSession game)
                 if (game.Click(run, scene, "teleport", 500))
                 {
                     _needMap = _requestedDetail = false;
-                    _mapSeed = _anchor;
+                    _mapSeed = _boss?.Position ?? _anchor;
                     _anchor = null;
-                    _latest = null;
+                    _continuity.Reset(_mapSeed);
                     _waitingForLanding = true;
                     _landingUntil = run.NowMs + 35000;
                     run.Status("nav.teleporting");
@@ -174,39 +185,37 @@ public sealed class Positioning(GameSession game)
             return move == NavigationState.Unavailable ? LocationState.Unavailable : LocationState.Observing;
         }
         _closing = false;
+        if (frame.Sequence != scene.FrameId || !game.IsCurrent(frame)) return LocationState.Observing;
         // A static observation remains valid, but cannot prove the effect of a command issued from it.
         if (_lastAcceptedId == scene.FrameId)
             return run.LastCommandFrame == scene.FrameId ? LocationState.Observing : LocationState.Measured;
-        var seed = _latest ?? _mapSeed;
-        bool wide = _miniMisses >= 2 || seed == null;
-        var fix = game.Locator.LocateMini(frame, scene, seed, wide, token);
+        var seed = _continuity.Position ?? _mapSeed;
+        var fix = initial ?? game.Locator.LocateMini(frame, scene, seed, _continuity.Wide || seed == null, token);
         token.ThrowIfCancellationRequested();
-        if (fix?.Position is { } measured && !fix.Ambiguous)
+        if (!game.IsCurrent(frame)) return LocationState.Observing;
+        var check = _continuity.Check(scene, frame.CapturedMs, frame.CaptureId, game.Discontinuity,
+            fix, game.Settings.MoveMetersPerSecond, tolerateMissing);
+        if (check == PositionCheck.Accept)
         {
-            double dt = Math.Max(0, (frame.CapturedMs - _lastSample) / 1000.0);
-            bool jump = _latest is { } prev &&
-                prev.DistanceTo(measured) > 8 + Math.Min(3, dt) * game.Settings.MoveMetersPerSecond * 2.2;
-            if (!jump)
-            {
-                _latest = measured;
-                _lastSample = frame.CapturedMs;
-                _lastAcceptedId = scene.FrameId;
-                _miniMisses = _mapCycles = _jumps = 0;
-                run.Measure(measured, fix.Score);
-                return LocationState.Measured;
-            }
-            if (!tolerateMissing) _jumps++;
+            _lastAcceptedId = scene.FrameId;
+            _mapCycles = 0;
+            run.Measure(Position, fix!.Score);
+            return LocationState.Measured;
         }
-        if (tolerateMissing) return LocationState.Observing;
-        _miniMisses++;
+        if (check == PositionCheck.Wait)
+        {
+            if (_continuity.Landing) run.Status("nav.landing");
+            return LocationState.Observing;
+        }
         run.Update(run.Live with { Status = fix?.Ambiguous == true ? "nav.ambiguous" : "nav.searching",
             Pose = null, Confidence = fix?.Score ?? 0, Prediction = null });
-        if (_miniMisses < 5 && _jumps < 2) return LocationState.Observing;
+        if (check == PositionCheck.Missing) return LocationState.Observing;
         if (++_mapCycles >= 4) return LocationState.Unavailable;
-        _mapSeed = _latest ?? _mapSeed;
-        _latest = null;
+        _mapSeed = _continuity.Position ?? _mapSeed;
+        _continuity.RecheckAfterMap();
+        _lastAcceptedId = -1;
         _needMap = true;
-        _registrationMisses = _miniMisses = _jumps = _pans = 0;
+        _registrationMisses = _pans = 0;
         _triedOtherLayer = false;
         run.Status("nav.relocate");
         game.Navigation.Reset();
@@ -283,7 +292,7 @@ public sealed class Positioning(GameSession game)
         if (fix.Position is { } player)
         {
             _mapSeed = player;
-            run.Measure(player, fix.Score);
+            if (!_continuity.Landing) run.Measure(player, fix.Score);
         }
         _needMap = false;
         _closing = true;

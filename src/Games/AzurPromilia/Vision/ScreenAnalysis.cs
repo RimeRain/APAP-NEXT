@@ -13,8 +13,9 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
     private readonly Dictionary<string, PixelRect> hits = [];
     private readonly Dictionary<string, PixelRect?> shapes = [];
     private double? heading, camera;
+    private readonly HashSet<string> panelLabels = [];
 
-    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token)
+    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, bool bossDetail)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
 
@@ -73,7 +74,15 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
             if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
             if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
         }
-        if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+        if (bossDetail && mini == null)
+        {
+            // A boss detail has the boss name instead of the ordinary teleport node title.
+            // Re-read the right pane at its original scale, including costs and locked states.
+            await RecognizeText("details", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("teleport"))
+                await RecognizeText("teleportButton", token).ConfigureAwait(false);
+        }
+        else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
         else if (!hits.ContainsKey("teleport"))
             await RecognizeText("teleportButton", token).ConfigureAwait(false);
@@ -114,7 +123,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
     }
 
     private Scene Scene(string page, params string[] layers) =>
-        new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) { Layers = layers };
+        new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) { Layers = layers, PanelLabels = [.. panelLabels] };
 
     private PixelRect Area(string name) =>
         rules.Areas.TryGetValue(name, out var area) ? area.Bounds(content) : default;
@@ -140,6 +149,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         {
             string text = TextMatch.Compact(line.Text);
             if (text.Length == 0) continue;
+            if (Area("panelHeader").Contains(line.Bounds.Center)) panelLabels.Add(text);
             foreach (var (name, condition) in rules.Words)
             {
                 if (scope != "all" && condition.Area != scope && name != "danger") continue;

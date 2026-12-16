@@ -39,6 +39,9 @@ internal static partial class Program
         Journal();
         Delivery();
         MenuToWorld();
+        BossStart();
+        PositionContinuityChecks();
+        Kibo();
         PartyRotation();
         QueueRecovery().GetAwaiter().GetResult();
         Console.WriteLine($"{_passed} checks passed");

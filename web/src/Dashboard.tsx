@@ -7,6 +7,7 @@ import { mapName, t, time, pointLabel } from './text'
 import { StateTag, Progress } from './Jobs'
 import { useAction, validNumber, type Icon } from './ui'
 import { useWorkspace } from './workspace'
+import { displayPoint } from './kibo'
 import { DiscoveryIcon, markerType } from './map/DiscoveryIcon'
 import './dashboard.css'
 
@@ -102,7 +103,7 @@ export default function Dashboard() {
           {today.marks.length ? today.marks.slice(0, 5).map(d => {
             return <button key={d.id} className="overview-row" onClick={() => inspect({ discovery: d })}>
               <DiscoveryIcon kind={markerType(d)}/><span className="line fill">{t(d.kind)} · {mapName(d.mapId)}</span>
-              <small title={pointLabel(d.position)}>{time(d.time)}</small><ChevronRight size={14}/>
+              <small title={pointLabel(displayPoint(d))}>{time(d.time)}</small><ChevronRight size={14}/>
             </button>
           }) : <div className="overview-empty"><MoonStar size={22}/>{t('home.noMarks')}</div>}
         </section>

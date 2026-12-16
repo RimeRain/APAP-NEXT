@@ -56,3 +56,6 @@
 .log-list time { font-size: 12px; color: var(--dim); flex: none; }
 .log-list small { display: block; margin-top: 4px; }
 .muted-row { font-size: 13px; padding: var(--section); text-align: center; color: var(--dim); }
+.task-modes .segments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mill-recipes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.mill-recipes .check-row { padding: 6px 8px; border: 1px solid var(--stroke); border-radius: 6px; }

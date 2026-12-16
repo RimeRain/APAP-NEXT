@@ -10,6 +10,29 @@ const daily = { ...mail, category: 'daily' }
 const first = { id: 'first', mapId: 'map-a', previewOnly: false }
 const second = { id: 'second', mapId: 'map-b', previewOnly: false }
 
+test('home jobs keep maximum batches and remain available without maps', () => {
+  const mill = { ...daily, plugin: 'mill', recipe: 6, quantity: 0, rounds: 3 }
+  const hatch = { ...daily, plugin: 'hatch' }
+  const rows = [mill, a, hatch, { ...mill, quantity: -1 }, { ...mill, recipe: 7 }, { ...mill, quantity: 2.5 }]
+  const restored = parseQueue(JSON.stringify(rows))
+  assert.equal(restored.issue, 'queue.damaged')
+  assert.deepEqual(availableJobs(restored.jobs, []), [mill, hatch])
+})
+
+test('hatch visits survive reload and reject conflicting rounds', () => {
+  const job = { ...daily, plugin: 'hatch', loop: true, rescan: true }
+  assert.deepEqual(parseQueue(JSON.stringify([job, { ...job, rounds: 2 }, { ...job, loop: 'yes' }])),
+    { jobs: [job], issue: 'queue.damaged' })
+})
+
+test('mill rotation survives reload and rejects invalid selections or timers independently', () => {
+  const mill = { ...daily, plugin: 'mill', recipe: 1, recipes: [1, 3, 5], quantity: 0, preferHighQuality: true, loop: true, intervalSec: 0 }
+  const timed = { ...mill, intervalSec: 120 }
+  const invalid = [{ recipes: [] }, { recipes: [1, 1] }, { recipes: [7] }, { intervalSec: 0.5 }, { intervalSec: -1 },
+    { preferHighQuality: 'false' }, { rounds: 2 }].map(change => ({ ...mill, ...change }))
+  assert.deepEqual(parseQueue(JSON.stringify([mill, ...invalid, timed])), { jobs: [mill, timed], issue: 'queue.damaged' })
+})
+
 test('empty and malformed plans have different outcomes', () => {
   for (const raw of [null, '[]']) assert.deepEqual(parseQueue(raw), { jobs: [], issue: '' })
   for (const raw of ['{', 'null', '{}']) assert.deepEqual(parseQueue(raw), { jobs: [], issue: 'queue.damaged' })

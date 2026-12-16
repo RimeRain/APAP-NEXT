@@ -58,7 +58,7 @@ export default function History() {
                     <td className="copy">{time(row.time, true)}
                       {row.mapId && <div><small>{mapName(row.mapId)}</small></div>}
                     </td>
-                    <td className="copy">{row.plugin === 'rewards' ? t(row.routeName, undefined, 'task.rewards')
+                    <td className="copy">{row.plugin !== 'patrol' ? t(row.routeName, undefined, 'task.rewards')
                       : row.routeName || t('task.' + row.plugin)}</td>
                     <td><span className="tag">{t(row.status)}</span>
                       {row.reason && <div><small>{t(row.reason)}</small></div>}

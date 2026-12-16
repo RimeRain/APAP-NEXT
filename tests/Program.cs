@@ -19,6 +19,58 @@ internal static partial class Program
     public static void Main()
     {
         TextAndPacks();
+        Check(HomeSchedule.WaitForNest("ap.unknown", null, false, false), "wait through nest opening frame");
+        Check(HomeSchedule.WaitForNest("ap.buildings", null, true, false), "do not interrupt nest loading");
+        Check(!HomeSchedule.WaitForNest("ap.hatch", null, false, false), "resume when nest settles");
+        Check(!HomeSchedule.WaitForNest("ap.unknown", "ap.cost", false, false), "preserve card prompt check");
+        Check(!HomeSchedule.WaitForNest("ap.unknown", "ap.blocker", false, true), "process confirmed hatch result");
+        string[] units = ["m", "s", "h", "hr", "min"];
+        Check(HomeSchedule.Duration("001h10m", units) == 4200, "ignore leading clock glyph");
+        Check(HomeSchedule.Duration("1hr30min", units) == 5400, "read selected egg duration");
+        Check(HomeSchedule.Duration("1hr60min", units) == 0, "reject invalid minute value");
+        Check(HomeSchedule.MeasurementOrder(4, [], [1, 2, 3]).SequenceEqual([-1, 1, 2, 3]), "retain queued eggs without active badge");
+        Check(HomeSchedule.MeasurementOrder(4, [0], [1, 3]).SequenceEqual([0, 1, -1, 3]), "missing badge keeps its own slot");
+        Check(HomeSchedule.MeasurementOrder(3, [2], [4, 5]).SequenceEqual([2, 4, 5]), "read active detail and sorted queue");
+        Check(HomeSchedule.MeasurementOrder(2, [0], [1, 2]).SequenceEqual([0, -1]), "skip ambiguous waiting list");
+        Check(HomeSchedule.RowStart([(22, 1), (24, 3)]) == 21, "infer covered building number");
+        Check(HomeSchedule.AtListTop(HomeSchedule.RowStart([(2, 1), (4, 3)]), 52), "infer hidden first building from adjacent columns");
+        Check(HomeSchedule.AtListTop(HomeSchedule.RowStart([(8, 3)]), 360), "infer covered first row from second row");
+        Check(!HomeSchedule.AtListTop(5, 52), "row five at top still needs scrolling up");
+        Check(!HomeSchedule.AtListTop(1, 20), "partially clipped first row is not the scroll origin");
+        Check(!HomeSchedule.AtListTop(25, 360), "lower rows cannot confirm the origin");
+        Check(HomeSchedule.RowStart([(22, 1), (28, 3)]) == 0, "reject conflicting row labels");
+        var now = DateTimeOffset.UnixEpoch;
+        var plan = HomeSchedule.Plan(10, [4200, 5400, 5400], 2, now);
+        Check(plan.Ends == now.AddMinutes(250) && plan.Visit == now.AddMinutes(220), "queue end and advance visit");
+        Check(HomeSchedule.Matches(plan, 3, 2, 1800, plan.Visit), "match queue after two completions");
+        Check(HomeSchedule.Matches(plan, 3, 2, 0, plan.Visit), "allow detail reading when clock is missing");
+        Check(!HomeSchedule.Matches(plan, 3, 1, 0, plan.Visit), "reject overdue active slot without clock");
+        Check(!HomeSchedule.Matches(plan, 3, 2, 0, now), "reject premature completions without clock");
+        Check(!HomeSchedule.Matches(plan, 3, 2, 7200, plan.Visit), "reject displaced queue");
+        var other = HomeSchedule.Plan(22, [13500], 3, now);
+        Check(HomeSchedule.Due([plan, other], plan.Visit).SequenceEqual([10, 22]), "combine nearby visits");
+        Check(HomeSchedule.Plan(30, [90], 0, now).Visit == now.AddMinutes(5), "bound short waits");
+        var unknown = HomeSchedule.Plan(30, [2000, 0], 1, now);
+        Check(unknown.Ends == null && unknown.Visit == now.AddMinutes(10), "retry incomplete schedule");
+        Check(MillView.ShouldWait("ap.unknown", null, false), "retry a missed mill frame after submitting");
+        Check(MillView.RecipesBySlot([(0, 0), (1, 5), (2, 1), (3, 2), (4, 3), (5, 4), (6, 6)])
+            .SequenceEqual([0, 5, 1, 2, 3, 4, 6]), "corn flour moves to first row when other recipes are depleted");
+        Check(MillView.RecipesBySlot([(0, 0), (1, 5), (1, 5)])[5] == -1, "do not use an unread card's original position");
+        Check(MillView.RecipesBySlot([(1, 5), (5, 5)]).All(id => id == -1), "reject duplicate names across cards");
+        var order = new Apap.Plugins.Home.MillOrder([5, 1, 3, 0]);
+        for (int frame = 1; frame <= 5; frame++)
+            Check(!order.ConfirmGray(frame, false) && order.Current == 5, "keep the same recipe beyond four slots");
+        Check(!order.ConfirmGray(6, true) && !order.ConfirmGray(6, true) && !order.ConfirmGray(7, false)
+            && order.Current == 5, "ignore transient gray and duplicate frames");
+        long grayFrame = 8;
+        foreach (int id in new[] { 5, 1, 3, 0 })
+            Check(order.Current == id && !order.ConfirmGray(grayFrame++, true) && order.ConfirmGray(grayFrame++, true),
+                "advance only after persistent gray in selection order");
+        Check(order.Current == null && !order.ConfirmGray(grayFrame, true), "do not return to depleted recipes");
+        Check(MillView.ShouldWait("ap.mill", "ap.blocker", false), "wait through temporary mill obstruction");
+        Check(!MillView.ShouldWait("ap.mill", null, false), "resume verification on clear mill frame");
+        Check(!MillView.ShouldWait("ap.unknown", "ap.settlement", true), "process expected collection reward");
+        Check(!MillView.ShouldWait("ap.unknown", "ap.cost", false), "preserve protected prompt handling");
         Graph();
         MapMath();
         Check(Geometry.InCorridor(3, 12, 2), "small bearing error inside the stop circle");

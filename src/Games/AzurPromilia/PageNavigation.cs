@@ -13,6 +13,8 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
     private PageEdge? _last;
     private long _tryUntil;
     private int _ineffective;
+    private int _menuRetries;
+    private bool _stepBack;
     private bool _resetAttempted;
     public string? Goal { get; private set; }
 
@@ -22,6 +24,8 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
         _visited.Clear();
         _last = null;
         _ineffective = 0;
+        _menuRetries = 0;
+        _stepBack = false;
         _tryUntil = 0;
         _resetAttempted = false;
         Goal = null;
@@ -41,11 +45,28 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
         }
 
         bool firstVisit = _visited.Add(scene.Page);
+        if (_stepBack)
+        {
+            _stepBack = false;
+            if (scene.Page == "ap.world" && scene.Overlay == null)
+            {
+                game.Act(run, scene, new(InputKind.Tap, settings.Bindings["backward"], 350), 600);
+                return NavigationState.Waiting;
+            }
+        }
         if (_last != null)
         {
             if (scene.Page == _last.From)
             {
                 if (run.NowMs < _tryUntil) return NavigationState.Waiting;
+                if (target == "ap.buildings" && _last.Id == "ap.openMenu" && scene.Overlay == null && _menuRetries < 2)
+                {
+                    _menuRetries++;
+                    _stepBack = true;
+                    _last = null;
+                    game.Act(run, scene, new(InputKind.Tap, settings.Bindings["forward"], 350), 500);
+                    return NavigationState.Waiting;
+                }
                 _misses[_last.Id] = _misses.GetValueOrDefault(_last.Id) + 1;
                 run.Log.Add("nav.alternate", _last.Id);
             }
@@ -79,8 +100,10 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
         }
         _last = path[0];
         _ineffective++;
-        int settleMs = scene.Page is "ap.map" or "ap.region" ? 850 : 250;
-        _tryUntil = run.NowMs + settleMs + 1050;
+        int settleMs = scene.Page is "ap.map" or "ap.region" or "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch"
+            || _last.To == "ap.home" ? 850 : 250;
+        settleMs = Math.Max(game.MinimumSettleMs, settleMs);
+        _tryUntil = run.NowMs + (target == "ap.buildings" && _last.Id == "ap.openMenu" ? 4300 : settleMs + 1050);
         run.Status("nav.opening");
         if (_last.Hit != null) game.Click(run, scene, _last.Hit, settleMs);
         else game.Key(run, scene, _last.Binding!, settleMs);

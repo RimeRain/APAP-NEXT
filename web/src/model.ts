@@ -78,7 +78,14 @@ export type Settings = {
   partyKeys: string
 }
 export type Job = {
-  plugin: 'patrol' | 'rewards'
+  plugin: 'patrol' | 'rewards' | 'mill' | 'hatch'
+  recipe?: number
+  recipes?: number[]
+  preferHighQuality?: boolean
+  loop?: boolean
+  rescan?: boolean
+  intervalSec?: number
+  quantity?: number
   routeId: string
   rounds: number
   resume: boolean
@@ -86,6 +93,7 @@ export type Job = {
 }
 export type Plugin = { id: string; nameKey: string; version: string }
 export type Snapshot = {
+  nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
@@ -94,6 +102,7 @@ export type Snapshot = {
   routeName: string
   goalIndex: number
   goalCount: number
+  completedActions?: number
   round: number
   rounds: number
   queue: Job[]

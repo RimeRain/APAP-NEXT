@@ -80,7 +80,7 @@ function HighlightInfo() {
   return <div className="highlight-info float">
     <div className="fill">
       <h3>{t('history.track')}</h3>
-      <p className="line copy">{highlight.row.plugin === 'rewards' ? t(highlight.row.routeName, undefined, 'task.rewards')
+      <p className="line copy">{highlight.row.plugin !== 'patrol' ? t(highlight.row.routeName, undefined, 'task.rewards')
           : highlight.row.routeName || t('task.' + highlight.row.plugin)}</p>
       <div className="history-pages">
         <small>{t('history.samples', { n: highlight.track.reduce((n, part) => n + part.points.length, 0) })}</small>

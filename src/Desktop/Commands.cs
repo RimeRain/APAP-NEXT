@@ -1,6 +1,7 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
+using Apap.Plugins.Home;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -84,7 +85,7 @@ internal sealed partial class Workbench
                     return new
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
-                        Plugins = new[] { Patrol.Spec, Rewards.Spec }, Snapshot = Snapshot(false),
+                        Plugins = new[] { Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch }, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };

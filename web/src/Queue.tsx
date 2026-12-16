@@ -26,9 +26,11 @@ function JobRow({ job, index, edit }: { job: Job; index: number; edit: boolean }
     <span className="queue-number">{String(index + 1).padStart(2, '0')}</span>
     {job.plugin === 'patrol' ? <Route size={18} /> : <Gift size={18} />}
     <div className="job-descriptor fill">
-      <span className="line">{title}</span>
+      <span className="line" title={title}>{title}</span>
       {route && route.previewOnly && <small className="warning">{t('route.previewOnly')}</small>}
-      <small>{job.plugin !== 'patrol' && t('task.' + job.plugin) + ' · '}{t('task.roundCount', { n: job.rounds })}
+      <small>{job.plugin === 'mill' && job.recipes ? t(job.preferHighQuality ? 'home.high' : 'home.low') + ' · '
+        : job.plugin !== 'patrol' && t('task.' + job.plugin) + ' · '}
+        {job.plugin === 'mill' && job.loop ? (job.intervalSec ? t('home.repeat', { n: job.intervalSec }) : t('home.auto')) : t('task.roundCount', { n: job.rounds })}
         {job.resume && <span> · {t('task.resume')}</span>}</small>
     </div>
     {edit && <div className="actions">

@@ -5,12 +5,17 @@ import type { Cycles, Job, Snapshot, Summary } from './model'
 import { elapsed, mapName, pointLabel, t, time } from './text'
 import { Caption, Fact, Field, IconButton, Loading, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
+import { lastMill, rememberMill } from './queueMemory'
 import './jobs.css'
 
 const roundLimits = { min: 1, max: 999, step: 1 }
+const defaultRecipes = [1, 2, 3, 4, 5, 6]
+const intervalLimits = { min: 0, max: 86400, step: 1 }
 const modes = [
   { key: 'patrol', title: t('task.patrol'), icon: Route },
   { key: 'rewards', title: t('task.rewards'), icon: Gift },
+  { key: 'mill', title: t('task.mill'), icon: Activity },
+  { key: 'hatch', title: t('task.hatch'), icon: Scan },
 ] as const
 const categories = [
   { key: 'daily', title: t('task.daily') },
@@ -19,6 +24,8 @@ const categories = [
 const origin = (route: Summary) => t('task.' + route.source)
 
 export function jobTitle(job: Job, routes: Summary[]) {
+  if (job.plugin === 'hatch') return t(job.loop ? 'home.revisit' : 'task.hatch')
+  if (job.plugin === 'mill') return t('task.mill') + ' · ' + (job.recipes ?? [job.recipe]).map(i => t('recipe.' + i)).join('、') + ' × ' + (job.quantity || t('home.max'))
   if (job.plugin !== 'patrol') return t('task.' + job.category)
   const route = routes.find(row => row.id === job.routeId)
   return route ? mapName(route.mapId) + ' · ' + route.name : t('queue.missing')
@@ -118,12 +125,29 @@ function Rewards({ category, choose }: { category: Job['category']; choose: (key
   </div>
 }
 
+function NestTimes({ data }: { data?: Snapshot }) {
+  const local = (date: string) => new Date(date).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return <>{data?.nests?.map(p => <small key={p.number}>{t('home.nestTime', {
+    n: p.number, total: p.ends ? elapsed(p.seconds.reduce((a, b) => a + b, 0) * 1000) : t('home.unknownTime'),
+    ends: p.ends ? local(p.ends) : t('home.unknownTime'), visit: local(p.visit),
+  })}<br />{t('home.slotTimes', { slots: p.seconds.map(s => s > 0 ? elapsed(s * 1000) : t('home.unknownTime')).join(' / ') || '—' })}</small>)}</>
+}
+
 export function JobBuilder({ multiple = false }: { multiple?: boolean }) {
   const { home, selected, start, starting, enqueue, go, queue } = useWorkspace()
   const [plugin, choose] = useState<Job['plugin']>('patrol')
-  const [patrolRounds, setPatrolRounds] = useState(1)
-  const [rewardRounds, setRewardRounds] = useState(1)
-  const rounds = plugin === 'patrol' ? patrolRounds : rewardRounds
+  const [roundCounts, setRoundCounts] = useState({ patrol: 1, rewards: 1, mill: 1, hatch: 1 })
+  const [saved] = useState(lastMill)
+  const [recipes, setRecipes] = useState(saved?.recipes ?? defaultRecipes)
+  const [quantity, setQuantity] = useState(saved?.quantity ?? 0)
+  const [preferHighQuality, setHigh] = useState(saved?.preferHighQuality ?? false)
+  const [loop, setLoop] = useState(saved?.loop ?? false)
+  const [intervalSec, setIntervalSec] = useState(saved?.intervalSec ?? 0)
+  const [revisit, setRevisit] = useState(false)
+  const [rescan, setRescan] = useState(false)
+  const snapshot = useSnapshot()
+  const looping = (plugin === 'mill' && loop) || (plugin === 'hatch' && revisit)
+  const rounds = looping ? 1 : roundCounts[plugin]
   const [resume, setResume] = useState(false)
   const [category, chooseCategory] = useState<Job['category']>('daily')
   const [choices, setChoices] = useState<string[]>([])
@@ -132,27 +156,65 @@ export function JobBuilder({ multiple = false }: { multiple?: boolean }) {
   const routeIds = multiple ? choices : (selected ? [selected] : [])
   const jobs: Job[] = plugin === 'patrol'
     ? routeIds.map(routeId => ({ plugin, rounds, routeId, resume, category }))
-    : [{ plugin, rounds, category, routeId: '', resume: false }]
+    : [{ plugin, rounds, category, routeId: '', resume: false, ...(plugin === 'mill' ? {
+      recipe: recipes[0], recipes, quantity, preferHighQuality, loop, intervalSec: loop ? intervalSec : 0,
+    } : plugin === 'hatch' ? { loop: revisit, rescan } : {}) }]
   const disabled = !home || !jobs.length || busy || !validNumber(rounds, roundLimits)
+    || (plugin === 'mill' && (!recipes.length || !validNumber(quantity, { min: 0, max: 99, step: 1 }) ||
+      (loop && !validNumber(intervalSec, intervalLimits))))
     || (plugin === 'patrol' && routeIds.some(id => !home.routes.some(row => row.id === id && !row.previewOnly)))
+  function saveMill() {
+    if (plugin === 'mill' && !rememberMill(jobs[0])) notify(t('home.saveError'))
+  }
   function add() {
+    saveMill()
     enqueue(jobs)
     if (multiple) setChoices([])
   }
   return <>
     <section className="panel-section stack">
       <Caption>{t(multiple ? 'queue.builder' : 'task.choose')}</Caption>
-      <Segments label={t('task.plugin')} value={plugin} onChange={choose} items={modes} />
+      <div className="task-modes"><Segments label={t('task.plugin')} value={plugin} onChange={choose} items={modes} /></div>
       {plugin === 'rewards' ? <Rewards category={category} choose={chooseCategory} />
+        : plugin === 'hatch' ? <>
+          <Switch label={t('home.revisit')} checked={revisit} onChange={setRevisit} />
+          <Switch label={t('home.rescanOnce')} checked={rescan} onChange={setRescan} />
+          <small>{t('home.hatchHelp')}</small>
+          {revisit && <small>{t('home.revisitHelp')}</small>}
+          <NestTimes data={snapshot} />
+        </>
+        : plugin === 'mill' ? <>
+          <Caption side={<button className="link" onClick={() => setRecipes(defaultRecipes)}>{t('home.defaults')}</button>}>
+            {t('home.recipe', { n: recipes.length })}
+          </Caption>
+          <div className="mill-recipes">
+            {[0, ...defaultRecipes].map(i => <label className="check-row" key={i}>
+              <input type="checkbox" checked={recipes.includes(i)} onChange={e => setRecipes(e.target.checked
+                ? [...recipes, i] : recipes.filter(v => v !== i))} />{recipes.includes(i) && `${recipes.indexOf(i) + 1}. `}{t('recipe.' + i)}
+            </label>)}
+          </div>
+          <Segments label={t('home.quality')} value={preferHighQuality ? 'high' : 'low'} onChange={v => setHigh(v === 'high')}
+            items={[{ key: 'low', title: t('home.low') }, { key: 'high', title: t('home.high') }]} />
+          <Field label={t('home.quantity')}>
+            <Numeric value={quantity} min={0} max={99} step={1} onChange={setQuantity} />
+          </Field>
+          <Switch label={t('home.loop')} checked={loop} onChange={setLoop} />
+          {loop && <Field label={t('home.interval')}>
+            <Numeric value={intervalSec} {...intervalLimits} onChange={setIntervalSec} />
+          </Field>}
+          <small>{t(loop ? 'home.loopHelp' : 'home.onceHelp')}</small>
+        </>
         : multiple ? <MultiRoute choices={choices} setChoices={setChoices} /> : <SingleRoute />}
-      <div className="job-options">
+      {!looping && <div className="job-options">
         <Field label={t('task.rounds')}>
           <Numeric key={plugin} value={rounds} {...roundLimits}
-            onChange={plugin === 'patrol' ? setPatrolRounds : setRewardRounds} />
+            onChange={value => setRoundCounts(current => ({ ...current, [plugin]: value }))} />
         </Field>
         {plugin === 'patrol' && <Switch label={t('task.resume')} checked={resume} onChange={setResume} />}
-      </div>
+      </div>}
       <div className="h-stack job-buttons">
+        {multiple && (plugin === 'mill' || plugin === 'hatch') && <button className="button" disabled={disabled || active || starting}
+          onClick={() => run(() => { saveMill(); return start(jobs) })}><Play size={15} />{t(plugin === 'mill' ? 'mill.start' : 'task.start')}</button>}
         {multiple ? <button className="button primary fill" disabled={disabled} onClick={add}>
           <ListPlus size={17} />{t('queue.addSelected', { n: jobs.length })}
         </button> : <>
@@ -188,6 +250,8 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
       <b className="line">{data.routeName || t('task.' + data.plugin)}</b>
       {data.rounds > 0 && <small>{t('task.roundInfo', { n: data.round, all: data.rounds })}</small>}
     </div>
+    {data.plugin === 'mill' && <small>{t('home.count', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
+    {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />
       <span>{t('unit.range', { current, total: data.goalCount })}</span>

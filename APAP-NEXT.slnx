@@ -5,6 +5,7 @@
     <Project Path="src/Games/AzurPromilia/AzurPromilia.csproj" />
     <Project Path="src/Plugins/Patrol/Patrol.csproj" />
     <Project Path="src/Plugins/Rewards/Rewards.csproj" />
+    <Project Path="src/Plugins/Home/Home.csproj" />
     <Project Path="src/Desktop/Desktop.csproj" />
   </Folder>
   <Folder Name="/tools/">

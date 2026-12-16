@@ -7,6 +7,7 @@ public sealed class GroundPlanner
     private readonly AtlasInfo _atlas;
     private readonly WorldPoint[][] _fences;
     private readonly int _groundLayer;
+    private readonly bool _flight;
     private readonly Segments? _walls;
     private readonly Segments? _roads;
     private static readonly (int X, int Y)[] Steps =
@@ -15,6 +16,7 @@ public sealed class GroundPlanner
     public GroundPlanner(AtlasInfo atlas, Route route)
     {
         _atlas = atlas;
+        _flight = route.Flight;
         _fences = route.Fences ?? [];
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
@@ -46,6 +48,8 @@ public sealed class GroundPlanner
 
     public WorldPoint[] Connect(Waypoint a, Waypoint b, CancellationToken token = default)
     {
+        if (_flight && Route.LevelFlightLeg(a, b, _groundLayer))
+            return Clear(a.Position, b.Position) ? [a.Position, b.Position] : [];
         if (!Route.GroundLeg(a, b, _groundLayer)) return [];
         return Find(a.Position, b.Position, token);
     }

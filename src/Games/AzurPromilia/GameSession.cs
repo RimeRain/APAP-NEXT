@@ -7,6 +7,8 @@ namespace Apap.Games.AzurPromilia;
 public sealed class GameSession : IDisposable
 {
     private readonly GameVision _vision;
+    private readonly DeliveryPopup _delivery = new();
+    private readonly MenuReturn _menu = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
     private readonly Func<Scene, InputAction?>? _combat;
@@ -25,10 +27,13 @@ public sealed class GameSession : IDisposable
     private bool _recovering;
 
     public Settings Settings { get; }
+    public string TargetMap { get; }
     public PageNavigation Navigation { get; }
     public MapLocator? Locator { get; }
+    internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
     public int Discontinuity { get; private set; }
+    internal bool Foreground => _device().Foreground;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
 
     public GameSession(Settings settings, GameAssets assets, ReadText text,
@@ -36,17 +41,24 @@ public sealed class GameSession : IDisposable
         Func<Scene, InputAction?>? combat = null)
     {
         Settings = settings;
+        TargetMap = assets.Atlas.Id;
         _device = device;
         _startClient = startClient;
         _combat = combat;
         Navigation = new(assets.Pages, settings);
         _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages);
         if (needMap && assets.MapPath != null)
+        {
             Locator = new MapLocator(assets.MapPath, assets.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);
+            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters);
+        }
     }
 
     public void Reset()
     {
+        Scanner?.Reset();
+        _delivery.Reset();
+        _menu.Reset();
         _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
         _afterFrame = -1;
         _escapeStep = 0;
@@ -115,7 +127,8 @@ public sealed class GameSession : IDisposable
     }
 
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
-        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false)
+        bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
+        bool inTransit = false)
     {
         if (frame == null)
         {
@@ -154,11 +167,31 @@ public sealed class GameSession : IDisposable
         _previousPage = scene.Page;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg });
+        var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
+        if (delivery != DeliveryPopup.Decision.Other)
+        {
+            Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
+                scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
+            _recovering = true;
+            _waitUntil = run.NowMs + 260;
+            if (delivery == DeliveryPopup.Decision.Close && _device().Foreground && IsCurrent(frame))
+                Act(run, scene, new(InputKind.Click, From: blank), 950);
+            return null;
+        }
         if (scene.InCombat)
         {
             Interrupt(run, "session.battle");
             _recovering = true;
             if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
+            return null;
+        }
+        var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);
+        if (menu != MenuReturn.Action.Continue)
+        {
+            Interrupt(run, menu == MenuReturn.Action.Review ? "nav.menuBlocked" : "nav.exitMenu");
+            _recovering = true;
+            if (menu == MenuReturn.Action.Escape) Key(run, scene, "menu", 550);
+            else _waitUntil = run.NowMs + (menu == MenuReturn.Action.Review ? 600 : 110);
             return null;
         }
         if (_recovering)
@@ -171,6 +204,13 @@ public sealed class GameSession : IDisposable
         {
             Interrupt(run, "session.loading");
             _waitUntil = now + 180;
+            return null;
+        }
+        // The teleport panel fades into artwork without a loading label. Do not send Escape into the transition.
+        if (inTransit && (scene.Overlay == "ap.teleport" || scene is { Page: "ap.unknown", Overlay: null }))
+        {
+            Interrupt(run, "nav.teleporting");
+            _waitUntil = run.NowMs + 180;
             return null;
         }
         bool accepted = (scene.Overlay == "ap.teleport" && acceptTeleport) ||
@@ -240,6 +280,7 @@ public sealed class GameSession : IDisposable
 
     public void Dispose()
     {
+        Scanner?.Dispose();
         _vision.Dispose();
         Locator?.Dispose();
     }

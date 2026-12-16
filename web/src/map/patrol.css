@@ -1,0 +1,89 @@
+.map-workspace.patrol-view { grid-template-columns: minmax(0,1fr) clamp(354px, 28.5vw, 395px); }
+.patrol-panel { min-height: 0; min-width: 0; display: flex; flex-direction: column; font-size: 13px; --card-offset: 14px; }
+.patrol-top, .patrol-footer { display: flex; flex-direction: column; flex: none; gap: 10px; padding: 10px var(--card-offset); }
+.patrol-top { padding-bottom: 5px; }
+.patrol-top .actions, .patrol-top .caption { gap: 2px; }
+.patrol-top .icon-button { height: 27px; width: 27px; }
+.patrol-top .icon-button svg { width: 16px; height: 16px; }
+.patrol-maps { border-radius: 11px; }
+.patrol-maps button b { display: grid; place-items: center; min-width: 20px; padding-inline: 3px; height: 17px; border-radius: 9px; color: var(--dim); background: var(--hover); font-size: 10px; }
+.patrol-maps button[aria-pressed=true] b { background: var(--active); color: var(--green-text); }
+.patrol-filter { display: grid; gap: 7px; grid-template-columns: minmax(0,1fr) 42%; }
+.patrol-filter label { display: flex; position: relative; align-items: center; }
+.patrol-filter label > svg { position: absolute; left: 9px; color: var(--dim); }
+.patrol-filter label .icon-button { position: absolute; right: 3px; width: 18px; height: 18px; }
+.patrol-filter label .icon-button svg { width: 13px; height: 13px; }
+.patrol-filter select, .patrol-filter label input:not([type='checkbox']) {
+  font-size: 12px; border-radius: 9px; min-height: 32px; padding: 5px 7px;
+}
+.patrol-filter label input:not([type='checkbox']) { padding-inline: 29px 21px; }
+.patrol-selection, .selection-info, .state-info { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.patrol-selection, .patrol-selection .check, .patrol-selection .link, .selection-info, .selection-info .link { font-size: 12px; }
+.patrol-selection .link[aria-pressed=true] { font-weight: 600; }
+.patrol-selection .icon-button { width: 20px; height: 20px; }
+.patrol-selection .icon-button svg { width: 14px; height: 14px; }
+.state-info { gap: 4px; color: var(--dim); cursor: help; }
+.patrol-panel .route-list { min-height: 86px; padding: 0 10px 10px 12px; scrollbar-gutter: stable; overflow-x: hidden; }
+.route-wrap + .route-wrap { margin-top: 6px; }
+.route-group { color: var(--dim); font-size: 11px; font-weight: 500; padding: 5px 2px; }
+.route-card {
+  display: flex; align-items: stretch; gap: 7px; padding: 8px 10px; border: 1px solid var(--stroke); border-radius: 16px;
+  background: var(--panel); min-height: 59px; align-content: center;
+}
+.route-card:hover { background: var(--muted); }
+.route-card.checked { background: var(--wash); border-color: color-mix(in srgb,var(--accent) 45%,var(--panel)); }
+.route-card.current { border-color: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent); }
+.route-card .route-check { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; padding-top: 2px; }
+.route-check input[type=checkbox] { width: 16px; height: 16px; }
+.route-state { display: block; width: 12px; height: 12px; border: 1.6px solid #0eaa51; border-radius: 50%; background: var(--panel); }
+.route-state.success { background: #0eaa51; }
+.route-state.failure { background: #f53a48; border-color: #f53a48; }
+.route-brief { display: grid; flex: 1; min-width: 0; gap: 4px; }
+.route-title, .route-tools, .route-title small, .route-description { display: flex; align-items: center; }
+.route-title { gap: 5px; min-width: 0; }
+.route-title button.line { font-weight: 530; font-size: 12px; text-align: left; }
+.route-title button.line:disabled { opacity: 1; }
+.route-title button.line:not(:disabled):hover { color: var(--green-text); text-decoration: underline; }
+.route-title small { flex: none; border-radius: 12px; padding: 0 7px; line-height: 16px; font-size: 10px; }
+.route-title .route-type { background: var(--active); color: var(--green-text); border: 1px solid color-mix(in srgb,var(--accent) 30%,transparent); }
+.route-title .route-mode { background: var(--muted); border: 1px solid var(--stroke); }
+.route-title .route-mode:not(.warn-ink) { color: var(--sub); }
+.route-tools { gap: 0; }
+.route-tools .icon-button { height: 20px; width: 18px; color: var(--dim); }
+.route-tools .icon-button:not(:disabled):hover { color: var(--green-text); background: var(--active); }
+.route-tools .icon-button svg { width: 13px; height: 13px; }
+.route-description { gap: 6px; font-size: 11px; color: var(--sub); min-width: 0; }
+.route-description code { border-radius: 4px; padding: 2px 5px; background: var(--muted); font: 10px/13px Consolas, monospace; max-width: 97px; }
+.route-description code.route-color { background: color-mix(in srgb,currentColor 9%,transparent); font-weight: 650; }
+[data-theme=dark] .route-description code.route-color { filter: brightness(1.6); }
+.route-description b { margin-left: auto; color: var(--green-text); font-size: 10px; }
+.route-description span { flex: none; }
+.patrol-footer { border-top: 1px solid var(--stroke); padding-bottom: var(--card-offset); box-shadow: 0 -4px 8px #20304504; }
+.route-preview { font-size: 12px; min-width: 0; display: flex; align-items: start; justify-content: space-between; gap: 6px; }
+.route-preview .preview-info { flex: none; max-width: 58%; max-height: 52px; overflow: auto; }
+.selection-info .link { margin-left: auto; }
+.selection-info button:not(.link) { color: var(--dim); white-space: nowrap; }
+.selection-info button:not(.link):hover { color: var(--green-text); }
+.patrol-footer .job-buttons { gap: 7px; }
+.patrol-footer .job-buttons .button { border-radius: 10px; padding-inline: 12px; height: 37px; }
+.patrol-live .caption { font-size: 12px; gap: 6px; flex-wrap: nowrap; }
+.patrol-live .run-progress { padding: 8px; gap: 4px; }
+.patrol-live .run-progress .caption small { flex: none; white-space: nowrap; }
+.patrol-live .run-progress > small { font-size: 11px; }
+.patrol-live details { font-size: 12px; color: var(--sub); }
+.patrol-live details summary { padding-top: 4px; cursor: pointer; }
+.patrol-live .frame.loaded img { max-height: min(15vh,155px); }
+@media (max-height: 750px) {
+  .patrol-top, .patrol-footer { gap: 6px; padding-block: 6px; }
+  .patrol-panel { --card-offset: 11px; overflow-y: auto; }
+  .patrol-maps button { min-height: 27px; }
+  .patrol-footer .job-buttons .button { height: 32px; }
+  .patrol-live details > .frame { max-height: 100px; }
+}
+@media (max-width: 1000px) {
+  .map-workspace.patrol-view { grid-template-columns: minmax(0,1fr) 326px; }
+  .route-card { padding-inline: 7px; }
+  .route-title small { padding-inline: 5px; }
+  .route-tools .icon-button { width: 16px; }
+  .route-title { gap: 3px; }
+}

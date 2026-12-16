@@ -11,6 +11,9 @@ export function t(key: string, params?: Record<string, string | number>, fallbac
 export function message(reason: unknown) {
   return t(reason instanceof Error ? reason.message : '', undefined, 'shell.commandFailed')
 }
+export function mapName(id?: string) {
+  return id ? t('atlas.' + id) : t('common.empty')
+}
 export function pointLabel(point?: Point | null) {
   return point ? t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) }) : t('common.empty')
 }

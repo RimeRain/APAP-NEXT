@@ -8,10 +8,12 @@ import { useWorkspace } from '../workspace'
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
   layer: { min: -128, max: 128, step: 1 },
+  altitudeSeconds: { min: -30, max: 30 },
 }
 export function validWaypoint(point: Waypoint) {
   return Number.isFinite(point.x) && Number.isFinite(point.y)
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
+    && validNumber(point.altitudeSeconds ?? 0, waypointLimits.altitudeSeconds)
 }
 
 type Snapshot = { route: Route; index: number }
@@ -180,7 +182,7 @@ export function useEditor(editing: boolean) {
       const points = route.points.slice()
       const target = tool === 'insert' ? index + 1 : points.length
       points.splice(target, 0, {
-        ...p, kind: 'stop', radius: 3, layer: current?.layer ?? 0, travel: 'ground', interaction: '',
+        ...p, kind: 'stop', radius: 3, layer: current?.layer ?? 0, travel: route.flight ? 'air' : 'ground', interaction: '',
       })
       commit({ ...route, points }, target)
       setSection('list')

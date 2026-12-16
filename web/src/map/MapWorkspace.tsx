@@ -1,26 +1,30 @@
 import { useEffect, useState } from 'react'
-import { request, useRunningRoute } from '../bridge'
-import { JobBuilder, RuntimePanel } from '../Jobs'
+import { request, useRunningMap, useRunningRoute } from '../bridge'
 import type { Route } from '../model'
-import { t } from '../text'
+import { PatrolPanel } from './PatrolPanel'
 import { report, ViewBoundary } from '../ui'
 import { useWorkspace } from '../workspace'
-import { EditorDialog, EditorPanel, PlanInfo } from './EditorPanel'
+import { EditorDialog, EditorPanel } from './EditorPanel'
 import { MapCanvas } from './MapCanvas'
 import { useEditor } from './useEditor'
 import { usePlan } from './usePlan'
 import './workspace.css'
 
 export default function MapWorkspace({ visible }: { visible: boolean }) {
-  const { home, page, selected } = useWorkspace()
+  const { home, page, selected, highlight, patrol } = useWorkspace()
   const running = useRunningRoute()
+  const liveMap = useRunningMap()
   const [view, setView] = useState<Route>()
   const editing = page === 'editor'
   const ed = useEditor(editing)
-  const routeId = running || selected
-  const summary = home?.routes.find(row => row.id === routeId)
+  const focus = !editing ? highlight?.row : undefined
+  const requested = focus?.mapId || (!editing ? liveMap || home?.routes.find(row => row.id === running)?.mapId : undefined)
+  const atlas = home?.atlases?.find(a => a.id === requested) ?? home?.atlas
+  const routeId = focus ? focus.routeId || '' : running || selected
+  const summary = home?.routes.find(row => row.id === routeId && row.mapId === atlas?.id)
   const route = editing ? ed.route : summary && view?.id === summary.id && view.revision === summary.revision ? view : undefined
-  const preview = usePlan(editing && ed.invalidPoint >= 0 ? undefined : route, home?.atlas.revision)
+  const preview = usePlan(editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision)
+  const hidden = !editing && patrol.hidden.includes(routeId)
 
   useEffect(() => {
     if (!summary || editing || !visible) return
@@ -31,20 +35,14 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     return () => { live = false }
   }, [summary, editing, visible])
 
-  return <div className="map-workspace">
+  return <div className={'map-workspace' + (editing ? '' : ' patrol-view')}>
     <ViewBoundary>
-      <MapCanvas key={home?.atlas.revision} atlas={home?.atlas} visible={visible} ed={editing ? ed : undefined} route={route} preview={preview} />
+      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} ed={editing ? ed : undefined}
+        route={hidden ? undefined : route} preview={preview} />
     </ViewBoundary>
     {editing ? <>
       <EditorPanel ed={ed} preview={preview} />
       <EditorDialog ed={ed} />
-    </> : <aside className="inspector panel-scroll">
-      <JobBuilder />
-      {route && <div className="browse-plan">
-        {!!running && running !== selected && <small>{t('task.current')} · {route.name}</small>}
-        <PlanInfo preview={preview} />
-      </div>}
-      {visible && <RuntimePanel />}
-    </aside>}
+    </> : <PatrolPanel atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
   </div>
 }

@@ -9,6 +9,8 @@ public enum StepResult { Continue, Done, Partial, Unavailable }
 public interface IActivity : IDisposable
 {
     string Label { get; }
+    string MapId => "";
+    int RetryLimit => 0;
     int Count { get; }
     void Reset();
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
@@ -269,7 +271,8 @@ public sealed class Engine : IAsyncDisposable
         for (int index = 0; index < jobs.Length; index++)
         {
             var job = jobs[index];
-            for (int round = 1; round <= job.Rounds; round++)
+            int retry = 0;
+            for (int round = 1; round <= job.Rounds;)
             {
                 lifetime.ThrowIfCancellationRequested();
                 while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
@@ -286,36 +289,33 @@ public sealed class Engine : IAsyncDisposable
                 long start = run.NowMs;
                 string result = "task.stopped";
                 bool began = false;
+                int limit = 0;
                 try
                 {
-                    using var activity = create(job with { Resume = round == 1 && job.Resume });
+                    using var activity = create(job with { Resume = round == 1 && retry == 0 && job.Resume });
+                    limit = Math.Clamp(activity.RetryLimit, 0, 5);
                     lock (_gate)
                     {
                         lifetime.ThrowIfCancellationRequested();
                         _label = activity.Label;
                         _count = activity.Count;
                     }
-                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count);
+                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId);
                     began = true;
                     var outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false);
-                    completed |= outcome != StepResult.Unavailable;
-                    partial |= outcome != StepResult.Done;
                     result = outcome switch
                     {
                         StepResult.Done => "task.done",
                         StepResult.Partial => "task.partial",
                         _ => "task.unavailable"
                     };
-                    if (outcome == StepResult.Unavailable) break;
                 }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
-                    if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0);
+                    if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId);
                     ReportError(ex);
                     result = "task.failed";
-                    partial = true;
-                    break;
                 }
                 finally
                 {
@@ -330,6 +330,23 @@ public sealed class Engine : IAsyncDisposable
                     _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start);
                     _log.Add(result);
                 }
+                if (result is "task.failed" or "task.unavailable")
+                {
+                    if (retry >= limit)
+                    {
+                        partial = true;
+                        if (limit > 0) _log.Add("patrol.exhausted", _label);
+                        break;
+                    }
+                    // Each attempt owns a new input lease, journal row and map session.
+                    _log.Add("patrol.retry", $"{_label} · {++retry}/{limit}");
+                    await Task.Delay(600, lifetime).ConfigureAwait(false);
+                    continue;
+                }
+                completed = true;
+                partial |= result == "task.partial";
+                retry = 0;
+                round++;
             }
         }
         lock (_gate)

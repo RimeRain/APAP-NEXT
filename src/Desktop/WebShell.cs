@@ -81,20 +81,23 @@ internal sealed partial class Shell
         if (uri.Scheme is "blob" or "data") return;
         if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
+        bool icon = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            uri.AbsolutePath != "/current.png" || args.Request.Method != "GET")
+            (!icon && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
             return;
         }
-        string? path = _workspace.AtlasPath;
+        var map = System.Web.HttpUtility.ParseQueryString(uri.Query)["map"];
+        string? path = icon ? Path.Combine(_workspace.Root, "icons", Path.GetFileName(uri.AbsolutePath))
+            : _workspace.AtlasPath(map);
         if (path != null)
         {
             try
             {
                 var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
-                    "Content-Type: image/png\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {(icon ? "image/webp" : "image/png")}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
                 return;
             }
             catch (IOException) { }

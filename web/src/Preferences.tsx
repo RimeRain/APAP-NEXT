@@ -62,6 +62,8 @@ function Device({ settings, update }: SectionProps) {
         onChange={showPreview => update({ showPreview })} />
     </section>
     <section className="panel panel-section stack">
+      <Switch label={t('settings.autoElevate')} help={t('settings.elevateHelp')} checked={settings.autoElevate}
+        onChange={autoElevate => update({ autoElevate })} />
       <Switch label={t('settings.restart')} help={t('settings.restartHelp')} checked={settings.autoRestart}
         onChange={autoRestart => update({ autoRestart })} />
       <div className="h-stack bottom">
@@ -78,7 +80,7 @@ function Device({ settings, update }: SectionProps) {
 }
 
 const functionKeys = Array.from({ length: 12 }, (_, i) => 'F' + (i + 1))
-const keyNames = ['Escape', 'Space', ...functionKeys, ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789']
+const keyNames = ['Escape', 'Space', 'Ctrl', ...functionKeys, ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789']
 function KeySelect({ value, onChange, hotkey = false }: {
   value: string; onChange: (key: string) => void; hotkey?: boolean
 }) {
@@ -125,14 +127,54 @@ const limits = {
   turnPixelsPerDegree: { min: 0.1, max: 100 },
   moveMetersPerSecond: { min: 0.5, max: 100 },
   miniPixelsPerMeter: { min: 0.01, max: 100 },
+  routeRetries: { min: 0, max: 5, step: 1 },
+  reviewMeters: { min: 10, max: 1000, step: 1 },
+  switchSeconds: { min: 1.8, max: 12, step: 0.1 },
 }
 const scales = Object.keys(limits) as (keyof typeof limits)[]
+
+function partyIssue(settings: Settings) {
+  if (!settings.switchParty) return ''
+  const keys = new Set(settings.partyKeys.split(/[,，\s]+/).filter(Boolean))
+  if (keys.size < 2 || [...keys].some(key => !/^[1-4]$/.test(key))) return 'settings.partyInvalid'
+  if ([settings.device.stopKey, ...Object.values(settings.bindings)].some(key => keys.has(key)))
+    return 'settings.partyConflict'
+  return ''
+}
+
+function PatrolOptions({ settings, update }: SectionProps) {
+  const issue = partyIssue(settings)
+  return <section className="panel panel-section stack">
+    <Caption>{t('settings.patrol')}</Caption>
+    <div className="two">
+      <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
+        <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
+      </Field>
+      <Field label={t('settings.reviewMeters')} help={t('settings.reviewHelp')}>
+        <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
+      </Field>
+    </div>
+    <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
+      onChange={switchParty => update({ switchParty })} />
+    <div className="two">
+      <Field label={t('settings.switchSeconds')} help={t('settings.secondsHelp')}>
+        <Numeric value={settings.switchSeconds} {...limits.switchSeconds} onChange={switchSeconds => update({ switchSeconds })} />
+      </Field>
+      <Field label={t('settings.partyKeys')} help={t('settings.partyHelp')}>
+        <input value={settings.partyKeys} aria-invalid={!!issue} maxLength={32}
+          onChange={e => update({ partyKeys: e.target.value })} />
+        {issue && <small role="alert" className="field-error">{t(issue)}</small>}
+      </Field>
+    </div>
+  </section>
+}
 
 function Calibration({ settings, update }: SectionProps) {
   const { home, showMapDialog } = useWorkspace()
   if (!home) return null
   const { atlas } = home
   return <>
+    <PatrolOptions settings={settings} update={update} />
     <section className="panel panel-section stack">
       <Caption side={<span className="tag">{t(atlas.hasImage ? 'atlas.loaded' : 'atlas.empty')}</span>}>
         {t('atlas.title')}
@@ -207,7 +249,7 @@ export default function Preferences() {
   const { run } = useAction()
   const active = useActive()
   const dirty = !!settingsEdits
-  const invalid = draft && scales.some(key => !validNumber(draft[key], limits[key]))
+  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">

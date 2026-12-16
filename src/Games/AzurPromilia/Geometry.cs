@@ -13,10 +13,29 @@ public static class Geometry
 
     public static double Turn(double from, double to) => Math.IEEERemainder(to - from, 360);
 
+    // Half of the arrival radius is reserved for position quantization and motion after key-up.
+    public static bool InCorridor(double distance, double yawDeg, double radius) =>
+        Math.Abs(yawDeg) < 25 && Math.Abs(Math.Sin(yawDeg * Math.PI / 180)) * distance <= radius * .5;
+
     public static WorldPoint Offset(WorldPoint a, double headingDeg, double distance)
     {
         double angle = headingDeg * Math.PI / 180;
         return new(a.X + distance * Math.Sin(angle), a.Y - distance * Math.Cos(angle));
+    }
+
+    public static (Pixel Start, Pixel End) MapPan(PixelRect safe, Pixel target, int retry = 0)
+    {
+        // Keep both ends well inside the viewport, even for a multi-screen journey.
+        var center = safe.Center;
+        int dx = Math.Clamp(center.X - target.X, -safe.Width * 2 / 3, safe.Width * 2 / 3);
+        int dy = Math.Clamp(center.Y - target.Y, -safe.Height * 2 / 3, safe.Height * 2 / 3);
+        var from = new Pixel(center.X - dx / 2, center.Y - dy / 2);
+        // A quest pin can eat a drag. Retry on an adjacent strip without changing the vector.
+        int offset = retry switch { 1 => -1, 2 => 1, _ => 0 };
+        int x = offset * (safe.Width - Math.Abs(dx)) / 4;
+        int y = offset * (safe.Height - Math.Abs(dy)) / 4;
+        from = new Pixel(from.X + x, from.Y + y);
+        return (from, new(from.X + dx, from.Y + dy));
     }
 
     public static double Project(WorldPoint p, WorldPoint a, WorldPoint b)

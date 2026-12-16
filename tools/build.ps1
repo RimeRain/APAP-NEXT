@@ -29,6 +29,7 @@ try {
     dotnet restore APAP-NEXT.slnx --locked-mode -p:Configuration=Release -p:SelfContained=true
     dotnet build APAP-NEXT.slnx -c Release --no-restore -warnaserror -p:SelfContained=true -p:DebugType=None
     dotnet run -c Release --project tests --no-build -p:SelfContained=true
+    dotnet run -c Release --project tools/DiscoveryCheck --no-build -p:SelfContained=true -- --self-test
     if ($CheckOnly) { return }
 
     $name = "APAP-NEXT-$version-win-x64"

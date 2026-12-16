@@ -98,14 +98,24 @@ internal sealed class MiniSearch : IDisposable
         (Point best, double peak, double runner) = nearby is { } prior
             ? Around(patch, prior, wide ? 250 : 70)
             : Global(patch, token);
-        if (peak < .40) return null;
-        bool ambiguous = peak - runner < .12;
-        if (ambiguous) return new MiniFix(null, peak, runner, true);
         WorldPoint position = new((best.X + Half) * metersX, (best.Y + Half) * metersY);
+        // Masked correlation is costly. Only recheck a unique weak peak near a known position,
+        // never use it to guess a global location or choose between two plausible peaks.
+        if (peak is >= .24 and < .40 && peak - runner >= .14 && nearby is { } origin &&
+            position.DistanceTo(origin) <= 12)
+        {
+            var (local, strength, alternative) = Around(patch, origin, 18, masked: true);
+            var delta = local - best;
+            if (double.IsFinite(strength) && strength is >= .50 and <= 1.001 &&
+                strength - alternative >= .16 && delta.DotProduct(delta) <= 4)
+                return new MiniFix(position, strength, alternative, false);
+        }
+        if (peak < .40) return null;
+        if (peak - runner < .12) return new MiniFix(null, peak, runner, true);
         return new MiniFix(position, peak, runner, false);
     }
 
-    private (Point Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM)
+    private (Point Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM, bool masked = false)
     {
         int x = (int)Math.Round(center.X / metersX), y = (int)Math.Round(center.Y / metersY);
         int rx = (int)Math.Ceiling(radiusM / metersX) + Half;
@@ -114,7 +124,17 @@ internal sealed class MiniSearch : IDisposable
         if (bounds.Width < Tile || bounds.Height < Tile) return default;
         using var field = new Mat(terrain, bounds);
         using var scores = new Mat();
-        Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed);
+        if (masked)
+        {
+            // TerrainPatch fills the compass, icons and outer ring with neutral grey. Exclude these
+            // and other textureless pixels from both the numerator and the normalisation.
+            using var visible = new Mat();
+            Cv2.InRange(patch, Scalar.All(128), Scalar.All(128), visible);
+            Cv2.BitwiseNot(visible, visible);
+            if (Cv2.CountNonZero(visible) < 1800) return default;
+            Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed, visible);
+        }
+        else Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed);
         Cv2.MinMaxLoc(scores, out _, out double peak, out _, out Point best);
         Cv2.Circle(scores, best, 15, Scalar.All(-1), -1);
         Cv2.MinMaxLoc(scores, out _, out double runner);

@@ -17,6 +17,15 @@ public sealed class GroundTravel
     private int _continuity;
     private long _noPromptAt;
     private long _lastInteract;
+    private long _launchedAt;
+    private long? _atOriginSince;
+    private bool _reviewing;
+    private readonly PatrolRotation _rotation;
+    private long _missingFlightAt;
+    private readonly VerticalMotion _vertical = new();
+    private bool _finishAfterVertical;
+    private bool _arrived;
+    private bool _lastPoint;
     private int _interactions;
     private int _reanchors;
     private double _best;
@@ -27,14 +36,17 @@ public sealed class GroundTravel
     public GroundTravel(GameSession game, AtlasInfo atlas, Route route)
     {
         _game = game;
+        _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
         _movement = new Movement(game.Settings, new GroundPlanner(atlas, route));
         _anchors = route.Points.Where(p => p.Teleport.HasValue).Select(p => p.Teleport!.Value).Distinct().ToArray();
     }
 
-    public void Target(Waypoint point, WorldPoint? lastMeasured, bool continuous, bool canContinue)
+    public void Target(Waypoint point, WorldPoint? lastMeasured, bool continuous, bool canContinue, bool lastPoint = false)
     {
         _target = point;
+        _lastPoint = lastPoint;
+        _arrived = _finishAfterVertical = false;
         _used.Clear();
         _reanchors = 0;
         _best = double.PositiveInfinity;
@@ -42,18 +54,29 @@ public sealed class GroundTravel
         _canContinue = canContinue;
         _movement.Reset(newTarget: true, keepMotion: carry);
         _interactions = 0;
+        _atOriginSince = null;
+        _reviewing = false;
+        _launchedAt = _missingFlightAt = 0;
         _lastInteract = _noPromptAt = 0;
         _atDestination = false;
         _wasControlling = carry;
-        if (!continuous || point.Teleport != null) _position.Reset(point.Teleport, lastMeasured);
+        if (!continuous || point.Teleport != null)
+        {
+            _game.Scanner?.Reset();
+            _position.Reset(point.Teleport, lastMeasured);
+        }
         if (point.Teleport is { } a) _used.Add(a);
         _continuity = _game.Discontinuity;
     }
 
     public void Reobserve()
     {
+        _game.Scanner?.Reset();
         _movement.Reset();
-        _position.Reset(null);
+        _position.Reset(_wasControlling ? null : _target?.Teleport);
+        _reviewing = false;
+        _atOriginSince = null;
+        _vertical.Interrupt();
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
         _continuity = _game.Discontinuity;
@@ -63,7 +86,8 @@ public sealed class GroundTravel
     {
         var target = _target!;
         var scene = await _game.ObserveAsync(frame, run, token, acceptTeleport: _position.AwaitingDetail,
-            lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, seekMap: _position.InMap)
+            lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact, seekMap: _position.InMap,
+            inTransit: _position.InTransit(run.NowMs))
             .ConfigureAwait(false);
         if (_game.Discontinuity != _continuity)
         {
@@ -71,6 +95,10 @@ public sealed class GroundTravel
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
         }
+        if (scene is { Page: "ap.world", Overlay: null } && _rotation.Settling(run.NowMs) &&
+            (!scene.Flying || _vertical.Pending)) return Arrival.Approaching;
+        if (scene == null || frame == null || !scene.Flying || scene.Page != "ap.world")
+            _vertical.Interrupt();
         if (scene == null || frame == null) return Arrival.Approaching;
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
@@ -84,28 +112,108 @@ public sealed class GroundTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        var state = _position.Observe(frame, scene, run, token);
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
         if (!_game.IsCurrent(frame)) return Arrival.Approaching;
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
+            _vertical.Interrupt();
             if (_position.Failures >= 2 || _position.InMap)
+            {
+                if (_reviewing) _game.Scanner?.Reset();
+                _reviewing = false;
                 _movement.Halt(run, scene.Page == "ap.world");
+            }
             return Arrival.Approaching;
         }
         _wasControlling = true;
         var here = _position.Position;
+        if (!_rotation.LightEffect(frame.CapturedMs) && _game.Scanner?.Scan(frame, scene, here, run) == true)
+        {
+            // Brake once. Releasing again on each frame could cut the reverse tap short.
+            if (!_reviewing)
+            {
+                _vertical.Interrupt();
+                _movement.Halt(run, true, releaseAll: true);
+                _reviewing = true;
+            }
+            run.Status("discovery.review");
+            return Arrival.Approaching;
+        }
+        if (_reviewing)
+        {
+            _reviewing = false;
+            _movement.Reset();
+        }
         double remaining = here.DistanceTo(target.Position);
+        if ((_vertical.Pending || target.Travel == Travel.Air || _arrived && target.Kind == WaypointKind.Takeoff)
+            && !scene.Flying)
+        {
+            _movement.Halt(run, true);
+            if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;
+            run.Status("nav.checkFlight");
+            return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Arrival.Skip;
+        }
+        _missingFlightAt = 0;
+        if (_vertical.Pending)
+        {
+            int ms = _vertical.Pulse(run.NowMs);
+            if (ms > 0)
+            {
+                run.Send(new(InputKind.Hold, _game.Settings.Bindings[_vertical.Ascending ? "jump" : "descend"], ms));
+                run.Status(_vertical.Ascending ? "nav.ascend" : "nav.descend");
+                if (_arrived || _finishAfterVertical) return Arrival.Approaching;
+            }
+        }
+        if (_finishAfterVertical) return Arrival.Confirmed;
+        if (_arrived) return FinishFlight(target, run);
+
+        if (target.Kind == WaypointKind.Takeoff)
+        {
+            if (remaining > target.Radius)
+            {
+                run.Log.Add("nav.originFar");
+                return Arrival.Skip;
+            }
+            if (scene.Flying)
+            {
+                run.Status("nav.flying");
+                return FinishFlight(target, run);
+            }
+            if (_launchedAt != 0)
+                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Arrival.Skip;
+            _atOriginSince ??= run.NowMs;
+            // The mounted and flight indicators can lag the first world frame after teleportation.
+            long stable = run.NowMs - _atOriginSince.Value;
+            if (stable < 450 || scene.Mounted && stable < 1800)
+            {
+                run.Status("nav.checkFlight");
+                return Arrival.Approaching;
+            }
+            if (scene.Mounted) return Arrival.Skip;
+            run.Status("nav.takeoff");
+            _launchedAt = run.NowMs;
+            for (int press = 0; press < 3; press++)
+            {
+                if (press != 0) await Task.Delay(180, token).ConfigureAwait(false);
+                if (!_game.IsCurrent(frame) || !_game.Foreground) return Arrival.Approaching;
+                _game.Key(run, scene, "jump", 650);
+            }
+            return Arrival.Approaching;
+        }
         if (remaining + 2 < _best)
         {
             if (double.IsFinite(_best)) _reanchors = 0;
             _best = remaining;
         }
         var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token);
+        if (result == DriveResult.Moving && _game.Foreground && _game.IsCurrent(frame))
+            _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs), _vertical.Pending);
         switch (result)
         {
             case DriveResult.Arrived:
                 _atDestination = true;
+                if (target.Travel == Travel.Air) return FinishFlight(target, run);
                 if (target.Kind != WaypointKind.Interact) return Arrival.Confirmed;
                 return Interact(scene, run);
             case DriveResult.NoPath:
@@ -118,6 +226,25 @@ public sealed class GroundTravel
                 _atDestination = false;
                 return Arrival.Approaching;
         }
+    }
+
+    private Arrival FinishFlight(Waypoint point, RunContext run)
+    {
+        // A previous smooth action may outlast a short segment. Never overlap opposite inputs.
+        if (_vertical.Pending)
+        {
+            if (point.AltitudeSeconds == 0 && !_lastPoint && point.Kind == WaypointKind.Pass)
+                return Arrival.Confirmed;
+            _movement.Halt(run, true);
+            _arrived = true;
+            return Arrival.Approaching;
+        }
+        if (point.AltitudeSeconds == 0) return Arrival.Confirmed;
+        _vertical.Start(point.AltitudeSeconds);
+        if (point.AltitudeMode == AltitudeMode.Smooth && !_lastPoint) return Arrival.Confirmed;
+        _movement.Halt(run, true);
+        _finishAfterVertical = true;
+        return Arrival.Approaching;
     }
 
     private Arrival Interact(Scene scene, RunContext run)
@@ -141,7 +268,8 @@ public sealed class GroundTravel
     {
         _movement.Halt(run, false);
         run.Log.Add(reason);
-        if (_reanchors >= 2) return Arrival.Skip;
+        if (_target is { Kind: WaypointKind.Takeoff } or { Travel: Travel.Air } || _reanchors >= 2)
+            return Arrival.Skip;
         _reanchors++;
         var nearest = _anchors.Where(p => !_used.Contains(p))
             .OrderBy(p => p.DistanceTo(_target!.Position)).Select(p => (WorldPoint?)p).FirstOrDefault();

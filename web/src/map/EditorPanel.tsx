@@ -117,7 +117,21 @@ function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         <span className="height-source">{t(wp.height == null ? 'editor.unknownHeight' : 'editor.estimatedHeight')}</span>
       </div>
     </div>
-    {(wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
+    {route.flight ? <>
+      {!!wp.interaction && <small>{wp.interaction}</small>}
+      <div className="two">
+        <Field label={t('editor.seconds')} help={t('editor.direction')}>
+          <Numeric value={wp.altitudeSeconds ?? 0} {...waypointLimits.altitudeSeconds}
+            onChange={altitudeSeconds => patch({ altitudeSeconds }, 'altitudeSeconds')} />
+        </Field>
+        <Field label={t('editor.altitudeMode')}>
+          <select value={wp.altitudeMode ?? 'stop'} onChange={e => patch({ altitudeMode: e.target.value as Waypoint['altitudeMode'] })}>
+            <option value="stop">{t('editor.stopAltitude')}</option>
+            <option value="smooth">{t('editor.smoothAltitude')}</option>
+          </select>
+        </Field>
+      </div>
+    </> : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
     <div className="stack compact-stack">
       <div className="caption">
         <span className="label">{t('editor.teleportLabel')}</span>
@@ -169,7 +183,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
       <select disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}
         onChange={e => ed.selectRoute(e.target.value)}>
         <option value="" disabled>{t('editor.new')}</option>
-        {home?.routes.map(summary => <option key={summary.id} value={summary.id}>
+        {home?.routes.filter(summary => summary.mapId === home.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
           {summary.name} · {t('task.' + summary.source)}
         </option>)}
       </select>

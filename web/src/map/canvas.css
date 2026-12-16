@@ -1,4 +1,5 @@
 .canvas {
+  container-type: inline-size;
   --mesh: #7b96882c;
   --earth: #e3eee8;
   --spacing: 62px;
@@ -89,12 +90,60 @@
 .map-symbol .handle { width: 12px; height: 12px; background: #fff; border: 2px solid #aa8158; border-radius: 3px; }
 .map-symbol .handle.fences { border-color: #d35945; }
 .tele-pin, .measured-pin, .goal-pin, .history-point { width: 17px; height: 17px; background: #1389e4; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 2px 6px #092a2455; }
-.tele-pin { transform: rotate(45deg); border-radius: 5px; background: #219eab; }
+.tele-pin {
+  width: 15px; height: 15px; background: #3d8fe0; border-radius: 4px; transform: rotate(45deg);
+  box-shadow: 0 0 0 2px #78c8ff, 0 0 0 3px #0a1425, 2px 2px 5px #10152066;
+}
 .goal-pin { width: 35px; height: 35px; border: 3px solid #f1982e; background: transparent; }
 .history-point { background: #6268da; box-shadow: 0 0 0 10px #6268da42; }
-.measured-pin { position: relative; }
-.measured-heading, .measured-fov { position: absolute; top: -10px; left: -10px; width: 33px; height: 33px; background: #1389e4; clip-path: polygon(50% 0, 35% 22%, 65% 22%); }
-.measured-fov { width: 108px; height: 108px; left: -47px; top: -47px; clip-path: polygon(50% 50%, 3% 0, 97% 0); background: radial-gradient(#1389e489, #1389e400 67%); }
+.measured-pin {
+  position: relative; width: 28px; height: 28px; border: 0; background: #f59e0b38; box-shadow: 0 0 0 3px #f59e0b25;
+}
+.measured-pin.stationary::after {
+  content: ''; position: absolute; inset: 8px; border-radius: 50%; background: #f59e0b; border: 1.5px solid #101720;
+}
+.measured-heading, .measured-heading::after {
+  position: absolute; inset: 2px; background: #0b1018; clip-path: polygon(50% 0,87% 96%,50% 73%,13% 96%);
+}
+.measured-heading::after { content: ''; inset: 4px 3px 3px; background: #f59e0b; }
+.measured-fov {
+  position: absolute; inset: -40px; z-index: -1; clip-path: polygon(50% 50%, 3% 0, 97% 0);
+  background: radial-gradient(#f59e0b7a, #f59e0b00 67%);
+}
+.discovery-icon { width: 18px; height: 18px; object-fit: contain; flex: none; }
+.discovery-filters {
+  display: flex; left: var(--space); top: calc(var(--space) + 45px); position: absolute;
+  z-index: 1; align-items: center; padding: 3px; gap: 3px;
+}
+.discovery-filters button {
+  display: flex; align-items: center; padding: 5px 7px; gap: 4px; border-radius: 7px; font-size: 12px; color: var(--dim);
+}
+.discovery-filters button:hover { background: var(--hover); }
+@container (max-width: 625px) {
+  .discovery-filters button span { display: none; }
+}
+@container (min-width: 414px) and (max-width: 625px) {
+  .discovery-filters { top: var(--space); left: calc(var(--space) + 148px); height: 38px; }
+}
+.discovery-filters .special[aria-pressed=true] { color: #8055d2; background: #8b5cf617; }
+.discovery-filters .egg[aria-pressed=true] { color: #ab6808; background: #f2a1221f; }
+[data-theme=dark] .discovery-filters .special[aria-pressed=true] { color: #cbb1ff; }
+[data-theme=dark] .discovery-filters .egg[aria-pressed=true] { color: #ffd164; }
+.discovery-filters button[aria-pressed=false] { text-decoration: line-through; }
+.map-symbol .discovery-pin {
+  display: grid; place-items: center; position: relative; width: 100%; height: 100%;
+  border-radius: 50%; border: 2px solid #fb923c; background: #fed7aa; color: #823210;
+  box-shadow: 0 2px 6px #0005; font-weight: 800; transition: transform 150ms, box-shadow 150ms;
+}
+.discovery-pin:not(.illustrated)::before { content: '!'; }
+.discovery-pin.egg:not(.illustrated)::before { content: '◇'; }
+.discovery-pin img { display: none; pointer-events: none; object-fit: contain; max-width: none; }
+.discovery-pin.illustrated img { display: block; width: 22px; height: 22px; }
+.discovery-pin.illustrated.egg img { width: 18px; height: 18px; }
+.map-symbol .discovery-pin.manual { border-color: white; background: #308bc7; }
+.discovery-pin.manual:not(.illustrated)::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: white; }
+.map-symbol:hover .discovery-pin { transform: scale(1.1); }
+.map-symbol .discovery-pin.focused { box-shadow: 0 0 0 2px #fff, 0 0 0 5px #ef7e1c, 0 3px 9px 6px #151c3170; }
 @media (max-width: 1150px) {
   .atlas-empty { padding: 20px 15px; }
   .edit-tools { gap: 0; }

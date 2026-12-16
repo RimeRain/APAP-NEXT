@@ -44,8 +44,9 @@ internal sealed partial class Workbench
                     }
                     try
                     {
-                        var atlas = _library.Atlas;
-                        var route = Body<Route>(body.GetProperty("route")).Checked(atlas, editing: true);
+                        var input = Body<Route>(body.GetProperty("route"));
+                        var atlas = _library.AssetsFor(input.MapId).Atlas;
+                        var route = input.Checked(atlas, editing: true);
                         return new GroundPlanner(atlas, route).Plan(route, local.Token);
                     }
                     finally
@@ -71,7 +72,7 @@ internal sealed partial class Workbench
             string Ver() => ReadString(body, "version");
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
-            if (_engine.Active && command is "chooseMap" or "calibrate" or "install" or "activate" or "rollback"
+            if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings") throw new DataError("settings.running");
 
             switch (command)
@@ -79,7 +80,7 @@ internal sealed partial class Workbench
                 case "init":
                     return new
                     {
-                        Settings = _settings, _library.Atlas, Routes = _library.Routes(),
+                        Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins = new[] { Patrol.Spec, Rewards.Spec }, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
@@ -89,6 +90,9 @@ internal sealed partial class Workbench
                     if (!string.IsNullOrWhiteSpace(next.GameExe) && next.GameExe != _settings.GameExe && next.GameExe != _chosenExe)
                         throw new DataError("settings.exe");
                     return SaveSettings(next);
+                case "selectMap":
+                    _library.SelectMap(Id());
+                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes() };
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
                 case "routes": return _library.Routes();
@@ -115,9 +119,11 @@ internal sealed partial class Workbench
                     return Snapshot(false);
                 case "mark":
                     var position = Body<WorldPoint>(body.GetProperty("position"));
-                    if (!_library.Atlas.Contains(position)) throw new DataError("route.bounds");
+                    var markAtlas = body.TryGetProperty("mapId", out var map) && map.ValueKind == JsonValueKind.String
+                        ? _library.AssetsFor(map.GetString()!).Atlas : _library.Atlas;
+                    if (!markAtlas.Contains(position)) throw new DataError("route.bounds");
                     string note = ReadString(body, "detail").Trim();
-                    return _journal.Mark("discovery.manual", position, _library.Atlas.Id, "local",
+                    return _journal.Mark("discovery.manual", position, markAtlas.Id, "local",
                         note[..Math.Min(note.Length, 512)]);
                 case "diagnostics":
                     if (file != null)

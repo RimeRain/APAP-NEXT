@@ -1,0 +1,61 @@
+.discoveries { height: 100%; display: flex; min-height: 0; }
+.findings-map { flex: 1; --space: 12px; }
+.findings-map .float, .findings-map .segments {
+  background: var(--float); box-shadow: var(--shadow), 0 4px 15px #061d2f18; border-radius: 20px;
+}
+.findings-toolbar, .findings-filters { display: flex; align-items: center; gap: 8px; position: absolute; left: 12px; }
+.findings-toolbar { top: 12px; right: 12px; z-index: 4; pointer-events: none; }
+.findings-toolbar > :not(.fill) { pointer-events: auto; }
+.findings-filters { top: 58px; z-index: 2; flex-wrap: wrap; right: 12px; pointer-events: none; }
+.findings-filters > * { pointer-events: auto; }
+.findings-toolbar .icon-button.float, .findings-filters .icon-button.float { width: 37px; height: 37px; }
+.findings-toolbar .layer-toggle, .finding-search, .findings-atlas {
+  display: flex; align-items: center; gap: 5px; padding-inline: 12px; height: 37px; font-size: 13px;
+}
+.findings-toolbar .layer-toggle[aria-expanded=true] { color: var(--green-text); background: var(--active); }
+.findings-atlas { color: var(--green-text); padding-right: 9px; }
+.findings-atlas select, .finding-search input:not([type=checkbox],[type=radio]) {
+  border: 0; min-height: 25px; width: auto; color: var(--ink); font-size: 13px; padding: 0 3px; background: transparent;
+}
+.findings-atlas select { font-weight: 600; }
+.finding-search { padding-right: 3px; gap: 0; }
+.finding-search input:not([type=checkbox],[type=radio]) { width: 145px; }
+.findings-toolbar .layer-menu { border-radius: 16px; }
+.findings-filters .segments { width: auto; height: 37px; padding: 3px; }
+.findings-filters .segments button { min-height: 0; height: 100%; padding-inline: 14px; border-radius: 16px; flex: none; }
+.findings-filters .segments button[aria-pressed=true] { background: var(--accent); color: white; box-shadow: none; }
+.finding-chips { display: flex; align-items: center; height: 37px; padding: 3px; gap: 3px; }
+.finding-chips button { display: flex; align-items: center; gap: 5px; height: 100%; padding-inline: 10px; border-radius: 16px; font-size: 12px; }
+.finding-chips button b { color: var(--green-text); }
+.finding-chips button[aria-pressed=true] { background: var(--wash); }
+.finding-chips button[aria-pressed=false] { opacity: .55; text-decoration: line-through; }
+.finding-chips button:hover { background: var(--hover); }
+.findings-map .map-controls { padding: 3px; gap: 3px; }
+.findings-map .map-controls button { border-radius: 50%; }
+.findings-map .map-info > span { min-height: 29px; display: grid; place-items: center; border-radius: 20px; box-shadow: var(--shadow); }
+.findings-map .map-info .map-coords { min-width: 120px; font: 12px Consolas, monospace; }
+.findings-empty, .findings-warning { position: absolute; padding: 8px 16px; font-size: 12px; z-index: 1; }
+.findings-empty { left: 50%; transform: translateX(-50%); bottom: 51px; text-align: center; pointer-events: none; }
+.findings-warning { left: 12px; top: 106px; color: var(--amber); }
+.findings-panel { width: clamp(280px, 26vw, 388px); overflow: auto; background: var(--panel); border-left: 1px solid var(--stroke); }
+.findings-panel > .caption { padding: 12px 16px; border-bottom: 1px solid var(--stroke); }
+.finding-detail { padding: 20px; display: grid; gap: 12px; }
+.finding-detail p { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.8; }
+.finding-kind, .finding-position, .finding-step { display: flex; align-items: center; gap: 8px; }
+.finding-kind > .discovery-icon { width: 30px; height: 30px; }
+.finding-position { padding: 5px 7px 5px 12px; background: var(--wash); border-radius: 12px; gap: 1px; }
+.finding-position b { flex: 1; font: 14px Consolas, monospace; }
+.finding-step { justify-content: center; padding: 12px; border-top: 1px solid var(--stroke); color: var(--sub); font-size: 13px; }
+@container (min-width: 1130px) {
+  .findings-filters { top: 12px; left: 365px; right: 190px; }
+}
+@container (max-width: 590px) {
+  .finding-chips button span { display: none; }
+  .finding-chips button { padding-inline: 8px; }
+  .finding-search input:not([type=checkbox],[type=radio]) { width: 90px; }
+  .findings-toolbar, .findings-filters { gap: 5px; }
+}
+@container (max-width: 475px) {
+  .finding-search { position: absolute; top: 89px; }
+  .findings-warning { top: 145px; }
+}

@@ -8,6 +8,8 @@ export type Waypoint = Point & {
   interaction: string
   teleport?: Point | null
   height?: number | null
+  altitudeSeconds?: number
+  altitudeMode?: 'stop' | 'smooth'
 }
 export type Route = {
   id: string
@@ -20,10 +22,15 @@ export type Route = {
   fences: Point[][]
   roads: Point[][]
   loop: boolean
+  flight?: boolean
+  previewOnly?: boolean
 }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision'> & {
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
+  flight: boolean
+  previewOnly: boolean
+  manualStart: boolean
 }
 export type Atlas = {
   id: string
@@ -59,6 +66,12 @@ export type Settings = {
   miniPixelsPerMeter: number
   moveMetersPerSecond: number
   showPreview: boolean
+  autoElevate: boolean
+  routeRetries: number
+  reviewMeters: number
+  switchParty: boolean
+  switchSeconds: number
+  partyKeys: string
 }
 export type Job = {
   plugin: 'patrol' | 'rewards'
@@ -69,6 +82,7 @@ export type Job = {
 }
 export type Plugin = { id: string; nameKey: string; version: string }
 export type Snapshot = {
+  mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
   plugin: string
@@ -111,6 +125,8 @@ export type Home = {
   cycles: Cycles
   settings: Settings
   atlas: Atlas
+  atlases: Atlas[]
+  preferredRoute?: string
   routes: Summary[]
   plugins: Plugin[]
   snapshot: Snapshot
@@ -126,6 +142,8 @@ export type WindowItem = {
 }
 export type HistoryRow = {
   id: number
+  routeId?: string
+  mapId?: string
   time: string
   plugin: string
   routeName: string
@@ -173,6 +191,7 @@ export type Commands = {
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
   chooseMap: [Calibration, Atlas | null]
+  selectMap: [ById, Pick<Home, 'atlas' | 'atlases' | 'routes' | 'preferredRoute'>]
   calibrate: [Calibration, Atlas]
   routes: [void, Summary[]]
   route: [ById, Route]
@@ -190,7 +209,7 @@ export type Commands = {
   history: [PageQuery, PageResult<HistoryRow>]
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number }, TrackPage]
-  mark: [{ position: Point; detail: string }, Discovery]
+  mark: [{ position: Point; detail: string; mapId: string }, Discovery]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   install: [ById, Work[]]

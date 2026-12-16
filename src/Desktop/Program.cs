@@ -16,6 +16,7 @@ internal static class Program
         string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "APAP-NEXT");
         int index = Array.IndexOf(args, "--data");
         if (index >= 0 && index + 1 < args.Length) data = Path.GetFullPath(args[index + 1]);
+        if (Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
         using var single = new Mutex(true, @"Local\ApapNext.Workbench", out bool first);
         try
         {

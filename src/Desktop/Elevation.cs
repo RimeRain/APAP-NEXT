@@ -1,0 +1,48 @@
+using Apap.Games.AzurPromilia;
+using Apap.Windows;
+using System.ComponentModel;
+using System.Diagnostics;
+
+namespace Apap.Desktop;
+
+internal static class Elevation
+{
+    internal static bool RelaunchIfNeeded(string root, bool explicitRoot)
+    {
+        if (Environment.ProcessPath is not { } exe ||
+            !string.Equals(Path.GetFileName(exe), "APAP-NEXT.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        string file = Path.Combine(root, "settings.json");
+        Settings settings;
+        try
+        {
+            settings = File.Exists(file) ? JsonFile.Read<Settings>(file).Normalize() : Settings.Defaults();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or DataError or JsonException)
+        {
+            // Let the workbench report an unreadable profile in its normal diagnostics.
+            return false;
+        }
+        if (!settings.AutoElevate || !GameDevice.RequiresElevation(settings.Device)) return false;
+        var launch = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = true,
+            Verb = "runas"
+        };
+        if (explicitRoot)
+        {
+            launch.ArgumentList.Add("--data");
+            launch.ArgumentList.Add(root);
+        }
+        try
+        {
+            using var elevated = Process.Start(launch);
+            return elevated != null;
+        }
+        catch (Win32Exception)
+        {
+            // Consent was declined or unavailable. Editing and history remain available.
+            return false;
+        }
+    }
+}

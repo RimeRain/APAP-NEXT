@@ -4,10 +4,12 @@ import type { Atlas, Plan, Point, Route } from '../model'
 import { useSnapshot } from '../bridge'
 import { t } from '../text'
 import type { Highlight } from '../workspace'
+import { routeColor } from './usePatrol'
 import { validWaypoint, type Editor } from './useEditor'
 
 export const defaults = {
   image: true, path: true, features: true, points: true,
+  egg: true, special: true, manual: true, otherRoutes: true,
   measured: true, prediction: true, rejoin: true, target: true, history: true,
 }
 export type Layers = typeof defaults
@@ -24,10 +26,13 @@ export function fitPoints(map: L.Map, ...batches: Point[][]) {
   for (const points of batches) for (const point of points) {
     if (Number.isFinite(point.x) && Number.isFinite(point.y)) bounds.extend(latLng(point))
   }
-  if (bounds.isValid()) map.fitBounds(bounds, { padding: [50, 80], maxZoom: 3, animate: false })
+  // 上方的图层筛选、右侧缩放按钮与底部编辑栏都占用画布空间。
+  if (bounds.isValid()) map.fitBounds(bounds, {
+    paddingTopLeft: [42, 116], paddingBottomRight: [82, 118], maxZoom: 3, animate: false,
+  })
 }
 
-function useGroup(map: L.Map) {
+export function useGroup(map: L.Map) {
   const group = useMemo(() => L.layerGroup(), [map])
   useEffect(() => {
     group.addTo(map)
@@ -46,9 +51,9 @@ function symbol(className: string, label = '') {
   node.textContent = label
   return node
 }
-function pin(group: L.LayerGroup, point: Point, glyph: HTMLElement, title: string, options: L.MarkerOptions = {}) {
+export function pin(group: L.LayerGroup, point: Point, glyph: HTMLElement, title: string, options: L.MarkerOptions = {}, diameter = 24) {
   const icon = L.divIcon({
-    className: 'map-symbol', html: glyph, iconSize: [24, 24], iconAnchor: [12, 12],
+    className: 'map-symbol', html: glyph, iconSize: [diameter, diameter], iconAnchor: [diameter / 2, diameter / 2],
   })
   const interactive = !!options.draggable
   return L.marker(latLng(point), { icon, title, keyboard: interactive, interactive, ...options }).addTo(group)
@@ -67,7 +72,6 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
   const paths = useGroup(map)
   const markers = useGroup(map)
   const feature = useGroup(map)
-  const history = useGroup(map)
   const sketch = ed?.sketch
   const active = ed?.index
   const visibleLayer = ed?.visibleLayer
@@ -85,12 +89,12 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
           if (a && b) line(paths, [a, b], colors.gap, 3, '4 8')
         } else {
           line(paths, leg.path, '#ffffffc8', 6)
-          line(paths, leg.path, leg.travel === 'air' ? colors.air : colors.path, 3.5)
+          line(paths, leg.path, draftMode ? leg.travel === 'air' ? colors.air : colors.path : routeColor(route.id), 3.5)
         }
       }
     }
     return () => { paths.clearLayers() }
-  }, [route, plan, paths, layers.path, visibleLayer])
+  }, [route, plan, paths, layers.path, visibleLayer, draftMode])
 
   useEffect(() => {
     if (!route || (!layers.points && !draftMode)) return
@@ -157,12 +161,6 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
     return () => { feature.clearLayers() }
   }, [feature, layers.features, route, draftMode, sketch, atlas, edits])
 
-  useEffect(() => {
-    if (!focus || !layers.history || !('discovery' in focus)) return
-    pin(history, focus.discovery.position, symbol('history-point'), t('history.mark'))
-    return () => { history.clearLayers() }
-  }, [focus, history, layers.history])
-
   if (!focus || !layers.history || !('track' in focus)) return null
   // 从最近一页向前追加，页内按时间正序。每页只补到下一页首点的连线。
   return <>{focus.track.map((page, i) =>
@@ -210,7 +208,7 @@ export function LiveDrawing({ map, layers, follow }: {
       pin(overlay, { x: tx, y: ty }, symbol('goal-pin'), t('map.goal'), { zIndexOffset: 1200, interactive: false })
     }
     if (x != null && y != null) {
-      const cursor = symbol('measured-pin')
+      const cursor = symbol('measured-pin' + (heading == null ? ' stationary' : ''))
       if (heading != null) {
         const arrow = symbol('measured-heading')
         arrow.style.transform = 'rotate(' + heading + 'deg)'

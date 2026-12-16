@@ -12,11 +12,13 @@ public sealed record AtlasInfo(
 
 public enum WaypointKind { Stop, Pass, Interact, Takeoff, Land }
 public enum Travel { Ground, Air }
+public enum AltitudeMode { Stop, Smooth }
 public enum RouteSource { Local, Builtin, Workshop }
 
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
-    WorldPoint? Teleport = null, double? Height = null)
+    WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
+    AltitudeMode AltitudeMode = AltitudeMode.Stop)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -24,11 +26,19 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
 
 public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
-    WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null)
+    WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
+    bool Flight = false, bool PreviewOnly = false)
 {
     public static bool GroundLeg(Waypoint? from, Waypoint to, int layer) =>
         to.Layer == layer && to.Travel == Travel.Ground && to.Kind is not (WaypointKind.Takeoff or WaypointKind.Land)
         && (from == null || from.Layer == layer && from.Kind != WaypointKind.Takeoff && from.Travel == Travel.Ground);
+
+    // A supervised flight starts at a measured origin. Timed vertical inputs must be explicit.
+    public static bool LevelFlightLeg(Waypoint? from, Waypoint to, int layer) =>
+        to.Layer == layer && to.Height is null &&
+        (to.Kind == WaypointKind.Takeoff && to.Travel == Travel.Ground && from is null ||
+         to.Kind is WaypointKind.Pass or WaypointKind.Stop && to.Travel == Travel.Air && to.Teleport is null &&
+         from != null && from.Layer == layer && (from.Kind == WaypointKind.Takeoff || from.Travel == Travel.Air));
 
     public bool CanContinueMoving(int index)
     {
@@ -36,7 +46,9 @@ public sealed record Route(
         var here = Points[index];
         var next = Points[(index + 1) % Points.Length];
         if (here.Kind != WaypointKind.Pass || here.Teleport != null || next.Teleport != null ||
-            !GroundLeg(here, next, Points[0].Layer)) return false;
+            (here.AltitudeSeconds != 0 && here.AltitudeMode == AltitudeMode.Stop) ||
+            !(GroundLeg(here, next, Points[0].Layer) ||
+              Flight && LevelFlightLeg(here, next, Points[0].Layer))) return false;
         var incoming = Geometry.Bearing(Points[index - 1].Position, here.Position);
         var outgoing = Geometry.Bearing(here.Position, next.Position);
         return Math.Abs(Geometry.Turn(incoming, outgoing)) <= 32;
@@ -56,6 +68,10 @@ public sealed record Route(
             if (point == null || !atlas.Contains(point.Position) ||
                 (point.Teleport is { } anchor && !atlas.Contains(anchor)))
                 throw new DataError("route.bounds");
+            if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > 30 ||
+                (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
+            if (!editing && Flight && (Loop || !LevelFlightLeg(i > 0 ? points[i-1] : null, point, Points[0].Layer)))
+                throw new DataError("route.flight");
             points[i] = point with
             {
                 Radius = Math.Clamp(point.Radius, .5, 60),
@@ -80,6 +96,6 @@ public sealed record Route(
 }
 
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
-    int PointCount, string MapVersion, string MapId);
+    int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart);
 public sealed record Leg(int From, int To, WorldPoint[] Path, bool Gap, int Layer, Travel Travel);
 public sealed record RoutePlan(Leg[] Legs, double Distance);

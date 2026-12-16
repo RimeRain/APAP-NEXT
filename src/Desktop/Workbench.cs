@@ -26,7 +26,14 @@ internal sealed partial class Workbench : IAsyncDisposable
     private bool _deviceBound;
     private bool _closed;
 
-    public string? AtlasPath => _library.MapPath;
+    public string? AtlasPath(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return _library.MapPath;
+        if (!GameLibrary.Supported(id)) return null;
+        try { return _library.AssetsFor(id).MapPath; }
+        catch (Exception e) when (e is JsonException or DataError or IOException) { return null; }
+    }
+    private volatile Dictionary<string, string> _runMaps = [];
     public string Root => _root;
 
     public Workbench(string root, string content, Func<string, string> text)
@@ -113,7 +120,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
         return new
         {
-            state.RunId, state.State, state.Plugin, state.RouteId,
+            state.RunId, state.State, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             RouteName = state.Plugin == Rewards.Spec.Id ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
@@ -159,8 +166,10 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void Start(Job[] jobs, int intent)
     {
         var settings = _settings;
+        if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
+        var byMap = new Dictionary<string, GameAssets>();
         var blocked = new Dictionary<string, DataError>();
         if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
         foreach (var job in jobs)
@@ -169,8 +178,12 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (job.Plugin != Patrol.Spec.Id) continue;
             try
             {
-                if (assets.MapPath == null) throw new DataError("atlas.required");
-                var route = _library.Get(job.RouteId).Checked(assets.Atlas);
+                var stored = _library.Get(job.RouteId);
+                if (!byMap.TryGetValue(stored.MapId, out var atlas))
+                    byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
+                if (atlas.MapPath == null) throw new DataError("atlas.required");
+                var route = stored.Checked(atlas.Atlas);
+                if (route.PreviewOnly) throw new DataError("route.previewOnly");
                 routes[route.Id] = route;
             }
             catch (DataError error) { blocked[job.RouteId] = error; }
@@ -180,11 +193,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             bool patrol = job.Plugin == Patrol.Spec.Id;
             if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
-            var session = new GameSession(settings, assets, GameDevice.ReadTextAsync,
+            var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
+            var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol);
             try
             {
-                return patrol ? new Patrol(session, assets.Atlas, routes[job.RouteId], _journal, job.Resume)
+                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
+                                  levelFlight: routes[job.RouteId].Flight)
                               : new Rewards(session, job.Category);
             }
             catch { session.Dispose(); throw; }
@@ -195,6 +210,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Stop();
             _device.Configure(settings.Device);
             _deviceBound = true;
+            _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _engine.Start(jobs, Create);
         }
     }
@@ -202,7 +218,8 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static Settings ReadSettings(Settings candidate)
     {
         var normalized = candidate.Normalize();
-        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings.Values);
+        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings.Values
+            .Concat(normalized.SwitchParty ? normalized.PartyKeys.Split(',') : Array.Empty<string>()));
         return normalized;
     }
 

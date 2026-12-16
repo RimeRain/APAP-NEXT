@@ -79,7 +79,7 @@ public sealed class PageNavigation(PageGraph pages, Settings settings)
         }
         _last = path[0];
         _ineffective++;
-        int settleMs = scene.Page is "ap.map" or "ap.region" ? 550 : 250;
+        int settleMs = scene.Page is "ap.map" or "ap.region" ? 850 : 250;
         _tryUntil = run.NowMs + settleMs + 1050;
         run.Status("nav.opening");
         if (_last.Hit != null) game.Click(run, scene, _last.Hit, settleMs);

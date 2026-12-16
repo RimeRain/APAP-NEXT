@@ -34,6 +34,12 @@ const active = () => last?.state === 'paused' || last?.state === 'running'
 export function useRunningRoute() {
   return useSyncExternalStore(subscribe, () => active() ? last?.routeId ?? '' : '')
 }
+export function useRunningMap() {
+  return useSyncExternalStore(subscribe, () => active() ? last?.mapId ?? '' : '')
+}
+export function useRunId() {
+  return useSyncExternalStore(subscribe, () => last?.runId ?? 0)
+}
 export function useRouteInUse(id?: string) {
   // 只订阅运行中的执行队列，待启动的草稿仍允许用户编辑。
   return useSyncExternalStore(subscribe, () =>

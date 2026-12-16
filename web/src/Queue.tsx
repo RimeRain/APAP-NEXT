@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, FileArchive, Gift, ListOrdered, Play, Route, X } fr
 import { request, useActive, useSnapshot } from './bridge'
 import { JobBuilder, jobTitle, Progress, StateTag } from './Jobs'
 import type { Job } from './model'
-import { t } from './text'
+import { mapName, t } from './text'
 import { Blank, Caption, Dialog, IconButton, notify, useAction } from './ui'
 import { useWorkspace } from './workspace'
 
@@ -99,7 +99,7 @@ export default function Queue() {
       <p>{t('queue.exportInfo', { n: queue.length })}</p>
       {!!routes.length && <div className="stack compact-stack">
         <p>{t('queue.exportRoutes', { n: routes.length })}</p>
-        <ul className="export-routes copy">{routes.map(route => <li key={route.id}>{route.name}</li>)}</ul>
+        <ul className="export-routes copy">{routes.map(route => <li key={route.id}>{mapName(route.mapId)} · {route.name}</li>)}</ul>
       </div>}
       <p>{t('queue.exportLocal')}</p>
     </Dialog>}

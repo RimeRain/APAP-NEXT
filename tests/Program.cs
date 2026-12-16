@@ -21,8 +21,59 @@ internal static partial class Program
         TextAndPacks();
         Graph();
         MapMath();
+        Check(Geometry.InCorridor(3, 12, 2), "small bearing error inside the stop circle");
+        Check(!Geometry.InCorridor(7, 12, 2), "same angle misses at longer range");
+        Check(!Geometry.InCorridor(3, 180, 2), "braking heading is not forward");
+        Check(!Geometry.InCorridor(3, -22, 1), "left edge misses a narrow stop");
+        var takeoff = new Waypoint(0, 0, WaypointKind.Takeoff);
+        var air = new Waypoint(1, 2, Travel: Travel.Air);
+        Check(Route.LevelFlightLeg(null, takeoff, 0), "explicit first takeoff");
+        Check(!Route.GroundLeg(null, takeoff, 0), "ground patrol still skips takeoff");
+        Check(Route.LevelFlightLeg(takeoff, air, 0), "level flight after takeoff");
+        Check(!Route.LevelFlightLeg(null, air, 0), "do not begin with an airborne leg");
+        Check(!Route.LevelFlightLeg(takeoff, air with { Height = 20 }, 0), "no height inference");
+        Check(!Route.LevelFlightLeg(takeoff, air with { Layer = 2 }, 0), "cannot change floor in level flight");
+        Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
+        TimedFlight(takeoff, air);
         Routing();
+        Journal();
+        Delivery();
+        MenuToWorld();
+        PartyRotation();
+        QueueRecovery().GetAwaiter().GetResult();
         Console.WriteLine($"{_passed} checks passed");
+    }
+
+    private static void TimedFlight(Waypoint takeoff, Waypoint air)
+    {
+        var atlas = new AtlasInfo(Id: "felis");
+        var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
+            { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
+        var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
+        Check(sample.CanContinueMoving(1), "fly through an aligned smooth segment");
+        var hover = sample with { Points = [points[0], points[1] with { AltitudeMode = AltitudeMode.Stop }, points[2]] };
+        Check(!hover.CanContinueMoving(1), "stop before a stationary change");
+        var plan = new GroundPlanner(atlas, sample).Plan(sample);
+        Check(plan.Legs.Length == 2 && plan.Legs.All(x => !x.Gap && x.Travel == Travel.Air), "flight preview");
+        Close(plan.Distance, Math.Sqrt(20), "flight length");
+        foreach (var bad in new Route[] {sample with { Loop = true }, sample with { Flight = false },
+            sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = 31 }] },
+            sample with { Points = [takeoff, air with { Travel = Travel.Ground }] }})
+        {
+            bool rejected = false;
+            try { bad.Checked(atlas); } catch (DataError ex) when (ex.Key == "route.flight") { rejected = true; }
+            Check(rejected, "invalid flight rejected");
+        }
+        var timer = new VerticalMotion();
+        timer.Start(-.95);
+        Check(!timer.Ascending && timer.Pulse(0) == 300, "bounded descent");
+        Check(timer.Pulse(4000) == 300, "camera gap cannot consume remaining duration");
+        timer.Interrupt();
+        Check(timer.Pulse(9000) == 300, "interrupt does not advance clock");
+        Check(timer.Pulse(9300) == 300 && timer.Pulse(9550) == 100, "last pulse clipped to budget");
+        Check(timer.Pulse(9650) == 0 && !timer.Pending, "finished descent");
+        timer.Start(.75);
+        Check(timer.Ascending && timer.Pulse(13000) == 300, "fresh climb");
     }
 
     private static void Graph()
@@ -52,6 +103,20 @@ internal static partial class Program
     {
         // The map transform is a similarity in physical pixels, independent of a visible player marker.
         var view = new PixelRect(70, 90, 1420, 870);
+        foreach (var dest in new Pixel[] { new(-490, 4817), new(1550, 250), new(1340, -4700), new(7000, 7000) })
+        {
+            var (start, end) = Geometry.MapPan(view, dest);
+            Check(view.Contains(start) && view.Contains(end), "map drag stays inside observed viewport");
+            foreach (int attempt in new[] { 1, 2 })
+            {
+                var (retryStart, retryEnd) = Geometry.MapPan(view, dest, attempt);
+                Check(retryStart != start && view.Contains(retryStart) && view.Contains(retryEnd), "retry changes drag strip inside the map");
+                Check(retryEnd.X - retryStart.X == end.X - start.X && retryEnd.Y - retryStart.Y == end.Y - start.Y, "retry preserves drag vector");
+            }
+            var moved = new WorldPoint(dest.X + end.X - start.X, dest.Y + end.Y - start.Y);
+            var center = new WorldPoint(view.Center.X, view.Center.Y);
+            Check(moved.DistanceTo(center) < center.DistanceTo(new(dest.X, dest.Y)), "drag brings anchor closer");
+        }
         var map = new MapFix(.31, -.19, 547.5, 650.8, view, null, 1, 10);
         Check(map.Position == null, "no inferred position without a marker");
         foreach (var pixel in new Pixel[] { new(70,90), new(1215, 734), view.Center })

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Activity, ChevronRight, FileInput, Gift, ListPlus, PencilLine, Play, Plus, Route, Scan, Waypoints } from 'lucide-react'
 import { desktop, request, useActive, useSnapshot } from './bridge'
 import type { Cycles, Job, Snapshot, Summary } from './model'
-import { elapsed, pointLabel, t, time } from './text'
+import { elapsed, mapName, pointLabel, t, time } from './text'
 import { Caption, Fact, Field, IconButton, Loading, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
 import './jobs.css'
@@ -19,9 +19,9 @@ const categories = [
 const origin = (route: Summary) => t('task.' + route.source)
 
 export function jobTitle(job: Job, routes: Summary[]) {
-  return job.plugin === 'patrol'
-    ? routes.find(row => row.id === job.routeId)?.name || t('queue.missing')
-    : t('task.' + job.category)
+  if (job.plugin !== 'patrol') return t('task.' + job.category)
+  const route = routes.find(row => row.id === job.routeId)
+  return route ? mapName(route.mapId) + ' · ' + route.name : t('queue.missing')
 }
 
 export function ImportRoute({ compact = false, onImported }: { compact?: boolean; onImported?: (id: string) => void }) {
@@ -49,10 +49,10 @@ function SingleRoute() {
         <IconButton icon={Plus} label={t('editor.create')} onClick={() => edit('')} />
       </div>
     </div>
-    {home?.routes.length ?
+    {home?.routes.some(route => route.mapId === home.atlas.id) ?
       <div className="h-stack">
         <select aria-label={t('task.route')} value={selected} onChange={e => setSelected(e.target.value)}>
-          {home.routes.map(route => <option key={route.id} value={route.id}>
+          {home.routes.filter(route => route.mapId === home.atlas.id).map(route => <option key={route.id} value={route.id}>
             {t('task.summary', { name: route.name, n: route.pointCount })}
           </option>)}
         </select>
@@ -61,12 +61,14 @@ function SingleRoute() {
         <Waypoints size={19} /><span>{t('task.empty')}<small>{t('task.emptyHelp')}</small></span><ChevronRight size={15} />
       </button>}
     {match && <small>{origin(match)} · {t('unit.revision', { n: match.revision })}</small>}
+    {match?.previewOnly && <small className="warning">{t('route.previewOnly')}</small>}
+    {match?.flight && <small>{t(match.manualStart ? 'task.manualStart' : 'task.flight')}</small>}
   </div>
 }
 
 function MultiRoute({ choices, setChoices }: { choices: string[]; setChoices: (ids: string[]) => void }) {
   const { home, edit } = useWorkspace()
-  const routes = home?.routes ?? []
+  const routes = home?.routes.filter(route => !route.previewOnly).sort((a, b) => a.mapId.localeCompare(b.mapId)) ?? []
   const all = choices.length === routes.length && !!routes.length
   return <div className="stack compact-stack">
     <div className="caption">
@@ -79,7 +81,7 @@ function MultiRoute({ choices, setChoices }: { choices: string[]; setChoices: (i
       {routes.map(route => <label className="check-row" key={route.id}>
         <input type="checkbox" checked={choices.includes(route.id)}
           onChange={e => setChoices(e.target.checked ? choices.concat(route.id) : choices.filter(id => id !== route.id))} />
-        <span className="line fill">{route.name}</span><small>{t('task.pointTotal', { n: route.pointCount })}</small>
+        <span className="line fill" title={route.name}><small>{mapName(route.mapId)} · </small>{route.manualStart && t('task.manual')}{route.name}</span><small>{t('task.pointTotal', { n: route.pointCount })}</small>
       </label>)}
     </div> : <div className="h-stack">
       <button className="button" onClick={() => edit('')}><Plus size={15} />{t('editor.create')}</button><ImportRoute />
@@ -132,6 +134,7 @@ export function JobBuilder({ multiple = false }: { multiple?: boolean }) {
     ? routeIds.map(routeId => ({ plugin, rounds, routeId, resume, category }))
     : [{ plugin, rounds, category, routeId: '', resume: false }]
   const disabled = !home || !jobs.length || busy || !validNumber(rounds, roundLimits)
+    || (plugin === 'patrol' && routeIds.some(id => !home.routes.some(row => row.id === id && !row.previewOnly)))
   function add() {
     enqueue(jobs)
     if (multiple) setChoices([])

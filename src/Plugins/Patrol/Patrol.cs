@@ -13,6 +13,7 @@ public sealed class Patrol : IActivity
     private readonly Route _route;
     private readonly GroundTravel _travel;
     private readonly string _stamp;
+    private readonly bool _levelFlight;
     private int _next;
     private int _skipped;
     private bool _targetSet;
@@ -20,11 +21,15 @@ public sealed class Patrol : IActivity
     private WorldPoint? _hint;
 
     public string Label => _route.Name;
+    public string MapId => _route.MapId;
+    // Manual starts have no known return point. They require the player's positioning.
+    public int RetryLimit => _route.Points[0].Teleport != null ? _game.Settings.RouteRetries : 0;
     public int Count => _route.Points.Length + (_route.Loop && _route.Points.Length > 1 ? 1 : 0);
 
-    public Patrol(GameSession game, AtlasInfo atlas, Route route, RunJournal journal, bool resume)
+    public Patrol(GameSession game, AtlasInfo atlas, Route route, RunJournal journal, bool resume, bool levelFlight = false)
     {
         _game = game;
+        _levelFlight = levelFlight;
         _route = route;
         _travel = new GroundTravel(game, atlas, route);
         _stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -58,17 +63,19 @@ public sealed class Patrol : IActivity
             run.Update(run.Live with { GoalIndex = _next, Target = point.Position,
                 Prediction = null, Rejoin = null, Status = "patrol.target" });
             var previous = _next == 0 ? null : _route.Points[(_next - 1) % _route.Points.Length];
-            if (!Route.GroundLeg(previous, point, _route.Points[0].Layer))
+            if (!Route.GroundLeg(previous, point, _route.Points[0].Layer) &&
+                !(_levelFlight && Route.LevelFlightLeg(previous, point, _route.Points[0].Layer)))
             {
                 run.Log.Add("nav.gap");
                 return Commit(run, false);
             }
-            _travel.Target(point, _hint, _continuous, _route.CanContinueMoving(_next));
+            _travel.Target(point, _hint, _continuous, _route.CanContinueMoving(_next), _next + 1 == Count);
             _targetSet = true;
         }
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (arrival == Arrival.Approaching) return StepResult.Continue;
+        if (arrival == Arrival.Skip && _levelFlight) return StepResult.Unavailable;
         return Commit(run, arrival == Arrival.Confirmed);
     }
 

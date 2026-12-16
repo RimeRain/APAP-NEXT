@@ -9,6 +9,12 @@
     "space": true
   },
   "areas": {
+    "subscriptionArea": {"anchor":"center","x":520,"y":892,"w":880,"h":174},
+    "receiptHeader": {"anchor":"center","x":730,"y":286,"w":460,"h":128},
+    "receiptFooter": {"anchor":"center","x":585,"y":746,"w":750,"h":120},
+    "activeRegion": {"anchor":"center","x":795,"y":12,"w":330,"h":83},
+    "sproutLabel": {"anchor":"center","x":745,"y":440,"w":320,"h":140},
+    "felisLabel": {"anchor":"center","x":980,"y":660,"w":305,"h":135},
     "header": {"anchor":"stretch","x":0,"y":0,"w":1050,"h":208},
     "body": {"anchor":"stretch","x":100,"y":160,"w":1720,"h":850},
     "bottom": {"anchor":"stretch","x":0,"y":894,"w":1920,"h":186},
@@ -17,7 +23,8 @@
     "panelHeader": {"anchor":"stretch","x":1120,"y":15,"w":800,"h":632},
     "mapMargin": {"anchor":"stretch","x":0,"y":0,"w":1920,"h":1080},
     "regionEntry": {"anchor":"stretch","x":1230,"y":705,"w":690,"h":375},
-    "teleportButton": {"anchor":"stretch","x":1160,"y":620,"w":760,"h":460},
+    "teleportButton": {"anchor":"right","x":1430,"y":838,"w":490,"h":242},
+    "details": {"anchor":"right","x":1400,"y":0,"w":520,"h":1080},
     "rewardActions": {"anchor":"stretch","x":295,"y":146,"w":1618,"h":926},
     "rewardState": {"anchor":"stretch","x":0,"y":98,"w":1920,"h":982},
     "dialog": {"anchor":"stretch","x":385,"y":127,"w":1150,"h":758},
@@ -55,9 +62,16 @@
       "area": "footer",
       "positive": ["加载中","正在加载","载入中","正在载入","LOADING"]
     },
+    "sproutCard": {"area":"sproutLabel","positive":["新芽山谷"]},
+    "felisCard": {"area":"felisLabel","positive":["弗利斯城邦"]},
+    "worldTitle": {"area":"header","positive":["世界地图"]},
+    "mapSwitch": {"area":"changeWorld","positive":["世界地图"]},
+    "adventureMap": {"area":"header","positive":["冒险地图"]},
+    "mapName.felis": {"area":"activeRegion","positive":["弗利斯城邦","弗利斯城"]},
+    "mapName.sprout-valley": {"area":"activeRegion","positive":["新芽山谷"]},
     "atlasTitle": {
       "area": "header",
-      "positive": ["世界地图","大地图","新芽山谷","星原地图"],
+      "positive": ["世界地图","大地图","新芽山谷","星原地图","冒险地图","弗利斯城邦"],
       "negative": ["探索度达到","奖励","传送到","解锁条件"]
     },
     "localTitle": {
@@ -67,7 +81,7 @@
     },
     "mapTools": {
       "area": "mapMargin",
-      "positive": ["地图标记","传送锚点","探索进度","显示图标","地图缩放","切换区域","地图筛选"],
+      "positive": ["地图标记","传送锚点","探索进度","显示图标","地图缩放","切换区域","地图筛选","探索完成"],
       "negative": ["战斗","解锁条件","任务追踪"]
     },
     "region": {
@@ -82,8 +96,13 @@
     },
     "teleportTitle": {
       "area": "panelHeader",
-      "positive": ["传送锚点","传送装置","传送节点","传送阵","传送点","传送门"],
+      "positive": ["传送锚点","传送装置","传送节点","传送阵","传送点","传送门","简易节点","星脉节点"],
       "negative": ["未解锁","尚未开启","无法传送"]
+    },
+    "transportCost": {
+      "area": "details",
+      "positive": ["消耗","费用","成本","需要支付","扣除","付费","花费","消耗品","是否使用","道具不足","未解锁","未激活","未开启"],
+      "negative": ["不消耗","无需消耗"]
     },
     "teleport": {
       "area": "teleportButton",
@@ -106,6 +125,16 @@
       "area": "rewardState",
       "positive": ["暂无可领取","不可领取","未满足条件","未达成","暂无可领","已过期","未完成"],
       "negative": ["未完成任务可"]
+    },
+    "subscriptionDays": {"area":"subscriptionArea","positive":["累计订阅剩余"]},
+    "subscriptionDelivery": {
+      "area":"subscriptionArea","positive":["点击任意处领取今日订阅配送"],
+      "negative":["购买","补领","续费","续订","开通","支付","消耗"]
+    },
+    "receiptTitle": {"area":"receiptHeader","positive":["获得"],"exact":true},
+    "receiptBlank": {"area":"receiptFooter","positive":["点击下方空白处关闭"],"exact":true},
+    "purchaseOffer": {
+      "area":"all","positive":["购买","补领","续费","续订","开通","扣除","消耗","支付","充值","确认兑换","是否使用"]
     },
     "settlement": {
       "area": "dialog",

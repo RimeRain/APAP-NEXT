@@ -52,6 +52,32 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
                 await RecognizeText("interactArea", token).ConfigureAwait(false);
         }
 
+        if (mini is null)
+        {
+            if (hits.ContainsKey("subscriptionDays") != hits.ContainsKey("subscriptionDelivery"))
+                await RecognizeText("subscriptionArea", token).ConfigureAwait(false);
+            if (hits.ContainsKey("receiptTitle") != hits.ContainsKey("receiptBlank"))
+                await RecognizeText(hits.ContainsKey("receiptTitle") ? "receiptFooter" : "receiptHeader", token)
+                    .ConfigureAwait(false);
+        }
+        if (hits.ContainsKey("atlasTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
+            await RecognizeText("changeWorld", token).ConfigureAwait(false);
+        // Side arrows name the neighbouring region. Only the centred title identifies the current map.
+        if (hits.ContainsKey("mapSwitch") && !hits.ContainsKey("mapName.felis") &&
+            !hits.ContainsKey("mapName.sprout-valley") && !hits.ContainsKey("teleport"))
+            await RecognizeText("activeRegion", token).ConfigureAwait(false);
+        if (hits.ContainsKey("worldTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
+        {
+            if (!hits.ContainsKey("sproutCard")) await RecognizeText("sproutLabel", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("felisCard")) await RecognizeText("felisLabel", token).ConfigureAwait(false);
+            if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
+            if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
+        }
+        if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+            hits.Remove("transportCost");
+        else if (!hits.ContainsKey("teleport"))
+            await RecognizeText("teleportButton", token).ConfigureAwait(false);
+
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
         if (page == "ap.loading")
@@ -64,7 +90,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         if (overlay == "ap.cost")
         {
             // Never expose the underlying page's controls while a protected prompt is on top.
-            PixelRect warning = hits.GetValueOrDefault("danger", Area("centerPanel"));
+            PixelRect warning = hits.GetValueOrDefault("danger", hits.GetValueOrDefault("transportCost", Area("centerPanel")));
             hits.Clear();
             hits["danger"] = warning;
             if (Shape("dialogClose") is { } cancel) hits["close"] = cancel;

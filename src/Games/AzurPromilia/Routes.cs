@@ -88,7 +88,7 @@ public sealed record Route(
             {
                 Radius = Math.Clamp(point.Radius, .5, 60),
                 Interaction = (point.Interaction ?? "").Trim(),
-                BossName = i == 0 && point.Kind == WaypointKind.Takeoff && point.Teleport.HasValue
+                BossName = i == 0 && point.Teleport.HasValue
                     ? point.BossName?.Trim() : null,
                 Layer = Math.Clamp(point.Layer, -128, 128)
             };

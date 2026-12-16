@@ -73,7 +73,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
         var body = new
         {
             version, when = DateTimeOffset.Now, atlas, task.RunId, task.State, task.Plugin, task.RouteId,
-            task.RouteName, task.GoalCount, task.Live, settings.GameLocale, settings.Device.Capture,
+            task.RouteName, task.GoalCount, task.Live, settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
             settings.TurnPixelsPerDegree, device, packs, lines
         };

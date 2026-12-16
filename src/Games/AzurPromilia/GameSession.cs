@@ -46,7 +46,7 @@ public sealed class GameSession : IDisposable
         _startClient = startClient;
         _combat = combat;
         Navigation = new(assets.Pages, settings);
-        _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages);
+        _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages, settings.OcrEngine);
         if (needMap && assets.MapPath != null)
         {
             Locator = new MapLocator(assets.MapPath, assets.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);

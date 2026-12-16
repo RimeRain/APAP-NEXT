@@ -304,6 +304,13 @@ function General({ settings, update }: SectionProps) {
           </select>
         </Field>
       </div>
+      <Field label={t('settings.ocrEngine')} help={t('settings.ocrEngineHelp')}>
+        <select value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
+          <option value="windows">{t('settings.ocrWindows')}</option>
+          <option value="hybrid">{t('settings.ocrHybrid')}</option>
+          <option value="onnx">{t('settings.ocrOnnx')}</option>
+        </select>
+      </Field>
     </section>
     <section className="panel panel-section stack">
       <Caption>{t('settings.catalog')}</Caption>

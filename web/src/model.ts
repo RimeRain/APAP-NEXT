@@ -55,10 +55,12 @@ export type DeviceOptions = {
   input: Record<'keyboard' | 'click' | 'drag' | 'scroll' | 'turn', Channel>
   stopKey: string
 }
+export type OcrEngine = 'windows' | 'hybrid' | 'onnx'
 export type Settings = {
   device: DeviceOptions
   gameLocale: string
   uiLocale: string
+  ocrEngine: OcrEngine
   bindings: Record<string, string>
   developer: boolean
   autoRestart: boolean

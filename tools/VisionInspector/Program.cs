@@ -69,7 +69,9 @@ static async Task<int> Inspect(string[] args)
     WorldPoint? anchor = Option(args, "--near")?.Split(',') is [var x, var y]
         ? new WorldPoint(Number(x, 0), Number(y, 0)) : null;
     using var atlas = map is null ? null : new MapLocator(map, atlasScale, miniScale);
-    using var sensor = cropped ? null : new GameVision(root, locale, GameDevice.ReadTextAsync, Option(args, "--models"));
+    string? models = Option(args, "--models");
+    using var sensor = cropped ? null : new GameVision(root, locale, GameDevice.ReadTextAsync, models,
+        ocrEngine: models is not null ? "onnx" : "windows");
     int failures = 0, count = 0;
     foreach (var path in Inputs(input))
     {

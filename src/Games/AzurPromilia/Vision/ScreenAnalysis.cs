@@ -4,8 +4,8 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
-internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, LineReader? model,
-    PageGraph? graph) : IDisposable
+internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
+    string ocrEngine, PageGraph? graph) : IDisposable
 {
     private readonly Mat pixels = frame.View();
     private readonly PixelRect content = frame.Content;
@@ -147,9 +147,19 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
-        var words = model?.Read(pixels, area, token);
-        if (words is null || words.Count == 0)
+        IReadOnlyList<TextHit>? words;
+        if (ocrEngine == "onnx")
+        {
+            words = model?.Invoke()?.Read(pixels, area, token);
+            if (words is null || words.Count == 0)
+                words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
+        }
+        else
+        {
             words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
+            if (ocrEngine == "hybrid" && words.Count == 0 && scope is not ("rideArea" or "interactArea"))
+                words = model?.Invoke()?.Read(pixels, area, token) ?? words;
+        }
 
         Dictionary<string, double> quality = [];
         foreach (var line in words)

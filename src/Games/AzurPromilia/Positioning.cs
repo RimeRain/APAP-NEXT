@@ -58,7 +58,7 @@ public sealed class Positioning(GameSession game)
     }
 
     public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token,
-        bool tolerateMissing = false, MiniLocateMode mode = MiniLocateMode.Precision)
+        bool tolerateMissing = false, MiniLocateMode mode = MiniLocateMode.Fast)
     {
         if (game.Locator == null)
         {

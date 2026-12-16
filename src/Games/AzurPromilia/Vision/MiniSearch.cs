@@ -62,12 +62,8 @@ internal sealed class MiniSearch : IDisposable
         _phaseWindow = BuildAnnularWindow(Tile, Half, 13.0, Half - 2.0);
     }
 
-    public static MiniLocateMode SelectMode(
-        bool flying, Travel travel, WaypointKind kind, double remainingM, double speedMps, bool cruising) =>
-        MiniLocatePolicy.SelectMode(flying, travel, kind, remainingM, speedMps, cruising);
-
     public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide,
-        CancellationToken token, MiniLocateMode mode = MiniLocateMode.Precision)
+        CancellationToken token, MiniLocateMode mode = MiniLocateMode.Fast)
     {
         if (region.Width <= 0 || region.Height <= 0) return null;
         using var bgrTile = ExtractMinimapBgrTile(frame, region);

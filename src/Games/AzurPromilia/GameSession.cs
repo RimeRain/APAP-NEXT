@@ -30,6 +30,7 @@ public sealed class GameSession : IDisposable
     public string TargetMap { get; }
     public PageNavigation Navigation { get; }
     public MapLocator? Locator { get; }
+    public NavMask? NavMask { get; }
     internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
     public int Discontinuity { get; private set; }
@@ -42,6 +43,7 @@ public sealed class GameSession : IDisposable
     {
         Settings = settings;
         TargetMap = assets.Atlas.Id;
+        NavMask = assets.NavMask;
         _device = device;
         _startClient = startClient;
         _combat = combat;

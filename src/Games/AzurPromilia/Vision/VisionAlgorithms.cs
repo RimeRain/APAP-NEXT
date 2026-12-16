@@ -2,24 +2,10 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>
 /// Minimap localization mode:
-/// Precision = Scheme D (3-level pyramid 4-channel Lab+Grad Huber Gauss-Newton direct alignment),
-/// Fast = Scheme F (FFT phase correlation + Huber polish, with SIFT -> Scheme E multi-channel FFT 3-tier fallback).
+/// Fast (default) = Scheme F (FFT phase correlation + Huber polish, with SIFT -> Scheme E multi-channel FFT 3-tier fallback),
+/// Precision (opt-in) = Scheme D (3-level pyramid 4-channel Lab+Grad Huber Gauss-Newton direct alignment).
 /// </summary>
-public enum MiniLocateMode { Precision, Fast }
-
-/// <summary>Pure-algorithm routing policy for Scheme D (high-precision) vs Scheme F (high-speed).</summary>
-public static class MiniLocatePolicy
-{
-    public static MiniLocateMode SelectMode(
-        bool flying, Travel travel, WaypointKind kind, double remainingM, double speedMps, bool cruising)
-    {
-        if (flying || travel == Travel.Air) return MiniLocateMode.Fast;
-        if (kind is WaypointKind.Interact or WaypointKind.Takeoff || remainingM <= 16.0)
-            return MiniLocateMode.Precision;
-        if (cruising && speedMps > 8.0) return MiniLocateMode.Fast;
-        return MiniLocateMode.Precision;
-    }
-}
+public enum MiniLocateMode { Fast, Precision }
 
 /// <summary>
 /// Pure-algorithm geometry, Stage-1 soft ranking, and Stage-2 margin/mutual-exclusion gates

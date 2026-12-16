@@ -29,6 +29,7 @@ public sealed class GameLibrary
     public Workshop Workshop { get; }
     public AtlasInfo Atlas { get; private set; } = new();
     public string? MapPath { get; private set; }
+    public NavMask? NavMask { get; private set; }
     public string? ModelsPath => Path.Combine(_home, "models");
     public string VisualRoot { get; private set; } = "";
 
@@ -63,7 +64,7 @@ public sealed class GameLibrary
         Reload();
     }
 
-    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath);
+    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMask);
 
     // Read-only lookup for queued jobs. Switching the editor never changes a running job's imagery.
     public GameAssets AssetsFor(string id)
@@ -72,12 +73,13 @@ public sealed class GameLibrary
         if (id == Atlas.Id) return Assets();
         var dir = Path.Combine(_home, "maps", id);
         var path = Path.Combine(dir, "active.json");
-        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null };
+        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMask = null };
         var local = JsonFile.Read<LocalAtlas>(path);
         if (local.Data?.Id != id) throw new DataError("atlas.invalid");
         var image = PackFiles.ValidName(local.Image) ? Path.Combine(dir, local.Image) : null;
         if (!File.Exists(image)) image = null;
-        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image };
+        var validated = ValidateAtlas(local.Data) with { HasImage = image != null };
+        return Assets() with { Atlas = validated, MapPath = image, NavMask = TryLoadNavMask(dir, validated) };
     }
 
     public AtlasInfo[] Atlases() => new[] { "sprout-valley", "felis" }.Select(id =>
@@ -181,11 +183,13 @@ public sealed class GameLibrary
         PreferredRoute = null;
         Atlas = new(Id: _localMap);
         MapPath = null;
+        NavMask = null;
         var selected = Workshop.Active("map").LastOrDefault();
         if (selected.Item != null)
         {
             Atlas = ReadAtlas(selected.Directory, selected.Item.Hash);
             MapPath = Path.Combine(selected.Directory, "atlas.png");
+            NavMask = TryLoadNavMask(selected.Directory, Atlas);
         }
         else if (File.Exists(AtlasConfig))
         {
@@ -197,10 +201,12 @@ public sealed class GameLibrary
                 string? path = PackFiles.ValidName(local.Image) ? Path.Combine(_atlasDirectory, local.Image) : null;
                 MapPath = File.Exists(path) ? path : null;
                 Atlas = ValidateAtlas(local.Data) with { HasImage = MapPath != null };
+                NavMask = TryLoadNavMask(_atlasDirectory, Atlas);
             }
             catch (Exception e) when (e is JsonException or DataError or IOException)
             {
                 MapPath = null;
+                NavMask = null;
                 _log.Add("atlas.invalid");
             }
         }
@@ -413,5 +419,54 @@ public sealed class GameLibrary
         MapPath = string.IsNullOrEmpty(filename) ? null : Path.Combine(_atlasDirectory, filename);
         Atlas = info;
         return Atlas;
+    }
+
+    private NavMask? TryLoadNavMask(string directory, AtlasInfo atlas)
+    {
+        if (!atlas.HasImage) return null;
+        string? legacy = MapIdCatalog.ToLegacyId(atlas.Id);
+        (string Meta, string Png)[] candidates = legacy is null
+            ? [(Path.Combine(directory, "nav2d.json"), Path.Combine(directory, "nav2d.png"))]
+            : [
+                (Path.Combine(directory, "nav2d.json"), Path.Combine(directory, "nav2d.png")),
+                (Path.Combine(directory, $"nav2d_{legacy}.json"), Path.Combine(directory, $"nav2d_{legacy}.png"))
+            ];
+        foreach (var (metaPath, pngPath) in candidates)
+        {
+            if (!File.Exists(metaPath) || !File.Exists(pngPath)) continue;
+            try
+            {
+                if (!NavMask.TryParseMetaJson(File.ReadAllText(metaPath), atlas.Id, out var meta, out _) || meta is null)
+                {
+                    _log.Add("atlas.navInvalid", atlas.Id);
+                    return null;
+                }
+                byte[] pngBytes = File.ReadAllBytes(pngPath);
+                using var img = Cv2.ImDecode(pngBytes, ImreadModes.Grayscale);
+                if (img.Empty() || img.Width != meta.Width || img.Height != meta.Height)
+                {
+                    _log.Add("atlas.navInvalid", atlas.Id);
+                    return null;
+                }
+                var cells = new byte[meta.Width * meta.Height];
+                if (img.IsContinuous())
+                    System.Runtime.InteropServices.Marshal.Copy(img.Data, cells, 0, cells.Length);
+                else
+                    for (int row = 0; row < meta.Height; row++)
+                        System.Runtime.InteropServices.Marshal.Copy(img.Ptr(row), cells, row * meta.Width, meta.Width);
+                if (!NavMask.TryCreate(meta, cells, out var mask, out _, pngBytes) || mask is null || !mask.MatchesAtlas(atlas))
+                {
+                    _log.Add("atlas.navInvalid", atlas.Id);
+                    return null;
+                }
+                return mask;
+            }
+            catch (Exception e) when (e is IOException or OpenCVException)
+            {
+                _log.Add("atlas.navInvalid", atlas.Id);
+                return null;
+            }
+        }
+        return null;
     }
 }

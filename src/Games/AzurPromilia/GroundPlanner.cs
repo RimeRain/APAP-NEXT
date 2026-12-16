@@ -10,15 +10,21 @@ public sealed class GroundPlanner
     private readonly bool _flight;
     private readonly Segments? _walls;
     private readonly Segments? _roads;
+    private readonly NavMask? _navMask;
     private static readonly (int X, int Y)[] Steps =
         [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, -1), (-1, 1)];
 
-    public GroundPlanner(AtlasInfo atlas, Route route)
+    public GroundPlanner(AtlasInfo atlas, Route route, NavMask? navMask = null)
     {
         _atlas = atlas;
         _flight = route.Flight;
         _fences = route.Fences ?? [];
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
+        if (navMask != null)
+        {
+            if (!navMask.MatchesAtlas(atlas)) throw new DataError("atlas.invalid");
+            _navMask = navMask;
+        }
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
         foreach (var polygon in _fences)
             for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
@@ -71,7 +77,8 @@ public sealed class GroundPlanner
         return true;
     }
 
-    private bool OnRoad(WorldPoint p, double radius) => _roads?.Touches(p, p, radius) == true;
+    private bool OnRoad(WorldPoint p, double radius) =>
+        _roads?.Touches(p, p, radius) == true || _navMask?.IsRoad(p, _atlas) == true;
 
     // A balanced bounding volume hierarchy shared by hard intersections and road proximity queries.
     // Long segments belong to one leaf even when they cross the entire atlas.
@@ -123,17 +130,19 @@ public sealed class GroundPlanner
     {
         token.ThrowIfCancellationRequested();
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
+        if (_navMask != null && (!_navMask.IsWalkable(start, _atlas) || !_navMask.IsWalkable(goal, _atlas))) return [];
         foreach (var fence in _fences)
             if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];
 
         bool Traversable(WorldPoint p, WorldPoint q)
         {
             if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
-            return _walls?.Touches(p, q) != true;
+            if (_walls?.Touches(p, q) == true) return false;
+            return _navMask == null || _navMask.SegmentWalkable(p, q, _atlas);
         }
 
         double distance = start.DistanceTo(goal);
-        if ((_roads == null || distance < 5) && Traversable(start, goal)) return [start, goal];
+        if ((_roads == null && _navMask == null || distance < 5) && Traversable(start, goal)) return [start, goal];
 
         double width = _atlas.Width * _atlas.MetersPerPixel;
         double height = _atlas.Height * _atlas.MetersPerPixel;
@@ -217,7 +226,7 @@ public sealed class GroundPlanner
                     if (candidate >= cost[next]) continue;
                     cost[next] = candidate;
                     came[next] = index;
-                    open.Enqueue(next, candidate + q.DistanceTo(goal) * (_roads != null ? roadWeight : 1));
+                    open.Enqueue(next, candidate + q.DistanceTo(goal) * (_roads != null || _navMask != null ? roadWeight : 1));
                 }
             }
             if (left == 0 && top == 0 && right == width && bottom == height) break;

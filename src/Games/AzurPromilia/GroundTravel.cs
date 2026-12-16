@@ -38,7 +38,7 @@ public sealed class GroundTravel
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
-        _movement = new Movement(game.Settings, new GroundPlanner(atlas, route));
+        _movement = new Movement(game.Settings, new GroundPlanner(atlas, route, game.NavMask));
         _anchors = route.Points.Where(p => p.Teleport.HasValue).Select(p => p.Teleport!.Value).Distinct().ToArray();
     }
 
@@ -115,16 +115,7 @@ public sealed class GroundTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        double estRemaining = _position.LastPosition is { } lastPos && _target != null
-            ? lastPos.DistanceTo(_target.Position) : double.PositiveInfinity;
-        var locateMode = MiniSearch.SelectMode(
-            scene.Flying,
-            _target?.Travel ?? Travel.Ground,
-            _target?.Kind ?? WaypointKind.Stop,
-            estRemaining,
-            _movement.Speed,
-            _movement.Cruising(run.NowMs));
-        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), locateMode);
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
         if (!_game.IsCurrent(frame)) return Arrival.Approaching;
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)

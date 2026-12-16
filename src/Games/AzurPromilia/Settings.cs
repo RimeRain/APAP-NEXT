@@ -58,4 +58,4 @@ public sealed record Settings(
 }
 
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
-    AtlasInfo Atlas, string? MapPath);
+    AtlasInfo Atlas, string? MapPath, NavMask? NavMask = null);

@@ -28,14 +28,14 @@ public sealed class MapLocator : IDisposable
     }
 
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
-        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Precision)
+        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Fast)
     {
         if (scene.FrameId != frame.Sequence || scene.MiniMap is not { } region) return null;
         return LocateMini(frame, region, nearby, wide, token, mode);
     }
 
     public MiniFix? LocateMini(Frame frame, PixelRect region, WorldPoint? nearby,
-        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Precision)
+        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Fast)
     {
         token.ThrowIfCancellationRequested();
         if (region.Intersect(frame.Content) != region) return null;

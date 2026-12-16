@@ -7,6 +7,11 @@ namespace Apap.Games.AzurPromilia.Vision;
 internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
     string ocrEngine, PageGraph? graph) : IDisposable
 {
+    private static readonly string[] HeaderExtras = ["activeRegion"];
+    private static readonly string[] RegionEntryExtras = ["teleportButton", "changeWorld", "details"];
+    private static readonly string[] DetailsExtras = ["teleportButton", "changeWorld", "panelHeader", "regionEntry"];
+    private static readonly string[] PanelHeaderExtras = ["details"];
+
     private readonly Mat pixels = frame.View();
     private readonly PixelRect content = frame.Content;
     private readonly double scale = frame.Content.Height / 1080.0;
@@ -43,8 +48,35 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         if (popup) hits["modal"] = Area("centerPanel");
 
         // A full OCR pass is reserved for pages requiring text. On the HUD, only read relevant controls.
+        bool mapFastPath = false;
+        bool scannedDetails = false;
+        bool scannedTeleportArea = false;
         if (mini is null && !hits.ContainsKey("menuBadge") || popup)
-            await RecognizeText("all", token).ConfigureAwait(false);
+        {
+            if (mini is null && !hits.ContainsKey("menuBadge") && !popup &&
+                previous is "ap.map" or "ap.region" && !HasPanel(allowCard: true))
+            {
+                await RecognizeText("header", token, HeaderExtras).ConfigureAwait(false);
+                if (bossDetail)
+                {
+                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                    scannedDetails = true;
+                    scannedTeleportArea = true;
+                }
+                else
+                {
+                    await RecognizeText("regionEntry", token, RegionEntryExtras).ConfigureAwait(false);
+                    scannedTeleportArea = true;
+                }
+                bool mapHit = hits.ContainsKey("atlasTitle") || hits.ContainsKey("localTitle") ||
+                    hits.ContainsKey("mapSwitch") || hits.ContainsKey("teleport");
+                bool otherPage = hits.ContainsKey("mailTitle") || hits.ContainsKey("dailyTitle") ||
+                    hits.ContainsKey("danger");
+                mapFastPath = mapHit && !otherPage;
+            }
+            if (!mapFastPath)
+                await RecognizeText("all", token).ConfigureAwait(false);
+        }
         else if (mini is not null)
         {
             if (!hits.ContainsKey("flying"))
@@ -61,7 +93,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
                 await RecognizeText(hits.ContainsKey("receiptTitle") ? "receiptFooter" : "receiptHeader", token)
                     .ConfigureAwait(false);
         }
-        if (hits.ContainsKey("atlasTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
+        if (!scannedTeleportArea && hits.ContainsKey("atlasTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
             await RecognizeText("changeWorld", token).ConfigureAwait(false);
         // Side arrows name the neighbouring region. Only the centred title identifies the current map.
         if (hits.ContainsKey("mapSwitch") && !hits.ContainsKey("mapName.felis") &&
@@ -78,16 +110,26 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         {
             // A boss detail has the boss name instead of the ordinary teleport node title.
             // Re-read the right pane at its original scale, including costs and locked states.
-            await RecognizeText("details", token).ConfigureAwait(false);
-            await RecognizeText("teleportButton", token).ConfigureAwait(false);
+            if (!scannedDetails)
+                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+            if (!hits.ContainsKey("teleport"))
+                await RecognizeText("teleportButton", token).ConfigureAwait(false);
+            if (mapFastPath && panelLabels.Count == 0)
+                await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
         }
         else if (mini == null && (hits.ContainsKey("teleportTitle") || hits.ContainsKey("teleport") ||
             target == "ap.map" || hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapSwitch") ||
             hits.ContainsKey("mapTools")))
         {
-            await RecognizeText("teleportButton", token).ConfigureAwait(false);
-            if (hits.ContainsKey("teleport") && !hits.ContainsKey("teleportTitle"))
-                await RecognizeText("panelHeader", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("teleport") && (!scannedTeleportArea || (ocrEngine == "hybrid" && !hits.ContainsKey("mapSwitch"))))
+                await RecognizeText("teleportButton", token).ConfigureAwait(false);
+            if (hits.ContainsKey("teleport"))
+            {
+                if (mapFastPath && !scannedDetails)
+                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                if (!hits.ContainsKey("teleportTitle"))
+                    await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
+            }
             if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
                 hits.Remove("transportCost");
         }
@@ -143,7 +185,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         return shapes[id] = found;
     }
 
-    private async ValueTask RecognizeText(string scope, CancellationToken token)
+    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
@@ -169,7 +211,8 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
             if (Area("panelHeader").Contains(line.Bounds.Center)) panelLabels.Add(text);
             foreach (var (name, condition) in rules.Words)
             {
-                if (scope != "all" && condition.Area != scope && name != "danger") continue;
+                if (scope != "all" && condition.Area != scope && name != "danger" &&
+                    (extraAreas is null || !extraAreas.Contains(condition.Area))) continue;
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
                 if (rank == 0) continue;
@@ -260,7 +303,7 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         return null;
     }
 
-    private bool HasPanel()
+    private bool HasPanel(bool allowCard = false)
     {
         var area = Area("centerPanel");
         if (area.Width < 1 || area.Height < 1) return false;
@@ -272,8 +315,9 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
         return contours.Any(line =>
         {
             var rect = Cv2.BoundingRect(line);
-            return rect.Width > 105 * scale && rect.Height > 34 * scale && rect.Width > 2 * rect.Height
-                && Cv2.ContourArea(line) > rect.Width * rect.Height * .63;
+            bool wide = rect.Width > 105 * scale && rect.Height > 34 * scale && rect.Width > 2 * rect.Height;
+            bool card = allowCard && rect.Width > 180 * scale && rect.Height > 80 * scale;
+            return (wide || card) && Cv2.ContourArea(line) > rect.Width * rect.Height * .63;
         });
     }
 

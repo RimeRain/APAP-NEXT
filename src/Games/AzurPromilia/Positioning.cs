@@ -244,6 +244,10 @@ public sealed class Positioning(GameSession game)
             Pose = null, Confidence = fix?.Score ?? 0, Prediction = null });
         if (check == PositionCheck.Missing) return LocationState.Observing;
         if (++_mapCycles >= 4) return LocationState.Unavailable;
+        string diag = fix == null
+            ? $"fix=null seed={seed?.X:F1},{seed?.Y:F1}"
+            : $"score={fix.Score:F2} amb={fix.Ambiguous} pos={fix.Position?.X:F1},{fix.Position?.Y:F1} seed={seed?.X:F1},{seed?.Y:F1}";
+        run.Log.Add("nav.relocate", diag);
         _mapSeed = _continuity.Position ?? _mapSeed;
         _continuity.RecheckAfterMap();
         _lastAcceptedId = -1;

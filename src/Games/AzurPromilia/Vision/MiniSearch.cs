@@ -256,7 +256,7 @@ internal sealed class MiniSearch : IDisposable
         }
 
         WorldPoint refined = new((cx + dx) * _metersX, (cy + dy) * _metersY);
-        double score = Math.Clamp(response * 2.0, 0.35, 1.0);
+        double score = Math.Clamp(0.42 + (response - PhaseResponseFloor) * 2.2, 0.42, 1.0);
         return new MiniFix(refined, score, 0, false);
     }
 
@@ -404,7 +404,8 @@ internal sealed class MiniSearch : IDisposable
         if (peak - runner < 0.08) return new MiniFix(null, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), true);
 
         WorldPoint pos = new((x0 + best.X + Half) * _metersX, (y0 + best.Y + Half) * _metersY);
-        return new MiniFix(pos, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), false);
+        double score = Math.Clamp(0.42 + (peak - 0.28) * 1.4, 0.42, 1.0);
+        return new MiniFix(pos, score, Math.Clamp(runner, 0, 1), false);
     }
 
     private static Mat FftCorrelate(Mat fieldF, Mat weightedKernel)

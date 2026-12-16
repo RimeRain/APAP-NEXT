@@ -6,10 +6,12 @@ internal sealed partial class Workbench
 {
     private readonly KiboResources _kiboResources = new();
 
+    private string BundledGameContent => Path.Combine(_content, "games", GameLibrary.GameId);
+
     private KiboMap KiboCatalog(string mapId)
     {
         if (!GameLibrary.Supported(mapId)) return new(mapId, "", []);
-        try { return _kiboResources.Catalog(_root, _library.AssetsFor(mapId).Atlas); }
+        try { return _kiboResources.Catalog(_root, _library.AssetsFor(mapId).Atlas, BundledGameContent); }
         catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException)
         {
             // A missing or damaged local atlas must not make the discovery history inaccessible.
@@ -31,5 +33,5 @@ internal sealed partial class Workbench
         return info with { Habitat = binding.Habitat, Association = binding.Association };
     }
 
-    public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath);
+    public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath, BundledGameContent);
 }

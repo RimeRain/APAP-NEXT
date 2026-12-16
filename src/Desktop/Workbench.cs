@@ -54,6 +54,14 @@ internal sealed partial class Workbench : IAsyncDisposable
     private volatile Dictionary<string, string> _runMaps = [];
     public string Root => _root;
 
+    public string? IconPath(string name)
+    {
+        string local = Path.Combine(_root, "icons", name);
+        if (File.Exists(local)) return local;
+        string bundled = Path.Combine(_content, "games", GameLibrary.GameId, "icons", name);
+        return File.Exists(bundled) ? bundled : null;
+    }
+
     public Workbench(string root, string content, Func<string, string> text)
     {
         _root = Directory.CreateDirectory(root).FullName;

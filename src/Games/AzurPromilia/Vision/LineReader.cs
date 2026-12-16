@@ -30,10 +30,18 @@ internal sealed class LineReader : IDisposable
         }
     }
 
-    public static LineReader? Open(string? modelRoot, ScreenRules rules)
+    public static LineReader? Open(string? modelRoot, ScreenRules rules, string? bundledModelRoot = null)
     {
-        if (string.IsNullOrWhiteSpace(modelRoot) || rules.Ocr is not { } spec) return null;
-        var dir = Path.Combine(modelRoot, rules.Locale);
+        if (rules.Ocr is not { } spec) return null;
+        if (TryOpen(modelRoot, rules.Locale, spec) is { } local) return local;
+        bundledModelRoot ??= Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "models");
+        return TryOpen(bundledModelRoot, rules.Locale, spec);
+    }
+
+    private static LineReader? TryOpen(string? modelRoot, string locale, OcrFiles spec)
+    {
+        if (string.IsNullOrWhiteSpace(modelRoot)) return null;
+        var dir = Path.Combine(modelRoot, locale);
         string? Local(string? name) => name is not null && Path.GetFileName(name) == name ? Path.Combine(dir, name) : null;
         string? det = Local(spec.Detection), rec = Local(spec.Recognition), dictionary = Local(spec.Alphabet);
         if (!File.Exists(det) || !File.Exists(rec) || !File.Exists(dictionary)) return null;

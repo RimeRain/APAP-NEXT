@@ -43,14 +43,20 @@ public sealed partial class KiboResources
         return true;
     }
 
-    private static string? Portrait(string root, string id)
+    private static string? Portrait(string root, string id, string? bundledRoot = null)
     {
         if (id is not { Length: 6 } || !id.All(char.IsAsciiDigit)) return null;
-        string file = Path.Combine(root, "kibo", "v1", "portraits", id + ".png");
-        return Allowed(root, file) ? file : null;
+        string local = Path.Combine(root, "kibo", "v1", "portraits", id + ".png");
+        if (Allowed(root, local)) return local;
+        if (!string.IsNullOrEmpty(bundledRoot))
+        {
+            string bundled = Path.Combine(bundledRoot, "kibo", "v1", "portraits", id + ".png");
+            if (Allowed(bundledRoot, bundled)) return bundled;
+        }
+        return null;
     }
 
-    public KiboMap Catalog(string root, AtlasInfo atlas)
+    public KiboMap Catalog(string root, AtlasInfo atlas, string? bundledRoot = null)
     {
         var empty = new KiboMap(atlas.Id, "", []);
         if (atlas.Id is not ("felis" or "sprout-valley") || !double.IsFinite(atlas.MetersPerPixel) ||
@@ -58,7 +64,13 @@ public sealed partial class KiboResources
         try
         {
             string file = Path.Combine(root, "kibo", "v1", atlas.Id + ".json");
-            if (!Allowed(root, file) || new FileInfo(file).Length > 8 * 1024 * 1024) return empty;
+            if (!Allowed(root, file))
+            {
+                if (string.IsNullOrEmpty(bundledRoot)) return empty;
+                file = Path.Combine(bundledRoot, "kibo", "v1", atlas.Id + ".json");
+                if (!Allowed(bundledRoot, file)) return empty;
+            }
+            if (new FileInfo(file).Length > 8 * 1024 * 1024) return empty;
             var modified = File.GetLastWriteTimeUtc(file);
             lock (_gate)
                 if (_maps.TryGetValue(file, out var cached) && cached.Atlas == atlas && cached.Modified == modified)
@@ -78,7 +90,7 @@ public sealed partial class KiboResources
                 {
                     if (item == null || string.IsNullOrEmpty(item.Id) || string.IsNullOrEmpty(item.Name)) continue;
                     if (!portraits.TryGetValue(item.Id, out var url))
-                        portraits[item.Id] = url = Portrait(root, item.Id) == null ? null :
+                        portraits[item.Id] = url = Portrait(root, item.Id, bundledRoot) == null ? null :
                             Host + "portraits/" + item.Id + ".png";
                     species.Add(item with { Portrait = url, Time = item.Time ?? "",
                         Probability = item.Probability is >= 0 and <= 100 ? item.Probability : null });
@@ -184,13 +196,13 @@ public sealed partial class KiboResources
         return bytes.AsSpan().StartsWith(magic) ? bytes : null;
     }
 
-    public byte[]? Image(string root, string path)
+    public byte[]? Image(string root, string path, string? bundledRoot = null)
     {
         if (!path.EndsWith(".png", StringComparison.Ordinal)) return null;
         if (path[..^4].Split('/') is not ["", "kibo", var kind, var key]) return null;
         if (kind == "evidence")
             lock (_gate) return _evidence.GetValueOrDefault(key);
-        try { return kind == "portraits" && Portrait(root, key) is { } file ? ReadPng(file) : null; }
+        try { return kind == "portraits" && Portrait(root, key, bundledRoot) is { } file ? ReadPng(file) : null; }
         catch (Exception e) when (Missing(e)) { return null; }
     }
 }

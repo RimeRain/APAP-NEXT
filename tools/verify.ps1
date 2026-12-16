@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path)
 
@@ -13,6 +13,11 @@ $required = @(
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
+    'content/games/azur-promilia/icons/egg.webp', 'content/games/azur-promilia/icons/special.webp',
+    'content/games/azur-promilia/kibo/v1/felis.json', 'content/games/azur-promilia/kibo/v1/sprout-valley.json',
+    'content/games/azur-promilia/kibo/v1/sources.json',
+    'content/games/azur-promilia/models/zh-CN/det.onnx', 'content/games/azur-promilia/models/zh-CN/rec.onnx',
+    'content/games/azur-promilia/models/zh-CN/keys.txt',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
 )
 $source = @{}
@@ -58,11 +63,14 @@ try {
         $expected = $Matches[1]
         $name = $Matches[2]
         if (!$verified.Add($name) -or !$source.ContainsKey($name)) { throw "重复或缺失 $name" }
-        if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|routes|maps|records|workshop|WebView2|models)(/|$)|\.sqlite3?$|\.db$|\.onnx$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
-            ($name -like 'content/*' -and $name -notin $required) -or
+        $isBundledOcr = $name -cmatch '^content/games/azur-promilia/models/zh-CN/(det\.onnx|rec\.onnx|keys\.txt)$'
+        $isBundledPortrait = $name -cmatch '^content/games/azur-promilia/kibo/v1/portraits/\d{6}\.png$'
+        if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|routes|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
+            (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr) -or
+            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
-            ($name -like '*.png' -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$')) {
-            throw "包含首版范围外的数据 $name"
+            ($name -like '*.png' -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait)) {
+            throw "包含发布范围外的数据 $name"
         }
         $stream = Open-ReleaseStream $name
         try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }

@@ -120,7 +120,7 @@ internal sealed partial class Shell
             ServeGenerated(core, args, () => _workspace.AtlasOverview(map));
             return;
         }
-        string? path = icon ? Path.Combine(_workspace.Root, "icons", Path.GetFileName(uri.AbsolutePath))
+        string? path = icon ? _workspace.IconPath(Path.GetFileName(uri.AbsolutePath))
             : _workspace.AtlasPath(map);
         if (path != null)
         {

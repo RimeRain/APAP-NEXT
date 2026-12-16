@@ -124,6 +124,17 @@ public sealed class GameLibrary
                 {
                     if (image.Width != data.Width || image.Height != data.Height) throw new DataError("atlas.invalid");
                 }
+                if (manifest.Files.ContainsKey("nav2d.json") != manifest.Files.ContainsKey("nav2d.png"))
+                    throw new DataError("atlas.invalid");
+                if (manifest.Files.ContainsKey("nav2d.json") && TryLoadNavMask(directory, data) is null)
+                    throw new DataError("atlas.invalid");
+                break;
+            case "reference":
+                foreach (string name in manifest.Files.Keys)
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, name)));
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object) throw new DataError("pack.manifest");
+                }
                 break;
             case "visual":
                 using (var rules = ScreenRules.Load(Path.Combine(directory, "visual"), _locale))

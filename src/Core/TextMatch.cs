@@ -2,8 +2,9 @@ namespace Apap.Core;
 
 public static class TextMatch
 {
-    public static bool Accepts(string line, string[] positive, string[]? negative = null, bool exact = false) =>
-        Rank(Compact(line), positive, negative, exact) > 0;
+    public static bool Accepts(string line, string[] positive, string[]? negative = null, bool exact = false,
+        ScriptConverter? converter = null) =>
+        Rank(Compact(converter is null ? line : converter.Convert(line)), positive, negative, exact) > 0;
 
     public static string Compact(string line)
     {

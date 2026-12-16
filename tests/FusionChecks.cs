@@ -1,3 +1,4 @@
+using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
 
@@ -242,5 +243,115 @@ internal static partial class Program
         var nearest = pinTable!.FindNearest(centerWorld, maxDistanceMeters: 10.0);
         Check(nearest.HasValue && Math.Abs(nearest.Value.Pin.AltitudeMeters - 150.5) < 1e-6 &&
               nearest.Value.DistanceMeters < 0.01, "nearest Z-calibration pin resolves accurately");
+
+        // P1-1: PackFiles whitelist & SHA-256 contract for reference packs and optional map nav/elevation attachments.
+        string validHash = new('a', 64);
+        var hostVer = new Version(1, 0, 0);
+        var refSpec = new PackManifest("ref-pack", "1.0.0", "Ref", "Team", "reference", "azur-promilia", "1.0.0", "sprout-valley",
+            new() { ["tables/collectibles.json"] = validHash, ["tables/kibo_eggs.json"] = validHash });
+        PackFiles.Validate(refSpec, "azur-promilia", hostVer, "zh-CN");
+        Check(PackFiles.Supports("reference"), "reference pack type is supported");
+
+        var mapWithNav = new PackManifest("map-pack", "1.0.0", "Map", "Team", "map", "azur-promilia", "1.0.0", "sprout-valley",
+            new() { ["atlas.json"] = validHash, ["atlas.png"] = validHash, ["nav2d.json"] = validHash, ["nav2d.png"] = validHash });
+        PackFiles.Validate(mapWithNav, "azur-promilia", hostVer, "zh-CN");
+
+        bool rejectedTraversal = false;
+        try
+        {
+            var badSpec = refSpec with { Files = new() { ["../escape.json"] = validHash } };
+            PackFiles.Validate(badSpec, "azur-promilia", hostVer, "zh-CN");
+        }
+        catch (DataError) { rejectedTraversal = true; }
+        Check(rejectedTraversal, "pack path traversal is strictly rejected");
+
+        bool rejectedOutsideTables = false;
+        try
+        {
+            var badType = refSpec with { Files = new() { ["routes/other.json"] = validHash } };
+            PackFiles.Validate(badType, "azur-promilia", hostVer, "zh-CN");
+        }
+        catch (DataError) { rejectedOutsideTables = true; }
+        Check(rejectedOutsideTables, "reference pack rejects files outside tables/");
+
+        // P1-2: Multi-pass greedy longest-match ScriptConverter & TextMatch integration.
+        const string sampleDictJson = """
+            {
+              "schema": 1,
+              "name": "test_conv",
+              "game_phrases": { "AB": "X", "ABC": "LONG" },
+              "passes": [
+                { "name": "chars", "map": { "D": "d" } }
+              ]
+            }
+            """;
+        Check(ScriptConverter.TryParseJson(sampleDictJson, out var sampleConv, out _) &&
+              sampleConv.Convert("ABCD") == "LONGd" && sampleConv.Convert("ABD") == "Xd",
+            "ScriptConverter applies greedy longest-match across game_phrases and passes");
+        Check(ScriptConverter.Identity.Convert("unchanged") == "unchanged",
+            "ScriptConverter.Identity is a no-op");
+        Check(!ScriptConverter.TryParseJson("""{"schema":99}""", out _, out var badSchema) &&
+              badSchema == "lang.unsupportedSchema", "unsupported script dictionary schema rejected");
+
+        string langPath = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+            "content", "games", "azur-promilia", "lang", "zh_tw_to_zh_cn.json");
+        if (File.Exists(langPath))
+        {
+            Check(ScriptConverter.TryLoadFile(langPath, out var twConv, out _) && twConv.EntryCount > 3000,
+                "bundled OpenCC zh_tw_to_zh_cn dictionary loads cleanly");
+            // \u522A\u9664\u6A19\u8A18 (Traditional) -> \u5220\u9664\u6807\u8BB0 (Simplified)
+            Check(twConv.Convert("\u522A\u9664\u6A19\u8A18") == "\u5220\u9664\u6807\u8BB0",
+                "game_phrases converts Traditional UI label to Simplified");
+            Check(TextMatch.Accepts("\u522A\u9664\u6A19\u8A18", ["\u5220\u9664\u6807\u8BB0"], converter: twConv),
+                "TextMatch.Accepts matches Traditional text via ScriptConverter");
+        }
+
+        // P1-3: External reference tables (collectibles, exploration points, Kibo eggs) & track anchor selector.
+        const string collectiblesJson = """
+            {
+              "items": [
+                { "id": 10, "name": "OreA", "map_x": 0.0, "map_y": 0.0, "world_y_alt": 120.0 },
+                { "id": 11, "name": "OutOfBounds", "map_x": 99999.0, "map_y": 0.0 }
+              ]
+            }
+            """;
+        Check(ReferenceTables.TryParseCollectiblesJson(collectiblesJson, sproutAtlas, out var collPts, out _) &&
+              collPts.Length == 1 && collPts[0].Category == ReferencePointCategory.Collectible,
+            "collectibles table parses and filters out-of-bounds entries");
+
+        const string explorationJson = """
+            {
+              "maps": {
+                "sprout_valley": {
+                  "chest": [{ "id": 20, "name": "Chest1", "map_x": 39.00952, "map_y": 0.0 }],
+                  "kiboPuzzle": [{ "id": 21, "label": "Puzzle1", "map_x": -39.00952, "map_y": 0.0 }]
+                }
+              }
+            }
+            """;
+        Check(ReferenceTables.TryParseExplorationJson(explorationJson, sproutAtlas, out var expPts, out _) &&
+              expPts.Length == 2 && expPts[0].Category == ReferencePointCategory.Chest &&
+              expPts[1].Category == ReferencePointCategory.KiboPuzzle,
+            "exploration_points table parses multiple categories for normalized map ID");
+
+        const string eggsJson = """
+            {
+              "maps": {
+                "sprout_valley": {
+                  "fixed_kibo_eggs": [{ "id": 30, "name": "Egg1", "map_x": 1950.476, "map_y": 0.0, "world_y_alt": 95.0 }]
+                }
+              }
+            }
+            """;
+        Check(ReferenceTables.TryParseKiboEggsJson(eggsJson, sproutAtlas, out var eggPts, out _) &&
+              eggPts.Length == 1 && eggPts[0].Category == ReferencePointCategory.Egg,
+            "kibo_eggs table parses fixed_kibo_eggs entries");
+
+        var allRef = collPts.Concat(expPts).Concat(eggPts).ToArray();
+        WorldPoint[] sampleRoute = [centerWorld, new(centerWorld.X + 5, centerWorld.Y), new(centerWorld.X + 10, centerWorld.Y)];
+        var chosen = ReferenceTables.SelectTrackAnchor(allRef, sampleRoute, maxRangeMeters: 250.0);
+        Check(chosen != null && chosen.Point.Id == 10 && Math.Abs(chosen.CoverageRatio - 1.0) < 1e-6 &&
+              chosen.MeanDistanceMeters < 10.0,
+            "SelectTrackAnchor chooses highest-coverage lowest-mean-distance reference point");
     }
 }

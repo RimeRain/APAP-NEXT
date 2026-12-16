@@ -12,6 +12,7 @@
     <Compile Include="../src/Games/AzurPromilia/MapContracts.cs" Link="MapContracts.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMask.cs" Link="NavMask.cs"/>
     <Compile Include="../src/Games/AzurPromilia/ElevationField.cs" Link="ElevationField.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/ReferenceTables.cs" Link="ReferenceTables.cs"/>
     <Compile Include="../src/Games/AzurPromilia/GroundPlanner.cs" Link="GroundPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>

@@ -12,7 +12,7 @@ public static class PackFiles
 {
     private const int MaxFiles = 512;
     private const long MaxBytes = 192L * 1024 * 1024;
-    private static readonly HashSet<string> Types = ["route", "map", "visual", "strategy", "playlist"];
+    private static readonly HashSet<string> Types = ["route", "map", "visual", "strategy", "playlist", "reference"];
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
         { "con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6",
           "com7", "com8", "com9", "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" };
@@ -59,7 +59,9 @@ public static class PackFiles
             bool allowed = spec.Type switch
             {
                 "route" => file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal),
-                "map" => file is "atlas.json" or "atlas.png",
+                "map" => file is "atlas.json" or "atlas.png" or "nav2d.json" or "nav2d.png"
+                    or "map_scale_and_tp.json" or "elevation.json" or "z_cal_pins.json",
+                "reference" => file.StartsWith("tables/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal),
                 "playlist" => file == "playlist.json" ||
                     (file.StartsWith("routes/", StringComparison.Ordinal) && file.EndsWith(".json", StringComparison.Ordinal)),
                 "strategy" => file == "strategy.json",

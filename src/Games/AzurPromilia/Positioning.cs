@@ -299,7 +299,8 @@ public sealed class Positioning(GameSession game)
         if (fix.Position is { } player)
         {
             _mapSeed = player;
-            if (!_continuity.Landing) run.Measure(player, fix.Score);
+            if (_continuity.Landing) _continuity.RecheckAfterMap(player);
+            else run.Measure(player, fix.Score);
         }
         _needMap = false;
         _closing = true;

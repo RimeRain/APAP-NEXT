@@ -38,9 +38,9 @@ internal sealed class PositionContinuity
         _misses = _count = 0;
     }
 
-    public void RecheckAfterMap()
+    public void RecheckAfterMap(WorldPoint? relocated = null)
     {
-        Reset(_landing);
+        Reset(relocated ?? _landing);
         _recovering = !Landing;
     }
 
@@ -66,7 +66,7 @@ internal sealed class PositionContinuity
         if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } ||
             fix is not { Ambiguous: false, Score: >= .40 and <= 1.001, Position: { } point } ||
             !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
-            (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > 24)) ||
+            (_landing is { } expected && expected.DistanceTo(point) > 24) ||
             (Position is { } last && last.DistanceTo(point) > 8 + dt * metersPerSecond * 2.2))
         {
             _first = null;
@@ -85,7 +85,8 @@ internal sealed class PositionContinuity
             // A turn of the camera does not change the player's facing. Compare the arrow
             // across north using circular distance. During recovery allow motion while braking.
             if (_first is not { } first || first.Flying != scene.Flying || first.Mounted != scene.Mounted ||
-                (Landing && Math.Abs(Math.IEEERemainder(heading - first.Heading, 360)) > 30) ||
+                (Landing && double.IsFinite(heading) && double.IsFinite(first.Heading) &&
+                 Math.Abs(Math.IEEERemainder(heading - first.Heading, 360)) > 30) ||
                 first.Point.DistanceTo(point) > (Landing ? 3 : 2 + (capturedMs - first.At) * .002 * metersPerSecond))
             {
                 _first = new(point, capturedMs, scene.Flying, scene.Mounted, heading);

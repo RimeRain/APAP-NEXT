@@ -14,6 +14,8 @@ internal sealed class MiniSearch : IDisposable
     private const int Diameter = 184;
     private const int Half = 76;
     private const int Tile = 2 * Half;
+    // Match v91 spectral_localizer.py r_in=34px to fully exclude the rotating player arrow and FOV cone.
+    private const int InnerMaskRadius = 34;
     private const double PhaseResponseFloor = 0.08;
     private const double PhaseMaxShiftPx = 42.0;
 
@@ -58,8 +60,8 @@ internal sealed class MiniSearch : IDisposable
 
         _ringMask = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.Black);
         Cv2.Circle(_ringMask, new Point(Half, Half), Half - 2, Scalar.White, -1);
-        Cv2.Circle(_ringMask, new Point(Half, Half), 13, Scalar.Black, -1);
-        _phaseWindow = BuildAnnularWindow(Tile, Half, 13.0, Half - 2.0);
+        Cv2.Circle(_ringMask, new Point(Half, Half), InnerMaskRadius, Scalar.Black, -1);
+        _phaseWindow = BuildAnnularWindow(Tile, Half, InnerMaskRadius, Half - 2.0);
     }
 
     public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide,
@@ -111,11 +113,12 @@ internal sealed class MiniSearch : IDisposable
         Cv2.CvtColor(bgrTile, gray, ColorConversionCodes.BGR2GRAY);
         using var edge = BuildEdgeSignal(gray);
 
-        // Tier 1: PhaseF FFT + Huber Gauss-Newton sub-pixel polish (requires prior and non-wide).
+        // Tier 1: PhaseF FFT + Huber Gauss-Newton sub-pixel polish (try whenever prior is available; slightly stricter floor when wide).
         bool outOfRadius = false;
-        if (prior is { } p && !wide)
+        if (prior is { } p)
         {
-            var tier1 = TryPhaseCorrelate(bgrTile, edge, p, out outOfRadius);
+            double floor = wide ? 0.12 : PhaseResponseFloor;
+            var tier1 = TryPhaseCorrelate(bgrTile, edge, p, floor, out outOfRadius);
             if (tier1 != null)
             {
                 _missStreak = 0;
@@ -171,7 +174,7 @@ internal sealed class MiniSearch : IDisposable
         return ambiguousFallback;
     }
 
-    private MiniFix? TryPhaseCorrelate(Mat bgrTile, Mat qryEdge, WorldPoint prior, out bool outOfRadius)
+    private MiniFix? TryPhaseCorrelate(Mat bgrTile, Mat qryEdge, WorldPoint prior, double responseFloor, out bool outOfRadius)
     {
         outOfRadius = false;
         int cx = (int)Math.Round(prior.X / _metersX);
@@ -193,7 +196,7 @@ internal sealed class MiniSearch : IDisposable
             outOfRadius = true;
             return null;
         }
-        if (response < PhaseResponseFloor) return null;
+        if (response < responseFloor) return null;
 
         double dx = shift.X;
         double dy = shift.Y;
@@ -368,7 +371,7 @@ internal sealed class MiniSearch : IDisposable
         }
     }
 
-    private MiniFix? TrySpectralE(Mat bgrTile, WorldPoint prior, double radiusM)
+    internal MiniFix? TrySpectralE(Mat bgrTile, WorldPoint prior, double radiusM)
     {
         int cx = (int)Math.Round(prior.X / _metersX);
         int cy = (int)Math.Round(prior.Y / _metersY);
@@ -382,6 +385,13 @@ internal sealed class MiniSearch : IDisposable
         if (w < Tile + 8 || h < Tile + 8) return null;
 
         using var refSub = new Mat(_scaledBgr, new Rect(x0, y0, w, h));
+        using var refGray = new Mat();
+        using var qryGray = new Mat();
+        Cv2.CvtColor(refSub, refGray, ColorConversionCodes.BGR2GRAY);
+        Cv2.CvtColor(bgrTile, qryGray, ColorConversionCodes.BGR2GRAY);
+        using var refDog = BuildDogBandpass(refGray);
+        using var qryDog = BuildDogBandpass(qryGray);
+
         using var refLab = new Mat();
         using var qryLab = new Mat();
         Cv2.CvtColor(refSub, refLab, ColorConversionCodes.BGR2Lab);
@@ -390,20 +400,33 @@ internal sealed class MiniSearch : IDisposable
         var rCh = Cv2.Split(refLab);
         var qCh = Cv2.Split(qryLab);
         using var combined = new Mat(h - Tile + 1, w - Tile + 1, MatType.CV_32FC1, Scalar.All(0));
-        double[] weights = [0.45, 0.275, 0.275];
+        double totalWeight = 0.0;
         try
         {
-            for (int c = 0; c < 3; c++)
+            using (var dogResp = FftMaskedNcc(refDog, qryDog, _phaseWindow))
+            {
+                if (dogResp != null)
+                {
+                    Cv2.AddWeighted(combined, 1.0, dogResp, 0.50, 0, combined);
+                    totalWeight += 0.50;
+                }
+            }
+
+            // CIELAB chroma channels (a, b), skipping near-flat chroma (e.g. uniform snow) per v91 _crop_lab_ab.
+            for (int c = 1; c <= 2; c++)
             {
                 using var rF = new Mat();
                 using var qF = new Mat();
                 rCh[c].ConvertTo(rF, MatType.CV_32FC1);
                 qCh[c].ConvertTo(qF, MatType.CV_32FC1);
-                using var qZero = NormalizeMasked(qF, _ringMask);
-                if (qZero == null) return null;
-                Cv2.Multiply(qZero, _phaseWindow, qZero);
-                using var resp = FftCorrelate(rF, qZero);
-                Cv2.AddWeighted(combined, 1.0, resp, weights[c], 0, combined);
+                Cv2.MeanStdDev(qF, out _, out var qStd, _ringMask);
+                if (qStd.Val0 < 1.5) continue;
+                using var resp = FftMaskedNcc(rF, qF, _phaseWindow);
+                if (resp != null)
+                {
+                    Cv2.AddWeighted(combined, 1.0, resp, 0.25, 0, combined);
+                    totalWeight += 0.25;
+                }
             }
         }
         finally
@@ -411,6 +434,9 @@ internal sealed class MiniSearch : IDisposable
             foreach (var m in rCh) m.Dispose();
             foreach (var m in qCh) m.Dispose();
         }
+
+        if (totalWeight < 1e-6) return null;
+        combined.ConvertTo(combined, MatType.CV_32FC1, 1.0 / totalWeight);
 
         Cv2.MinMaxLoc(combined, out _, out double peak, out _, out Point best);
         if (!double.IsFinite(peak) || peak < 0.28) return null;
@@ -422,38 +448,86 @@ internal sealed class MiniSearch : IDisposable
         return new MiniFix(pos, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), false);
     }
 
-    private static Mat FftCorrelate(Mat fieldF, Mat weightedKernel)
+    /// <summary>
+    /// Padfield (2012) local-energy masked FFT NCC matching v91 spectral_localizer._fft_masked_ncc_surface.
+    /// Prevents bright high-contrast patches from creating false global peaks.
+    /// </summary>
+    private static Mat? FftMaskedNcc(Mat fieldF, Mat queryF, Mat weightF)
     {
-        int outH = fieldF.Rows - weightedKernel.Rows + 1;
-        int outW = fieldF.Cols - weightedKernel.Cols + 1;
+        double wSum = Cv2.Sum(weightF).Val0;
+        if (wSum < 1e-6) return null;
+
+        using var qW = new Mat();
+        Cv2.Multiply(queryF, weightF, qW);
+        double qMean = Cv2.Sum(qW).Val0 / wSum;
+
+        using var qZero = new Mat();
+        Cv2.Subtract(queryF, Scalar.All(qMean), qZero);
+        using var qwImg = new Mat();
+        Cv2.Multiply(qZero, weightF, qwImg);
+        double qNorm = Cv2.Norm(qwImg, NormTypes.L2);
+        double qEnergy = qNorm * qNorm;
+        if (qEnergy < 1e-6) return null;
+
+        int outH = fieldF.Rows - queryF.Rows + 1;
+        int outW = fieldF.Cols - queryF.Cols + 1;
         int dftH = Cv2.GetOptimalDFTSize(fieldF.Rows);
         int dftW = Cv2.GetOptimalDFTSize(fieldF.Cols);
 
-        using var fPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
-        using var kPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
-        var fMean = Cv2.Mean(fieldF).Val0;
-        using (var fRoi = new Mat(fPad, new Rect(0, 0, fieldF.Cols, fieldF.Rows)))
-            Cv2.Subtract(fieldF, Scalar.All(fMean), fRoi);
-        using (var kRoi = new Mat(kPad, new Rect(0, 0, weightedKernel.Cols, weightedKernel.Rows)))
-            weightedKernel.CopyTo(kRoi);
+        double sMean = Cv2.Mean(fieldF).Val0;
+        using var sCentered = new Mat();
+        Cv2.Subtract(fieldF, Scalar.All(sMean), sCentered);
+        using var s2 = new Mat();
+        Cv2.Multiply(sCentered, sCentered, s2);
+        using var w2 = new Mat();
+        Cv2.Multiply(weightF, weightF, w2);
 
-        using var fSpec = new Mat();
-        using var kSpec = new Mat();
+        using var num = Correlate2D(sCentered, qwImg, dftH, dftW, outH, outW);
+        using var locE = Correlate2D(s2, w2, dftH, dftW, outH, outW);
+
+        Cv2.Max(locE, 0.0, locE);
+        locE.ConvertTo(locE, MatType.CV_32FC1, qEnergy);
+        Cv2.Sqrt(locE, locE);
+        Cv2.Add(locE, Scalar.All(1e-5), locE);
+
+        var ncc = new Mat();
+        Cv2.Divide(num, locE, ncc);
+        Cv2.Min(ncc, 1.0, ncc);
+        Cv2.Max(ncc, -1.0, ncc);
+        return ncc;
+    }
+
+    private static Mat Correlate2D(Mat a, Mat b, int dftH, int dftW, int outH, int outW)
+    {
+        using var aPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
+        using var bPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
+        using (var aRoi = new Mat(aPad, new Rect(0, 0, a.Cols, a.Rows)))
+            a.CopyTo(aRoi);
+        using (var bRoi = new Mat(bPad, new Rect(0, 0, b.Cols, b.Rows)))
+            b.CopyTo(bRoi);
+
+        using var aSpec = new Mat();
+        using var bSpec = new Mat();
         using var prod = new Mat();
         using var inv = new Mat();
-        Cv2.Dft(fPad, fSpec, DftFlags.ComplexOutput);
-        Cv2.Dft(kPad, kSpec, DftFlags.ComplexOutput);
-        Cv2.MulSpectrums(fSpec, kSpec, prod, DftFlags.None, conjB: true);
+        Cv2.Dft(aPad, aSpec, DftFlags.ComplexOutput);
+        Cv2.Dft(bPad, bSpec, DftFlags.ComplexOutput);
+        Cv2.MulSpectrums(aSpec, bSpec, prod, DftFlags.None, conjB: true);
         Cv2.Dft(prod, inv, DftFlags.Inverse | DftFlags.RealOutput | DftFlags.Scale);
+        return new Mat(inv, new Rect(0, 0, outW, outH)).Clone();
+    }
 
-        double kNorm = Cv2.Norm(weightedKernel, NormTypes.L2);
-        Cv2.MeanStdDev(fieldF, out _, out var fStd);
-        int activePixels = Cv2.CountNonZero(weightedKernel);
-        double fNorm = fStd.Val0 * Math.Sqrt(Math.Max(1, activePixels));
-        double denom = Math.Max(1e-3, kNorm * fNorm);
-        var cropped = new Mat(inv, new Rect(0, 0, outW, outH)).Clone();
-        cropped *= (1.0 / denom);
-        return cropped;
+    private static Mat BuildDogBandpass(Mat gray)
+    {
+        using var grayF = new Mat();
+        gray.ConvertTo(grayF, MatType.CV_32FC1);
+        using var gSmall = new Mat();
+        using var gLarge = new Mat();
+        Cv2.GaussianBlur(grayF, gSmall, new Size(0, 0), 1.2);
+        Cv2.GaussianBlur(grayF, gLarge, new Size(0, 0), 4.0);
+        var dog = new Mat();
+        Cv2.Subtract(gSmall, gLarge, dog);
+        return dog;
     }
 
     private void EnsureGlobalSift(CancellationToken token)

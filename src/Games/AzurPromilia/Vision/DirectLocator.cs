@@ -249,7 +249,8 @@ internal sealed class DirectLocator : IDisposable
     private static Mat BuildValidMask(Mat bgr)
     {
         var mask = new Mat(Tile, Tile, MatType.CV_32FC1, Scalar.All(0));
-        const double innerSq = 13.0 * 13.0;
+        // Match v91 r_in=34px so the rotating player arrow and glowing FOV cone never pollute alignment.
+        const double innerSq = 34.0 * 34.0;
         const double outerSq = (Half - 2.0) * (Half - 2.0);
         for (int y = 0; y < Tile; y++)
         {

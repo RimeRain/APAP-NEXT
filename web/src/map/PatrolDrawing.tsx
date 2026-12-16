@@ -7,7 +7,7 @@ import type { Atlas, Discovery, Route } from '../model'
 import { t } from '../text'
 import { useWorkspace } from '../workspace'
 import { report } from '../ui'
-import { latLng, useGroup, type Layers } from './Drawing'
+import { latLng, mapPanes, useGroup, type Layers } from './Drawing'
 import { routeColor } from './usePatrol'
 
 export function DiscoveryFilters({ mapId, layers, setLayers }: {
@@ -54,7 +54,7 @@ export function PatrolDrawing({ map, atlas, layers, route, selected, choose }: {
         const positions = path.points.map(latLng)
         if (path.loop && positions.length) positions.push(positions[0])
         L.polyline(positions, {
-          color: routeColor(row.id), opacity: .76, weight: 2.75, dashArray: '6 6', interactive: false,
+          pane: mapPanes.features, color: routeColor(row.id), opacity: .76, weight: 2.75, dashArray: '6 6', interactive: false,
         }).addTo(ghosts)
       }
     }

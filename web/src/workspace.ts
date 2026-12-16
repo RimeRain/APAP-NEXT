@@ -159,11 +159,16 @@ export function useWorkspaceState() {
     setHistoryTab(tab)
     go('history')
   }
+  async function deleteMark(id: number): Promise<boolean> {
+    const removed = await request('deleteMark', { id })
+    if (removed) refreshMarks(n => n + 1)
+    return removed
+  }
   return {
     page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
-    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, queueIssue, setQueue, enqueue, start, starting, markRevision,
+    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, queueIssue, setQueue, enqueue, start, starting, markRevision, deleteMark,
     highlight, inspect, loadEarlier, clearHighlight: () => setHighlight(undefined), editRequest, edit,
     clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, draftChanged, setDraftChanged,
   }

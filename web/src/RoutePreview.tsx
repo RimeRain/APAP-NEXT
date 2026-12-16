@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { createPortal } from 'react-dom'
 import { request } from './bridge'
 import { routeColor } from './map/usePatrol'
+import { atlasOverviewUrl } from './map/tileMath'
 import type { Atlas, Point, Summary } from './model'
 import { sketchBox, sketchHeight, sketchPath, sketchPosition, sketchWidth, type Sketch } from './routeSketch'
 import { mapName, metric, t } from './text'
@@ -63,14 +64,14 @@ function draw(canvas: HTMLCanvasElement, { route, plan, atlas, image }: Sketch) 
   }
 }
 
-// Reuse the visible patrol map when possible. Keep decoded images only while the queue is open.
+// Use the downsampled map overview for route hover cards. Keep decoded images only while the queue is open.
 function atlasImage(atlas: Atlas, cache: Map<string, Promise<HTMLImageElement | undefined>>) {
-  const url = 'https://atlas.next.invalid/current.png?map=' + encodeURIComponent(atlas.id) +
-    '&v=' + encodeURIComponent(atlas.revision)
+  const url = atlasOverviewUrl(atlas)
   let promise = cache.get(url)
   if (!promise) {
-    const image = Array.from(document.images).find(item => item.src === url && item.naturalWidth) ?? new Image()
-    if (!image.src) { image.decoding = 'async'; image.src = url }
+    const image = new Image()
+    image.decoding = 'async'
+    image.src = url
     promise = image.decode().then(() => image, () => { cache.delete(url); return undefined })
     cache.set(url, promise)
     if (cache.size > 2) cache.delete(cache.keys().next().value!)

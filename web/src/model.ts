@@ -222,6 +222,7 @@ export interface Commands {
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number }, TrackPage]
   mark: [{ position: Point; detail: string; mapId: string }, Discovery]
+  deleteMark: [{ id: number }, boolean]
   workshop: [{ refresh: boolean }, Work[]]
   playlist: [ById, Job[]]
   install: [ById, Work[]]

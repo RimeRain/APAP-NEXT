@@ -32,12 +32,17 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
   }
   return <aside className="rail">
     <div className="brand">
-      <button className="brand-label" onClick={() => go('home')} title="APAP NEXT">
-        <img src="./mark.svg" width="34" height="34" alt="" />
-        <span>AzurPromilia<b>AutoPilot <em>NEXT</em></b></span>
+      <button className="brand-label" onClick={folded ? toggle : () => go('home')}
+        title={folded ? t('nav.expand') : 'APAP NEXT'}
+        aria-label={folded ? t('nav.expand') : 'APAP NEXT'}>
+        <span className="brand-icon" aria-hidden="true">
+          <img className="brand-logo" src="./mark.svg" width="34" height="34" alt="" />
+          <span className="brand-expand"><PanelLeftOpen size={18} /></span>
+        </span>
+        <span className="brand-text">AzurPromilia<b>AutoPilot <em>NEXT</em></b></span>
       </button>
-      <IconButton icon={folded ? PanelLeftOpen : PanelLeftClose} onClick={toggle}
-        label={t(folded ? 'nav.expand' : 'nav.collapse')} />
+      {!folded && <IconButton className="brand-collapse" icon={PanelLeftClose} onClick={toggle}
+        label={t('nav.collapse')} />}
     </div>
     <nav aria-label={t('nav.title')}>
       <div className="rail-group"><span className="group-label">{t('nav.overview')}</span>

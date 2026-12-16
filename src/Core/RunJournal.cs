@@ -73,6 +73,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     {
         var db = new SqliteConnection(_connection);
         db.Open();
+        Execute(db, "PRAGMA foreign_keys = ON;");
         return db;
     }
 
@@ -225,6 +226,15 @@ public sealed partial class RunJournal : IAsyncDisposable
         long id = (long)cmd.ExecuteScalar()!;
         Interlocked.Increment(ref _revision);
         return new(id, now, kind, point, mapId, source, detail);
+    }
+
+    public bool DeleteMark(long id)
+    {
+        using var db = Open();
+        using var cmd = Query(db, "DELETE FROM discoveries WHERE id=$0 AND kind='discovery.manual'", id);
+        int removed = cmd.ExecuteNonQuery();
+        if (removed > 0) Interlocked.Increment(ref _revision);
+        return removed > 0;
     }
 
     private ResultPage<T> Page<T>(string table, int page, int size, Func<SqliteDataReader, T> convert)

@@ -26,8 +26,9 @@ internal sealed class PatrolRotation(bool enabled, double interval, string party
         _lastSwitch is long last && now >= last && now - last <= duration;
 
     // Camera HUD, minimap and icon effects have different lifetimes. Keep observing valid fixes.
-    public bool MapGrace(long now) => Within(now, 350);
+    public bool MapGrace(long now) => Within(now, 750);
     public bool LightEffect(long capturedMs) => Within(capturedMs, 750);
+    public bool FlightGrace(long capturedMs) => Within(capturedMs, 1200);
     public bool Settling(long now) => Within(now, 850);
 
     public void Tick(RunContext run, Scene scene, Waypoint target, double remaining, double speed,
@@ -41,7 +42,8 @@ internal sealed class PatrolRotation(bool enabled, double interval, string party
     internal InputAction? Plan(long now, Scene scene, Waypoint target, double remaining, double speed,
         bool cruising, bool verticalActive)
     {
-        if (!enabled || !cruising || verticalActive || scene.Page != "ap.world" || scene.Overlay != null
+        _ = cruising;
+        if (!enabled || verticalActive || scene.Page != "ap.world" || scene.Overlay != null
             || !scene.Flying || scene.InCombat || scene.FrameId == _lastFrame
             || target.Travel != Travel.Air || target.Kind is not (WaypointKind.Stop or WaypointKind.Pass)
             || !double.IsFinite(remaining) || !double.IsFinite(speed) || remaining <= target.Radius)

@@ -1,8 +1,12 @@
 .map-workspace {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(315px, 25.2vw, 376px);
+  transition: grid-template-columns 220ms cubic-bezier(.22, 1, .36, 1);
   overflow: hidden; height: 100%;
 }
-.inspector { background: var(--panel); border-left: 1px solid var(--stroke); min-width: 0; min-height: 0; }
+.inspector {
+  background: var(--panel); border-left: 1px solid var(--stroke); min-width: 0; min-height: 0;
+  transition: opacity 180ms ease, visibility 180ms ease, border-color 180ms ease;
+}
 .inspector.editor { display: flex; flex-direction: column; }
 .editor-head { padding: 11px var(--section) 14px; border-bottom: 1px solid var(--stroke); gap: 9px; }
 .editor-head .actions, .point-editor .actions { gap: 0; }
@@ -17,6 +21,63 @@
 .point-editor { gap: 9px; }
 .point-editor .caption { font-size: 13px; }
 .point-editor .height-source { line-height: var(--field); color: var(--dim); }
+.waypoint-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.waypoint-item {
+  border: 1px solid var(--stroke); border-radius: 10px; background: var(--panel); overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.waypoint-item:hover { border-color: var(--edge); }
+.waypoint-item.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--stroke));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.waypoint-item.expanded {
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.waypoint-item.invalid {
+  border-color: color-mix(in srgb, var(--red) 65%, var(--stroke));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 16%, transparent);
+}
+.waypoint-head {
+  width: 100%; display: flex; align-items: center; gap: 7px; padding: 8px 9px;
+  text-align: left; font-size: 13px; color: var(--ink); background: transparent;
+}
+.waypoint-head:hover { background: var(--muted); }
+.waypoint-head:focus-visible { outline-offset: -2px; }
+.waypoint-item.active .waypoint-head { background: var(--wash); }
+.waypoint-item.active .waypoint-head:hover { background: var(--active); }
+.waypoint-item.invalid .waypoint-head { background: var(--red-wash); }
+.waypoint-item.invalid .waypoint-head:hover { background: color-mix(in srgb, var(--red-wash) 80%, var(--hover)); }
+.waypoint-index {
+  flex: none; min-width: 28px; height: 22px; padding: 0 6px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+  background: var(--muted); color: var(--sub);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.waypoint-item.active .waypoint-index { background: var(--accent); color: #fff; }
+.waypoint-item.invalid .waypoint-index {
+  background: color-mix(in srgb, var(--red) 16%, var(--panel)); color: var(--red);
+}
+.waypoint-meta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.waypoint-kind { flex: none; font-size: 12px; font-weight: 600; color: var(--ink); }
+.waypoint-item.active .waypoint-kind { color: var(--green-text); }
+.waypoint-item.invalid .waypoint-kind { color: var(--red); }
+.waypoint-coords { font: 11px/1.3 Consolas, ui-monospace, monospace; color: var(--dim); }
+.waypoint-badge {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 5px;
+}
+.waypoint-badge.tp { background: var(--amber-wash); color: var(--amber); }
+.waypoint-badge.warn { background: var(--red-wash); color: var(--red); }
+.waypoint-chevron { flex: none; color: var(--dim); transition: color 140ms ease; }
+.waypoint-item.active .waypoint-chevron { color: var(--green-text); }
+.waypoint-item.invalid .waypoint-chevron { color: var(--red); }
+.waypoint-body {
+  padding: 10px 10px 11px; border-top: 1px solid var(--stroke); background: var(--panel);
+}
+.waypoint-body .icon-button { width: 28px; height: 28px; }
 .shapes ul { padding: 0; list-style: none; }
 .shapes li { display: flex; align-items: center; gap: 7px; font-size: 13px; border-bottom: 1px solid var(--stroke); padding: 5px 0; }
 .shapes li > svg { color: var(--green-text); }
@@ -34,4 +95,8 @@
   .inspector .segments button { padding-inline: 6px; }
   .inspector .job-buttons .button { padding-inline: 8px; }
   .inspector.panel-scroll { flex: 1; }
+}
+.map-workspace.panel-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
+.map-workspace.panel-collapsed > .inspector {
+  opacity: 0; visibility: hidden; pointer-events: none; border-left-color: transparent; overflow: hidden;
 }

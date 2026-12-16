@@ -79,16 +79,95 @@ function Device({ settings, update }: SectionProps) {
   </>
 }
 
-const functionKeys = Array.from({ length: 12 }, (_, i) => 'F' + (i + 1))
-const keyNames = ['Escape', 'Space', 'Ctrl', ...functionKeys, ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789']
-function KeySelect({ value, onChange, hotkey = false }: {
+const codeMap: Record<string, string> = {
+  Space: 'Space',
+  Escape: 'Escape',
+  Tab: 'Tab',
+  Backspace: 'Backspace',
+  Enter: 'Enter',
+  CapsLock: 'CapsLock',
+  PageUp: 'PageUp',
+  PageDown: 'PageDown',
+  End: 'End',
+  Home: 'Home',
+  ArrowLeft: 'Left',
+  ArrowUp: 'Up',
+  ArrowRight: 'Right',
+  ArrowDown: 'Down',
+  Insert: 'Insert',
+  Delete: 'Delete',
+  Pause: 'Pause',
+  ShiftLeft: 'Shift',
+  ShiftRight: 'RShift',
+  ControlLeft: 'Ctrl',
+  ControlRight: 'RCtrl',
+  AltLeft: 'Alt',
+  AltRight: 'RAlt',
+  Semicolon: ';',
+  Equal: '=',
+  Comma: ',',
+  Minus: '-',
+  Period: '.',
+  Slash: '/',
+  Backquote: '`',
+  BracketLeft: '[',
+  Backslash: '\\',
+  BracketRight: ']',
+  Quote: "'",
+}
+const modifierKeyNames = new Set(['Shift', 'RShift', 'Ctrl', 'RCtrl', 'Alt', 'RAlt'])
+
+function captureKeyName(event: KeyboardEvent): string | undefined {
+  const { code, key } = event
+  if (code in codeMap) return codeMap[code]
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3)
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase()
+  if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(key)) return key.toUpperCase()
+  return undefined
+}
+
+function KeyCapture({ value, onChange, hotkey = false }: {
   value: string; onChange: (key: string) => void; hotkey?: boolean
 }) {
-  const options = hotkey ? functionKeys.slice(0, -1) : keyNames
-  return <select value={value} onChange={e => onChange(e.target.value)}>
-    {!options.includes(value) && <option disabled={hotkey} value={value}>{value || t('settings.neutral')}</option>}
-    {options.map(name => <option key={name}>{name}</option>)}
-  </select>
+  const [listening, setListening] = useState(false)
+  useEffect(() => {
+    if (!listening) return
+    function onKeyDown(event: KeyboardEvent) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.repeat) return
+      if (hotkey && event.code === 'Escape') {
+        setListening(false)
+        return
+      }
+      const next = captureKeyName(event)
+      if (!next || (hotkey && modifierKeyNames.has(next))) {
+        notify(t('settings.keyUnsupported'))
+        return
+      }
+      if (hotkey && next === 'F12') {
+        notify(t('settings.stopKeyReserved'))
+        return
+      }
+      onChange(next)
+      setListening(false)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [listening, hotkey, onChange])
+
+  return <button type="button" className={'key-capture' + (listening ? ' listening' : '')}
+    aria-pressed={listening}
+    onClick={() => setListening(active => !active)}
+    onBlur={() => setListening(false)}>
+    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(hotkey ? 'settings.stopKeyCancel' : 'settings.keyPress')}</span>
+      : <>
+        <kbd className="key-badge">{value || t('settings.neutral')}</kbd>
+        <span className="key-hint">{t('settings.keyClick')}</span>
+      </>}
+  </button>
 }
 function Keys({ settings, update }: SectionProps) {
   const { device, bindings } = settings
@@ -107,7 +186,7 @@ function Keys({ settings, update }: SectionProps) {
             </select>
           </Field>)}
         <Field label={t('settings.stop')}>
-          <KeySelect value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />
+          <KeyCapture value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />
         </Field>
       </div>
     </section>
@@ -116,7 +195,7 @@ function Keys({ settings, update }: SectionProps) {
       <p>{t('settings.keyHelp')}</p>
       <div className="three">
         {Object.entries(bindings).map(([key, value]) => <Field key={key} label={t('key.' + key)}>
-          <KeySelect value={value} onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
+          <KeyCapture value={value} onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
         </Field>)}
       </div>
     </section>

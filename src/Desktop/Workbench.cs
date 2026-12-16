@@ -12,8 +12,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly string _root;
     private readonly string _settingsFile;
     private readonly string _content;
-    private readonly RecentLog _log = new();
+    private readonly RecentLog _log;
     private readonly Diagnostics _diagnostics;
+    private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
     private readonly GameDevice _device;
     private readonly Engine _engine;
@@ -26,12 +27,29 @@ internal sealed partial class Workbench : IAsyncDisposable
     private bool _deviceBound;
     private bool _closed;
 
-    public string? AtlasPath(string? id)
+    public string? AtlasPath(string? id) => AtlasAsset(id)?.Path;
+
+    private (string Path, AtlasInfo Atlas)? AtlasAsset(string? id)
     {
-        if (string.IsNullOrEmpty(id)) return _library.MapPath;
-        if (!GameLibrary.Supported(id)) return null;
-        try { return _library.AssetsFor(id).MapPath; }
+        try
+        {
+            var assets = string.IsNullOrEmpty(id) ? _library.Assets()
+                : GameLibrary.Supported(id) ? _library.AssetsFor(id) : null;
+            return assets?.MapPath != null ? (assets.MapPath, assets.Atlas) : null;
+        }
         catch (Exception e) when (e is JsonException or DataError or IOException) { return null; }
+    }
+
+    public (byte[] Bytes, string ContentType)? AtlasTile(string? id, int z, int x, int y)
+    {
+        var asset = AtlasAsset(id);
+        return asset == null ? null : _tiles.RenderTile(asset.Value.Path, asset.Value.Atlas, z, x, y);
+    }
+
+    public (byte[] Bytes, string ContentType)? AtlasOverview(string? id)
+    {
+        var asset = AtlasAsset(id);
+        return asset == null ? null : _tiles.RenderOverview(asset.Value.Path, asset.Value.Atlas);
     }
     private volatile Dictionary<string, string> _runMaps = [];
     public string Root => _root;
@@ -39,6 +57,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text)
     {
         _root = Directory.CreateDirectory(root).FullName;
+        _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         _settingsFile = Path.Combine(root, "settings.json");
         _content = content;
         _text = text;
@@ -92,14 +111,22 @@ internal sealed partial class Workbench : IAsyncDisposable
     // Capture manual ordering at receipt, before any native dialog or thread-pool scheduling.
     public int ReceiveControl(string command)
     {
+        bool shouldFocus = false;
+        int current;
         lock (_control)
         {
             if (command == "stop") Stop();
             else if (command == "pause") Pause();
-            else if (command == "resume") _engine.Resume();
+            else if (command == "resume")
+            {
+                _engine.Resume();
+                shouldFocus = true;
+            }
             else if (command == "start") _intent++;
-            return _intent;
+            current = _intent;
         }
+        if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
+        return current;
     }
 
     private void UnbindIdle()
@@ -153,6 +180,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_control) UnbindIdle();
         _diagnostics.TraceIfEnabled(_settings.Developer);
+        _tiles.TrimIdle();
     }
 
     private static void ValidateJob(Job job)
@@ -213,6 +241,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _engine.Start(jobs, Create);
         }
+        if (_device.FocusWindow()) _log.Add("device.focused");
     }
 
     private static Settings ReadSettings(Settings candidate)
@@ -254,8 +283,10 @@ internal sealed partial class Workbench : IAsyncDisposable
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally
         {
+            _tiles.Dispose();
             _device.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);
+            _log.Dispose();
         }
     }
 }

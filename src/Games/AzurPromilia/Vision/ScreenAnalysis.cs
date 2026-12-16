@@ -79,13 +79,20 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
             // A boss detail has the boss name instead of the ordinary teleport node title.
             // Re-read the right pane at its original scale, including costs and locked states.
             await RecognizeText("details", token).ConfigureAwait(false);
-            if (!hits.ContainsKey("teleport"))
-                await RecognizeText("teleportButton", token).ConfigureAwait(false);
+            await RecognizeText("teleportButton", token).ConfigureAwait(false);
+        }
+        else if (mini == null && (hits.ContainsKey("teleportTitle") || hits.ContainsKey("teleport") ||
+            target == "ap.map" || hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapSwitch") ||
+            hits.ContainsKey("mapTools")))
+        {
+            await RecognizeText("teleportButton", token).ConfigureAwait(false);
+            if (hits.ContainsKey("teleport") && !hits.ContainsKey("teleportTitle"))
+                await RecognizeText("panelHeader", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
+                hits.Remove("transportCost");
         }
         else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
-        else if (!hits.ContainsKey("teleport"))
-            await RecognizeText("teleportButton", token).ConfigureAwait(false);
 
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
@@ -157,7 +164,11 @@ internal sealed class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText re
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
                 if (rank == 0) continue;
                 double score = line.Score + rank;
-                if (quality.TryGetValue(name, out double current) && current >= score) continue;
+                if (quality.TryGetValue(name, out double current))
+                {
+                    if (current > score) continue;
+                    if (current == score && !(name == "teleport" && line.Bounds.Center.Y > hits[name].Center.Y)) continue;
+                }
                 quality[name] = score;
                 hits[name] = line.Bounds;
             }

@@ -15,6 +15,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const running = useRunningRoute()
   const liveMap = useRunningMap()
   const [view, setView] = useState<Route>()
+  const [panelOpen, setPanelOpen] = useState(true)
   const editing = page === 'editor'
   const ed = useEditor(editing)
   const focus = !editing ? highlight?.row : undefined
@@ -35,10 +36,11 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     return () => { live = false }
   }, [summary, editing, visible])
 
-  return <div className={'map-workspace' + (editing ? '' : ' patrol-view')}>
+  return <div className={'map-workspace' + (editing ? '' : ' patrol-view') + (panelOpen ? '' : ' panel-collapsed')}>
     <ViewBoundary>
       <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} ed={editing ? ed : undefined}
-        route={hidden ? undefined : route} preview={preview} />
+        route={hidden ? undefined : route} preview={preview}
+        panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(open => !open)} />
     </ViewBoundary>
     {editing ? <>
       <EditorPanel ed={ed} preview={preview} />

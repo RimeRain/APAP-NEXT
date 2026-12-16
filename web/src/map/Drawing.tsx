@@ -13,6 +13,12 @@ export const defaults = {
   measured: true, prediction: true, rejoin: true, target: true, history: true,
 }
 export type Layers = typeof defaults
+export const mapPanes = {
+  features: 'featuresPane',
+  route: 'routePane',
+  track: 'trackPane',
+} as const
+
 export const colors = {
   path: '#126c51', air: '#635cc9', gap: '#d65835', roads: '#aa8158', fences: '#d35945',
   measured: '#168fde', prediction: '#c18508', rejoin: '#af62dc', target: '#de8121', history: '#6268da',
@@ -21,6 +27,9 @@ export const colors = {
 export const latLng = ({ x, y }: Point) => L.latLng(-y, x)
 export const toPoint = (p: L.LatLng): Point => ({ x: +p.lng.toFixed(2), y: +(-p.lat).toFixed(2) })
 export const boundsOf = (a: Atlas) => L.latLngBounds([0, 0], [-a.height * a.metersPerPixel, a.width * a.metersPerPixel])
+export function fitAtlas(map: L.Map, atlas: Atlas) {
+  map.fitBounds(boundsOf(atlas), { animate: false, padding: [0, 0] })
+}
 export function fitPoints(map: L.Map, ...batches: Point[][]) {
   const bounds = L.latLngBounds([])
   for (const points of batches) for (const point of points) {
@@ -40,9 +49,9 @@ export function useGroup(map: L.Map) {
   }, [group, map])
   return group
 }
-function line(group: L.LayerGroup, points: Point[], color: string, weight: number, dashArray?: string) {
+function line(group: L.LayerGroup, points: Point[], color: string, weight: number, dashArray?: string, pane?: string) {
   return L.polyline(points.map(latLng), {
-    color, weight, dashArray, interactive: false, lineCap: 'round', lineJoin: 'round',
+    color, weight, dashArray, pane, interactive: false, lineCap: 'round', lineJoin: 'round',
   }).addTo(group)
 }
 function symbol(className: string, label = '') {
@@ -86,10 +95,10 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
         if (visibleLayer != null && leg.layer !== visibleLayer) continue
         if (leg.gap) {
           const a = route.points[leg.from], b = route.points[leg.to]
-          if (a && b) line(paths, [a, b], colors.gap, 3, '4 8')
+          if (a && b) line(paths, [a, b], colors.gap, 3, '4 8', mapPanes.route)
         } else {
-          line(paths, leg.path, '#ffffffc8', 6)
-          line(paths, leg.path, draftMode ? leg.travel === 'air' ? colors.air : colors.path : routeColor(route.id), 3.5)
+          line(paths, leg.path, '#ffffffc8', 6, undefined, mapPanes.route)
+          line(paths, leg.path, draftMode ? leg.travel === 'air' ? colors.air : colors.path : routeColor(route.id), 3.5, undefined, mapPanes.route)
         }
       }
     }
@@ -116,7 +125,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       if (!selected && i > 0 && i < route.points.length - 1 && route.points.length > 180) {
         // 密集点保留 Canvas 命中区。点选后才创建可拖动的 DOM 标记。
         const dot = L.circleMarker(latLng(point), {
-          radius: 5, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
+          pane: mapPanes.route, radius: 5, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
         }).addTo(markers)
         if (canEdit) dot.on('click', () => edits.current?.select(i, false))
         return
@@ -136,9 +145,9 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
     function draw(points: Point[], fence: boolean) {
       if (fence && points.length >= 3) {
         L.polygon(points.map(latLng), {
-          color: colors.fences, weight: 2, dashArray: '6 4', fillOpacity: .17, interactive: false,
+          pane: mapPanes.features, color: colors.fences, weight: 2, dashArray: '6 4', fillOpacity: .17, interactive: false,
         }).addTo(feature)
-      } else line(feature, points, fence ? colors.fences : colors.roads, 3, '6 5')
+      } else line(feature, points, fence ? colors.fences : colors.roads, 3, '6 5', mapPanes.features)
     }
     if (route && (layers.features || draftMode)) {
       for (const type of ['roads', 'fences'] as const) {
@@ -174,8 +183,8 @@ function TrackSegment({ map, points, next }: { map: L.Map; points: Point[]; next
   useEffect(() => {
     if (!points.length) return
     const segment = next ? [...points, next] : points
-    line(group, segment, '#ffffffbf', 7)
-    line(group, segment, colors.history, 4)
+    line(group, segment, '#ffffffbf', 7, undefined, mapPanes.track)
+    line(group, segment, colors.history, 4, undefined, mapPanes.track)
     if (!next) pin(group, points.at(-1)!, symbol('history-point'), t('history.track'))
     return () => { group.clearLayers() }
   }, [group, points, next])
@@ -188,16 +197,19 @@ export function LiveDrawing({ map, layers, follow }: {
   const snapshot = useSnapshot()
   const group = useGroup(map)
   const lines = useMemo(() => ({
-    measured: line(group, [], colors.measured, 3.5),
-    prediction: line(group, [], colors.prediction, 3, '5 7'),
-    rejoin: line(group, [], colors.rejoin, 3, '8 5'),
+    prediction: line(group, [], colors.prediction, 3, '5 7', mapPanes.track),
+    rejoin: line(group, [], colors.rejoin, 3, '8 5', mapPanes.track),
+    measuredHalo: line(group, [], '#ffffffd8', 6, undefined, mapPanes.track),
+    measured: line(group, [], colors.measured, 3.5, undefined, mapPanes.track),
   }), [group])
   const overlay = useGroup(map)
   useEffect(() => {
     const tracks = ['measured', 'prediction', 'rejoin'] as const
     for (const name of tracks) {
       const points = layers[name] && snapshot ? snapshot[name] : []
-      lines[name].setLatLngs(points.map(latLng))
+      const latLngs = points.map(latLng)
+      lines[name].setLatLngs(latLngs)
+      if (name === 'measured') lines.measuredHalo.setLatLngs(latLngs)
     }
   }, [snapshot, layers, lines])
   const x = snapshot?.pose?.x, y = snapshot?.pose?.y

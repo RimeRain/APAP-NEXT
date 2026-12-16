@@ -1,16 +1,81 @@
-import { discoveryDetail } from '../text'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Copy, Crosshair, Expand, ImageOff } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, Crosshair, Expand, ImageOff, Trash2 } from 'lucide-react'
 import { request } from '../bridge'
 import { displayPoint, localImage, type KiboDetail, type KiboEvidence, type KiboSite } from '../kibo'
 import type { Discovery, Point } from '../model'
-import { mapName, message, metric, pointLabel, t, time } from '../text'
-import { Dialog, IconButton, notify } from '../ui'
+import { discoveryDetail, mapName, message, metric, pointLabel, t, time } from '../text'
+import { Dialog, IconButton, notify, useAction } from '../ui'
+import { useWorkspace } from '../workspace'
 import { DiscoveryIcon, markerType } from './DiscoveryIcon'
 import { Portrait } from './KiboCatalog'
 
 type Locate = (point: Point) => void
+
+const DETAIL_CACHE_LIMIT = 200
+const detailCache = new Map<string, Promise<KiboDetail>>()
+
+function evidenceTimestamp(value: string) {
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : -Infinity
+}
+
+function bestEvidenceIndex(evidence: KiboEvidence[]): number {
+  if (!evidence.length) return -1
+  let best = 0
+  for (let i = 1; i < evidence.length; i++) {
+    const a = evidence[best]
+    const b = evidence[i]
+    const worldDiff = Number(b.world) - Number(a.world)
+    if (worldDiff !== 0) {
+      if (worldDiff > 0) best = i
+      continue
+    }
+    const confirmedA = a.reason === 'kibo.passed' || a.reason === 'kibo.confirmation'
+    const confirmedB = b.reason === 'kibo.passed' || b.reason === 'kibo.confirmation'
+    const confirmDiff = Number(confirmedB) - Number(confirmedA)
+    if (confirmDiff !== 0) {
+      if (confirmDiff > 0) best = i
+      continue
+    }
+    const timeA = evidenceTimestamp(a.time)
+    const timeB = evidenceTimestamp(b.time)
+    if (timeB > timeA || (timeB === timeA && b.time >= a.time)) {
+      best = i
+    }
+  }
+  return best
+}
+
+export function pickBestEvidence(evidence: KiboEvidence[]): KiboEvidence | undefined {
+  const index = bestEvidenceIndex(evidence)
+  return index >= 0 ? evidence[index] : undefined
+}
+
+export function fetchKiboDetail(mapId: string, id: number, force = false): Promise<KiboDetail> {
+  const key = mapId + ':' + id
+  if (!force) {
+    const cached = detailCache.get(key)
+    if (cached) {
+      detailCache.delete(key)
+      detailCache.set(key, cached)
+      return cached
+    }
+  } else {
+    detailCache.delete(key)
+  }
+  const pending = request('kiboDetail', { mapId, id }).catch(err => {
+    if (detailCache.get(key) === pending) detailCache.delete(key)
+    throw err
+  })
+  detailCache.set(key, pending)
+  while (detailCache.size > DETAIL_CACHE_LIMIT) {
+    const oldest = detailCache.keys().next().value
+    if (oldest === undefined) break
+    detailCache.delete(oldest)
+  }
+  return pending
+}
 
 function Coordinates({ point, center }: { point: Point; center: () => void }) {
   async function copy() {
@@ -67,9 +132,11 @@ export function SiteDetail({ site, locate }: { site: KiboSite; locate: Locate })
 }
 
 function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
-  const [index, setIndex] = useState(0)
+  const best = Math.max(0, bestEvidenceIndex(data))
+  const [index, setIndex] = useState(best)
   const [expanded, expand] = useState(false)
   const [broken, mark] = useState<string>()
+  useEffect(() => { setIndex(Math.max(0, bestEvidenceIndex(data))) }, [data])
   const current = Math.min(index, data.length - 1)
   const row = data[current]
   if (!row) return <small>{t('kibo.emptyEvidence')}</small>
@@ -84,7 +151,13 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
     ? <img src={src} alt={caption} onError={() => mark(src)}/>
     : <small><ImageOff size={16}/> {t('kibo.evidenceLost')}</small>
   return <section className="kibo-evidence">
-    <div className="caption"><h3>{t('kibo.evidence')}</h3>{controls}</div>
+    <div className="caption">
+      <div className="kibo-evidence-title">
+        <h3>{t('kibo.evidence')}</h3>
+        {current === best && <span className="tag good">{t('find.peakShot')}</span>}
+      </div>
+      {controls}
+    </div>
     <button className="evidence-photo" disabled={!src || src === broken} onClick={() => expand(true)} title={t('kibo.zoom')}>
       {photo}{src && src !== broken && <Expand size={15}/>}
     </button>
@@ -132,7 +205,11 @@ function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery
   </>
 }
 
-export function DiscoveryDetail({ item, center, locate }: { item: Discovery; center: () => void; locate: Locate }) {
+export function DiscoveryDetail({ item, center, locate, onDeleted }: {
+  item: Discovery; center: () => void; locate: Locate; onDeleted?: () => void
+}) {
+  const { deleteMark } = useWorkspace()
+  const deleting = useAction()
   const [detail, setDetail] = useState<KiboDetail>()
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
@@ -144,11 +221,19 @@ export function DiscoveryDetail({ item, center, locate }: { item: Discovery; cen
     let live = true
     setFailure('')
     setDetail(undefined)
-    request('kiboDetail', { mapId: item.mapId, id: item.id }).then(data => {
+    fetchKiboDetail(item.mapId, item.id, attempt > 0).then(data => {
       if (live) setDetail(data)
     }, reason => { if (live) setFailure(message(reason)) })
     return () => { live = false }
   }, [item.id, item.mapId, item.time, item.detail, item.habitat?.id, item.association, manual, attempt])
+  function remove() {
+    void deleting.run(async () => {
+      if (await deleteMark(item.id)) {
+        notify(t('map.markDeleted'))
+        onDeleted?.()
+      }
+    })
+  }
   return <section className="finding-detail">
     <div className="finding-kind"><DiscoveryIcon kind={markerType(item)} /><h2>{t(item.kind)}</h2></div>
     <small>{mapName(item.mapId)} · {time(item.time, true)}</small>
@@ -164,6 +249,11 @@ export function DiscoveryDetail({ item, center, locate }: { item: Discovery; cen
       {t('kibo.reason.' + item.association)}
     </small>}
     {item.detail && <p className="copy">{discoveryDetail(item)}</p>}
+    {manual && <div className="finding-actions">
+      <button type="button" className="button danger compact" disabled={deleting.busy} onClick={remove}>
+        <Trash2 size={15} />{t('map.deleteMark')}
+      </button>
+    </div>}
     {!manual && (failure ? <button className="link" onClick={() => retry(n => n + 1)}>{failure} · {t('common.retry')}</button>
       : detail ? <Observation data={detail} item={item} locate={locate}/> : <small>{t('common.loading')}</small>)}
   </section>

@@ -128,6 +128,8 @@ internal sealed partial class Workbench
                     string note = ReadString(body, "detail").Trim();
                     return _journal.Mark("discovery.manual", position, markAtlas.Id, "local",
                         note[..Math.Min(note.Length, 512)]);
+                case "deleteMark":
+                    return _journal.DeleteMark(body.GetProperty("id").GetInt64());
                 case "diagnostics":
                     if (file != null)
                     {

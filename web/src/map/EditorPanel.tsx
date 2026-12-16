@@ -1,5 +1,6 @@
+import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Copy, CornerDownRight, Crosshair, Download,
+  AlertCircle, ArrowDown, ArrowUp, ChevronDown, ChevronRight, Copy, CornerDownRight, Crosshair, Download,
   Layers, MapPin, MousePointer2, PenLine, Pentagon, Plus, Redo2, RefreshCw, Route,
   Save, Signpost, Spline, Trash2, Undo2,
 } from 'lucide-react'
@@ -8,7 +9,7 @@ import type { PointKind, Waypoint } from '../model'
 import { metric, pointLabel, t } from '../text'
 import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon } from '../ui'
 import { useWorkspace } from '../workspace'
-import { waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
+import { validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
 
 const tools: [Tool, Icon][] = [
@@ -63,20 +64,10 @@ export function PlanInfo({ preview }: { preview: Preview }) {
   </div>
 }
 
-function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
+function PointFields({ ed, wp, index, last }: { ed: Editor; wp: Waypoint; index: number; last: number }) {
   const route = ed.route!
-  const { index, patch, shift } = ed
-  const last = route.points.length - 1
-  return <div className="point-editor stack" key={index}>
-    <div className="h-stack">
-      <IconButton icon={ChevronLeft} label={t('editor.previous')} disabled={!index} onClick={() => ed.select(index - 1)} />
-      <select aria-label={t('editor.pointPicker')} value={index} onChange={e => ed.select(Number(e.target.value))}>
-        {route.points.map((p, i) => <option key={i} value={i}>
-          {t('editor.number', { n: i + 1 })} · {t('kind.' + p.kind)}
-        </option>)}
-      </select>
-      <IconButton icon={ChevronRight} label={t('editor.next')} disabled={index === last} onClick={() => ed.select(index + 1)} />
-    </div>
+  const { patch, shift } = ed
+  return <div className="waypoint-body point-editor stack">
     <div className="caption">
       <span>{t('editor.details')}</span>
       <div className="actions">
@@ -136,13 +127,77 @@ function PointEditor({ ed, wp }: { ed: Editor; wp: Waypoint }) {
       <div className="caption">
         <span className="label">{t('editor.teleportLabel')}</span>
         <div className="h-stack">
-          <button className="link" onClick={() => ed.switchTool('teleport')}><Signpost size={15} />{t('editor.setTp')}</button>
+          <button type="button" className="link" onClick={() => ed.switchTool('teleport')}><Signpost size={15} />{t('editor.setTp')}</button>
           {wp.teleport && <IconButton icon={Trash2} label={t('editor.removeTp')} onClick={() => patch({ teleport: null, bossName: null })} />}
         </div>
       </div>
       {wp.teleport ? <small className="copy">{wp.bossName && wp.bossName + ' · '}{pointLabel(wp.teleport)}</small> : <small>{t('editor.tpHint')}</small>}
     </div>
   </div>
+}
+function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
+  const route = ed.route!
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(() => ed.index >= 0 ? ed.index : null)
+  const itemRefs = useRef<(HTMLLIElement | null)[]>([])
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    const target = ed.index >= 0 ? ed.index : null
+    setExpandedIndex(target)
+    if (!mounted.current) {
+      mounted.current = true
+      if (target == null || target === 0) return
+    }
+    if (target == null) return
+    const raf = requestAnimationFrame(() => {
+      itemRefs.current[target]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [ed.index, route.id, ed.focus, revealTick])
+
+  function toggle(i: number) {
+    if (expandedIndex === i && ed.index === i) {
+      setExpandedIndex(null)
+      return
+    }
+    setExpandedIndex(i)
+    ed.select(i)
+  }
+
+  const last = route.points.length - 1
+  return <ul className="waypoint-list" aria-label={t('editor.pointPicker')}>
+    {route.points.map((wp, i) => {
+      const active = ed.index === i
+      const expanded = active && expandedIndex === i
+      const valid = validWaypoint(wp)
+      const coords = Number.isFinite(wp.x) && Number.isFinite(wp.y) ? pointLabel(wp) : t('common.empty')
+      return <li
+        key={i}
+        ref={el => { itemRefs.current[i] = el }}
+        className={'waypoint-item' + (active ? ' active' : '') + (expanded ? ' expanded' : '') + (valid ? '' : ' invalid')}
+      >
+        <button
+          type="button"
+          className="waypoint-head"
+          aria-expanded={expanded}
+          title={t(expanded ? 'editor.collapsePoint' : 'editor.expandPoint')}
+          onClick={() => toggle(i)}
+        >
+          <span className="waypoint-index">#{i + 1}</span>
+          <span className="waypoint-meta">
+            <span className="waypoint-kind">{t('kind.' + wp.kind)}</span>
+            <span className="waypoint-coords line">{coords}</span>
+          </span>
+          {wp.teleport && <span className="waypoint-badge tp" title={t('map.teleport')}><Signpost size={13} /></span>}
+          {!valid && <span className="waypoint-badge warn" title={t('editor.invalidPoint', { n: i + 1 })}><AlertCircle size={13} /></span>}
+          {expanded
+            ? <ChevronDown size={15} className="waypoint-chevron" aria-hidden="true" />
+            : <ChevronRight size={15} className="waypoint-chevron" aria-hidden="true" />}
+        </button>
+        {expanded && <PointFields key={route.points.length} ed={ed} wp={wp} index={i} last={last} />}
+      </li>
+    })}
+  </ul>
 }
 function Shapes({ ed }: { ed: Editor }) {
   const route = ed.route!
@@ -168,6 +223,7 @@ function Shapes({ ed }: { ed: Editor }) {
 
 export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const { home, go, edit } = useWorkspace()
+  const [revealTick, setRevealTick] = useState(0)
   const { route, current, busy, saved, copyOnly, inUse, conflict, changed } = ed
   const isLocal = saved?.source === 'local'
   const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && route.name.trim() && route.points.length > 0
@@ -212,15 +268,15 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
           <section className="panel-section stack">
             <Segments items={tabs} value={ed.section} label={t('editor.section')}
               onChange={next => { if (!ed.sketch) ed.setSection(next) }} />
-            {ed.section === 'features' ? <Shapes ed={ed} /> : current ?
-              <PointEditor ed={ed} wp={current} /> :
+            {ed.section === 'features' ? <Shapes ed={ed} /> : route.points.length > 0 ?
+              <WaypointList ed={ed} revealTick={revealTick} /> :
               <Blank icon={MapPin} title={t('editor.empty')} text={t('editor.emptyInfo')} />}
           </section>
         </fieldset>
       </div>
       <div className="panel-footer stack compact-stack">
         {ed.invalidPoint >= 0 && <button className="link danger" disabled={!!ed.sketch}
-          onClick={() => ed.select(ed.invalidPoint)}>{t('editor.invalidPoint', { n: ed.invalidPoint + 1 })}</button>}
+          onClick={() => { ed.select(ed.invalidPoint); setRevealTick(n => n + 1) }}>{t('editor.invalidPoint', { n: ed.invalidPoint + 1 })}</button>}
         {copyOnly && <small>{t(conflict ? 'editor.conflict' : inUse && isLocal ? 'route.running' : 'editor.copyNote')}</small>}
         <div className="h-stack">
           {isLocal && <IconButton icon={Trash2} label={t('editor.delete')} className="danger"

@@ -3,8 +3,8 @@ import { LocationIndicator } from './LocationIndicator'
 import { useAtlasMap } from './useAtlasMap'
 import 'leaflet/dist/leaflet.css'
 import {
-  ChevronDown, Compass, Crosshair, Expand, Focus, ImagePlus, Layers, LocateFixed,
-  MapPinPlus, MapPinned, Minus, Plus, Settings2, X,
+  ChevronDown, Crosshair, Expand, Focus, ImagePlus, Layers, LocateFixed,
+  MapPinPlus, MapPinned, PanelRightClose, PanelRightOpen, Settings2, X,
 } from 'lucide-react'
 import { request, useActive, useRunningMap, useSnapshot } from '../bridge'
 import type { Atlas, Discovery, Point, Route } from '../model'
@@ -14,7 +14,7 @@ import { DiscoveryDetail, SiteDetail } from './KiboDetail'
 import { pointLabel, t } from '../text'
 import { Dialog, Field, IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
-import { boundsOf, colors, defaults, Drawing, fitPoints, latLng, LiveDrawing, type Layers as LayerState } from './Drawing'
+import { boundsOf, colors, defaults, Drawing, fitAtlas, fitPoints, latLng, LiveDrawing, type Layers as LayerState } from './Drawing'
 import { EditHint, EditTools } from './EditorPanel'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
@@ -99,8 +99,10 @@ type CanvasProps = {
   ed?: Editor
   route?: Route
   preview: Preview
+  panelOpen?: boolean
+  onTogglePanel?: () => void
 }
-export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
+export function MapCanvas({ atlas, visible, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
   const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
@@ -112,7 +114,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
   const [show, setShow] = useState(!document.hidden)
-  const { map, box, click, scale, coords, imageError, retry, follow, setFollow } = useAtlasMap(atlas, visible && layers.image)
+  const { map, box, click, coords, imageError, retry, follow, setFollow } = useAtlasMap(atlas, visible && layers.image)
   const focus = ed ? undefined : highlight
   const active = visible && show
   const taskActive = useActive()
@@ -168,19 +170,18 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
       setFollow(false)
       setLayers(prev => prev.history ? prev : { ...prev, history: true })
     }
-    // 自动预览跟随窗口大小。用户平移或缩放后保留手动视角，切换路线时再适配。
+    // 自动预览跟随窗口大小。用户平移或缩放后保留手动视角，切换页面或底图时再适配。
     const stopFit = () => { map.off('resize', fit) }
     const fit = () => {
       map.off('movestart', stopFit)
       if (focus) fitPoints(map, ...focus.track.map(page => page.points))
-      else if (route?.points.length) fitPoints(map, route.points)
-      else if (atlas) map.fitBounds(boundsOf(atlas), { animate: false, padding: [18, 18] })
+      else if (atlas) fitAtlas(map, atlas)
       map.on('movestart', stopFit)
     }
     fit()
     map.on('resize', fit)
     return () => { map.off('resize', fit); map.off('movestart', stopFit) }
-  }, [active, map, focus, route?.id, editing, atlas])
+  }, [active, map, focus, editing, atlas])
   useEffect(() => {
     if (ed?.focus && map) { setFollow(false); map.panTo(latLng(ed.focus.point), { animate: false }) }
   }, [map, ed?.focus])
@@ -219,33 +220,41 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
         {taskActive && liveVisible && <LiveDrawing map={map} layers={layers} follow={follow} />}
       </>}
       <div className="atlas-controls">
-        <button className="atlas-title float" aria-expanded={menu === 'atlas'}
-          onClick={() => setMenu(menu === 'atlas' ? undefined : 'atlas')}>
-          <MapPinned size={18} /><b>{t(atlas?.id === 'felis' ? 'atlas.felis' : 'atlas.sprout-valley')}</b><ChevronDown size={15} />
-        </button>
+        <div className="atlas-anchor">
+          <button className="atlas-title float" aria-expanded={menu === 'atlas'}
+            onClick={() => setMenu(menu === 'atlas' ? undefined : 'atlas')}>
+            <MapPinned size={16} /><b>{t(atlas?.id === 'felis' ? 'atlas.felis' : 'atlas.sprout-valley')}</b><ChevronDown size={14} />
+          </button>
+          {menu === 'atlas' && <div className="atlas-pop float">
+            {atlas && <small>{t('map.version', { version: atlas.version })}</small>}
+            {atlas && <button disabled={taskActive || switching.busy} onClick={() =>
+              switching.run(async () => { await selectMap(otherMap); setMenu(undefined) })}>
+              <MapPinned size={15} />{t('atlas.switch', { name: t('atlas.' + otherMap) })}
+            </button>}
+            <button disabled={!atlas || !atHome || taskActive} onClick={() => { setMenu(undefined); showMapDialog('import') }}>
+              <ImagePlus size={15} />{t(atlas?.hasImage ? 'atlas.replace' : 'atlas.import')}
+            </button>
+            <button onClick={() => { setMenu(undefined); configure('map') }}>
+              <Settings2 size={15} />{t('map.imageSettings')}
+            </button>
+          </div>}
+        </div>
         {atlas && !hasImage && !empty && <button className="float grid-badge" onClick={() => {
           if (imageError) retry(n => n + 1)
           else showMapDialog('import')
         }}><ImagePlus size={14} />{t(imageError ? 'map.imageRetry' : 'map.import')}</button>}
-        {menu === 'atlas' && <div className="atlas-pop float">
-          {atlas && <small>{t('map.version', { version: atlas.version })}</small>}
-          {atlas && <button disabled={taskActive || switching.busy} onClick={() =>
-            switching.run(async () => { await selectMap(otherMap); setMenu(undefined) })}>
-            <MapPinned size={15} />{t('atlas.switch', { name: t('atlas.' + otherMap) })}
-          </button>}
-          <button disabled={!atlas || !atHome || taskActive} onClick={() => { setMenu(undefined); showMapDialog('import') }}>
-            <ImagePlus size={15} />{t(atlas?.hasImage ? 'atlas.replace' : 'atlas.import')}
-          </button>
-          <button onClick={() => { setMenu(undefined); configure('map') }}>
-            <Settings2 size={15} />{t('map.imageSettings')}
-          </button>
-        </div>}
+        {atlas && !ed && !empty && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
       </div>
       <div className="map-top-right">
         {!ed && <IconButton className="float" icon={MapPinPlus} label={t('map.mark')} disabled={!map}
           active={marking} onClick={() => { mark(!marking); setMenu(undefined) }} />}
-        <IconButton className="float" icon={Layers} label={t('map.layers')} active={menu === 'layers'}
-          onClick={() => setMenu(menu === 'layers' ? undefined : 'layers')} />
+        <button className="float layer-toggle" aria-expanded={menu === 'layers'}
+          onClick={() => setMenu(menu === 'layers' ? undefined : 'layers')}>
+          <Layers size={16} />{t('find.layers')}
+        </button>
+        {onTogglePanel && <IconButton className="float" icon={panelOpen ? PanelRightClose : PanelRightOpen}
+          label={t(panelOpen ? 'map.collapsePanel' : 'map.expandPanel')}
+          onClick={() => { onTogglePanel(); setMenu(undefined) }} />}
         {menu === 'layers' && <LayerMenu layers={layers} set={setLayers} editing={editing} catalog={catalog} choose={view} />}
       </div>
       {choice && !ed && !marking && <aside className="kibo-pop float" key={choice.id}>
@@ -254,7 +263,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
           <IconButton icon={X} label={t('common.close')} onClick={() => choose(undefined)}/>
         </div>
         {'position' in choice ? <>
-          <DiscoveryDetail item={choice} center={() => locate(displayPoint(choice))} locate={point => locate(point, true)}/>
+          <DiscoveryDetail item={choice} center={() => locate(displayPoint(choice))} locate={point => locate(point, true)} onDeleted={() => choose(undefined)}/>
           <button className="link" onClick={() => inspect({ discovery: choice })}>{t('kibo.see')}</button>
         </> : <SiteDetail site={choice} locate={locate}/>}
       </aside>}
@@ -270,20 +279,12 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
             : <button className="button" onClick={() => edit('')}>{t('map.toEditor')}</button>}
         </div>}
       </div>}
-      {atlas && !ed && !empty && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
-      <div className="map-controls">
-        <div className="float compass-indicator" title={t('map.compass')}><Compass size={21} /></div>
-        <div className="float">
-          <IconButton icon={Plus} label={t('map.zoomIn')} onClick={() => map?.zoomIn()} disabled={!map} />
-          <IconButton icon={Minus} label={t('map.zoomOut')} onClick={() => map?.zoomOut()} disabled={!map} />
-        </div>
-        <div className="float">
-          <IconButton icon={Expand} label={t('map.fit')} disabled={!map}
-            onClick={() => { if (atlas) { setFollow(false); map?.fitBounds(boundsOf(atlas), { padding: [18, 18] }) } }} />
-          <IconButton icon={Focus} label={t('map.fitRoute')} disabled={!map || !route?.points.length}
-            onClick={() => { if (route && map) { setFollow(false); fitPoints(map, route.points) } }} />
-          {active && liveVisible && <FollowControls follow={follow} toggle={() => setFollow(!follow)} mark={editing ? undefined : setPosition} />}
-        </div>
+      <div className="map-controls float">
+        <IconButton icon={Expand} label={t('map.fit')} disabled={!map}
+          onClick={() => { if (atlas && map) { setFollow(false); fitAtlas(map, atlas) } }} />
+        <IconButton icon={Focus} label={t('map.fitRoute')} disabled={!map || !route?.points.length}
+          onClick={() => { if (route && map) { setFollow(false); fitPoints(map, route.points) } }} />
+        {active && liveVisible && <FollowControls follow={follow} toggle={() => setFollow(!follow)} mark={editing ? undefined : setPosition} />}
       </div>
       {ed && <><EditTools ed={ed} /><EditHint ed={ed} /></>}
       {marking && <div className="edit-hint float">{t('map.markMode')}
@@ -291,7 +292,6 @@ export function MapCanvas({ atlas, visible, ed, route, preview }: CanvasProps) {
       </div>}
       {focus && !marking && <HighlightInfo />}
       {atlas && <div className="map-info">
-        <span className="map-scale" ref={scale} aria-label={t('map.scale')} />
         <span className="map-coords" ref={coords} aria-label={t('map.position')}>{t('common.empty')}</span>
       </div>}
     </div>

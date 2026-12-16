@@ -1,6 +1,6 @@
 .finding-detail { padding: 20px; display: grid; gap: 12px; }
 .finding-detail p { margin: 0; color: var(--sub); font-size: 13px; line-height: 1.8; }
-.finding-kind, .finding-position, .finding-step { display: flex; align-items: center; gap: 8px; }
+.finding-kind, .finding-position { display: flex; align-items: center; gap: 8px; }
 .finding-kind > .discovery-icon { width: 30px; height: 30px; }
 .finding-position { padding: 5px 7px 5px 12px; background: var(--wash); border-radius: 12px; gap: 1px; }
 .finding-position b { flex: 1; font: 14px Consolas, monospace; }
@@ -66,8 +66,10 @@
 }
 .related-sites summary { font-size: 13px; padding: 6px 0; }
 .related-sites .finding-position { margin: 8px 0; }
+.kibo-evidence-title { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
 .kibo-evidence-step { display: flex; align-items: center; }
 .kibo-evidence-step small { white-space: nowrap; }
+.finding-actions { display: flex; align-items: center; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--stroke); }
 .evidence-photo { position: relative; border-radius: 10px; overflow: hidden; background: var(--muted); }
 .evidence-photo img { width: 100%; object-fit: contain; display: block; max-height: 200px; }
 .evidence-photo small { display: flex; align-items: center; gap: 5px; padding: 10px; }
@@ -83,3 +85,91 @@
 .measured-point { margin: 8px 0; }
 .measured-point .finding-position { margin-top: 4px; background: transparent; border: 1px dashed var(--edge); }
 .match-reason { display: block; line-height: 1.5; margin: 6px 0; }
+
+.leaflet-tooltip.discovery-hover-card {
+  padding: 0;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  box-shadow: var(--elevated);
+  white-space: normal;
+  width: 260px;
+  max-width: min(268px, 74vw);
+  overflow: hidden;
+  pointer-events: none;
+}
+.leaflet-tooltip.discovery-hover-card.manual-tip { width: auto; min-width: 196px; max-width: 248px; }
+.leaflet-tooltip-top.discovery-hover-card::before { border-top-color: var(--panel); }
+.leaflet-tooltip-bottom.discovery-hover-card::before { border-bottom-color: var(--panel); }
+.leaflet-tooltip-left.discovery-hover-card::before { border-left-color: var(--panel); }
+.leaflet-tooltip-right.discovery-hover-card::before { border-right-color: var(--panel); }
+
+.dhc { display: flex; flex-direction: column; font-size: 12px; line-height: 1.45; }
+.dhc-shot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--muted);
+  border-bottom: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.dhc-shot.loading, .dhc-shot.empty { min-height: 52px; padding: 10px 12px; }
+.dhc-shot.ready { height: 142px; background: #0d1417; }
+.dhc-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dhc-shot-empty { color: var(--dim); font-size: 11px; }
+.dhc-shot-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgb(12 20 24 / 78%);
+  color: #f4faf8;
+  font-size: 11px;
+  font-weight: 500;
+  backdrop-filter: blur(4px);
+}
+.dhc-body { display: grid; gap: 5px; padding: 10px 12px; }
+.dhc-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.dhc-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.dhc-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--active);
+  color: var(--green-text);
+}
+.dhc-badge.egg { background: var(--amber-wash); color: var(--amber); }
+.dhc-summary {
+  margin: 0;
+  color: var(--sub);
+  font-size: 11.5px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dhc-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 3px;
+  border-top: 1px solid var(--stroke);
+  color: var(--dim);
+  font-size: 11px;
+}
+.dhc-coords { font: 11px Consolas, monospace; color: var(--sub); }
+.dhc-time { white-space: nowrap; }

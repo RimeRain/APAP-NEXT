@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -83,8 +84,10 @@ internal sealed partial class Shell
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
         bool icon = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
         bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
+        bool tile = uri.AbsolutePath == "/tile";
+        bool overview = uri.AbsolutePath == "/overview.jpg";
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && !kibo && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+            (!icon && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
             return;
@@ -98,7 +101,25 @@ internal sealed partial class Shell
                     "Content-Type: image/png\r\nCache-Control: private, max-age=300\r\nX-Content-Type-Options: nosniff");
             return;
         }
-        var map = System.Web.HttpUtility.ParseQueryString(uri.Query)["map"];
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var map = query["map"];
+        if (tile)
+        {
+            if (!int.TryParse(query["z"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int z) ||
+                !int.TryParse(query["x"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) ||
+                !int.TryParse(query["y"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+            {
+                args.Response = core.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "");
+                return;
+            }
+            ServeGenerated(core, args, () => _workspace.AtlasTile(map, z, x, y));
+            return;
+        }
+        if (overview)
+        {
+            ServeGenerated(core, args, () => _workspace.AtlasOverview(map));
+            return;
+        }
         string? path = icon ? Path.Combine(_workspace.Root, "icons", Path.GetFileName(uri.AbsolutePath))
             : _workspace.AtlasPath(map);
         if (path != null)
@@ -106,13 +127,45 @@ internal sealed partial class Shell
             try
             {
                 var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                string cache = !icon && !string.IsNullOrEmpty(query["v"])
+                    ? "private, max-age=31536000, immutable" : "no-store";
                 args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
-                    $"Content-Type: {(icon ? "image/webp" : "image/png")}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {(icon ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
                 return;
             }
             catch (IOException) { }
         }
         args.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+    }
+
+    private async void ServeGenerated(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args,
+        Func<(byte[] Bytes, string ContentType)?> render)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            var result = await Task.Run(render);
+            if (_closing.IsCancellationRequested) return;
+            args.Response = result == null
+                ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
+                : core.Environment.CreateWebResourceResponse(new MemoryStream(result.Value.Bytes, writable: false),
+                    200, "OK",
+                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: private, max-age=31536000, immutable\r\nX-Content-Type-Options: nosniff");
+        }
+        catch (Exception error)
+        {
+            if (!_closing.IsCancellationRequested)
+            {
+                _workspace.NoteFault(error);
+                try { args.Response = core.Environment.CreateWebResourceResponse(null, 500, "Error", ""); }
+                catch (Exception) { }
+            }
+        }
+        finally
+        {
+            try { deferral.Complete(); }
+            catch (Exception) { }
+        }
     }
 
     private async Task Publish()

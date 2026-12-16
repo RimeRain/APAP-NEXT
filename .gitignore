@@ -3,6 +3,7 @@
 .local/
 artifacts/
 dist/
+publish/
 *.user
 *.suo
 .vs/

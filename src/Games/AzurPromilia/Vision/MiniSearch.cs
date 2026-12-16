@@ -64,8 +64,9 @@ internal sealed class MiniSearch : IDisposable
         using var mask = new Mat(light, box);
         Cv2.BitwiseOr(ignore, mask, mask);
 
-        // Measure fog before adding icon masks. A group of badges is not a fog bank.
-        if (Cv2.CountNonZero(mask) > Tile * Tile / 2) return null;
+        // Measure fog before adding icon masks. Remember `ignore` already covers ~24% (corners + center);
+        // allow clusters of bright icons (e.g. 3+ Kibo eggs) while still rejecting real fog banks.
+        if (Cv2.CountNonZero(mask) > Tile * Tile * 62 / 100) return null;
 
         // Round gold badges can dominate weak terrain, particularly over water.
         // Keep warm-coloured terrain by masking only compact icon-sized components.
@@ -99,16 +100,16 @@ internal sealed class MiniSearch : IDisposable
             ? Around(patch, prior, wide ? 250 : 70)
             : Global(patch, token);
         WorldPoint position = new((best.X + Half) * metersX, (best.Y + Half) * metersY);
-        // Masked correlation is costly. Only recheck a unique weak peak near a known position,
-        // never use it to guess a global location or choose between two plausible peaks.
-        if (peak is >= .24 and < .40 && peak - runner >= .14 && nearby is { } origin &&
-            position.DistanceTo(origin) <= 12)
+        // Masked correlation is costly. Only run it near a known position when unmasked matching
+        // is degraded (for example when multiple Kibo eggs or bright icons occlude part of the minimap).
+        if (nearby is { } origin && (peak < .40 || peak - runner < .12))
         {
-            var (local, strength, alternative) = Around(patch, origin, 18, masked: true);
-            var delta = local - best;
-            if (double.IsFinite(strength) && strength is >= .50 and <= 1.001 &&
-                strength - alternative >= .16 && delta.DotProduct(delta) <= 4)
-                return new MiniFix(position, strength, alternative, false);
+            double searchRadius = wide ? 36 : 22;
+            var (local, strength, alternative) = Around(patch, origin, searchRadius, masked: true);
+            WorldPoint maskedPosition = new((local.X + Half) * metersX, (local.Y + Half) * metersY);
+            if (double.IsFinite(strength) && strength is >= .46 and <= 1.001 &&
+                strength - alternative >= .14 && maskedPosition.DistanceTo(origin) <= searchRadius)
+                return new MiniFix(maskedPosition, strength, alternative, false);
         }
         if (peak < .40) return null;
         if (peak - runner < .12) return new MiniFix(null, peak, runner, true);

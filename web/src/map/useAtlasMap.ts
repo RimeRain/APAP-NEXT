@@ -1,8 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import L from 'leaflet'
 import type { Atlas, Point } from '../model'
-import { metric, pointLabel, t } from '../text'
-import { boundsOf, toPoint } from './Drawing'
+import { pointLabel, t } from '../text'
+import { boundsOf, fitAtlas, mapPanes, toPoint } from './Drawing'
+import { atlasTileUrl, TILE_CSS_SIZE, TILE_MAX_ZOOM, TILE_MIN_ZOOM, tileZoomRange } from './tileMath'
+
+function setupPanes(map: L.Map) {
+  const specs: Array<[string, string]> = [
+    [mapPanes.features, '410'],
+    [mapPanes.route, '420'],
+    [mapPanes.track, '450'],
+  ]
+  for (const [name, zIndex] of specs) {
+    const pane = map.createPane(name)
+    pane.style.zIndex = zIndex
+    pane.style.pointerEvents = 'none'
+  }
+}
 
 // 巡航、线路和发现都使用同一套世界坐标换算与底图比例。
 export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
@@ -13,17 +27,18 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
   const width = atlas?.width, height = atlas?.height, ratio = atlas?.metersPerPixel
   const box = useRef<HTMLDivElement>(null)
   const coords = useRef<HTMLSpanElement>(null)
-  const scale = useRef<HTMLSpanElement>(null)
   const click = useRef<(point: Point) => void>(() => {})
   useLayoutEffect(() => {
     if (!box.current || !atlas || !width || !height || !ratio) return
     const bounds = boundsOf(atlas)
     const m = L.map(box.current, {
-      crs: L.CRS.Simple, minZoom: -8, maxZoom: 6, zoomSnap: .25, zoomDelta: .5,
+      crs: L.CRS.Simple, minZoom: TILE_MIN_ZOOM, maxZoom: TILE_MAX_ZOOM, zoomSnap: 0, zoomDelta: .5,
+      wheelPxPerZoomLevel: 90, wheelDebounceTime: 25,
       maxBounds: bounds.pad(.3), maxBoundsViscosity: .7, preferCanvas: true,
       zoomControl: false, attributionControl: false, doubleClickZoom: false,
     })
-    m.fitBounds(bounds, { animate: false, padding: [18, 18] })
+    setupPanes(m)
+    fitAtlas(m, atlas)
     m.on('dragstart', () => setFollow(false))
     m.on('click', e => click.current(toPoint(e.latlng)))
     m.on('mousemove', e => {
@@ -43,7 +58,6 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
         .reduce((a, b) => Math.abs(76 - pixels * a) < Math.abs(76 - pixels * b) ? a : b)
       const spacing = meters * pixels + 'px'
       canvas.style.setProperty('--spacing', spacing)
-      if (scale.current) scale.current.textContent = metric(meters)
       alignGrid()
     }
     m.on('zoomend', rescale)
@@ -58,16 +72,38 @@ export function useAtlasMap(atlas: Atlas | undefined, imageVisible: boolean) {
     return () => { size.disconnect(); m.remove(); setMap(undefined) }
   }, [width, height, ratio])
 
+  const atlasId = atlas?.id, atlasRev = atlas?.revision, atlasHasImage = atlas?.hasImage
   useEffect(() => {
-    if (!map || !atlas?.hasImage || !imageVisible) return
+    if (!map || !atlas || !atlasHasImage || !imageVisible) return
     setImageError(false)
-    const url = 'https://atlas.next.invalid/current.png?map=' + encodeURIComponent(atlas.id) +
-      '&v=' + encodeURIComponent(atlas.revision)
-    const image = L.imageOverlay(url, boundsOf(atlas), { interactive: false, zIndex: 0 })
-    const fail = () => { setImageError(true); image.remove() }
-    image.on('error', fail).addTo(map)
-    return () => { image.off('error', fail); image.remove() }
-  }, [map, atlas, imageVisible, attempt])
+    const { minNativeZoom, maxNativeZoom } = tileZoomRange(atlas)
+    const tiles = L.tileLayer(atlasTileUrl(atlas), {
+      tileSize: TILE_CSS_SIZE,
+      bounds: boundsOf(atlas),
+      noWrap: true,
+      minNativeZoom,
+      maxNativeZoom,
+      minZoom: TILE_MIN_ZOOM,
+      maxZoom: TILE_MAX_ZOOM,
+      keepBuffer: 4,
+      updateWhenZooming: false,
+      updateWhenIdle: false,
+      zIndex: 0,
+    })
+    let ok = 0, bad = 0
+    const onLoading = () => { ok = 0; bad = 0 }
+    const onTileLoad = () => { ok++ }
+    const onTileError = () => { bad++ }
+    const onLoad = () => {
+      if (ok === 0 && bad > 0) setImageError(true)
+      else if (ok > 0) setImageError(false)
+    }
+    tiles.on('loading', onLoading).on('tileload', onTileLoad).on('tileerror', onTileError).on('load', onLoad).addTo(map)
+    return () => {
+      tiles.off('loading', onLoading).off('tileload', onTileLoad).off('tileerror', onTileError).off('load', onLoad)
+      tiles.remove()
+    }
+  }, [map, atlasId, atlasRev, atlasHasImage, width, height, ratio, imageVisible, attempt])
 
-  return { map, box, click, scale, coords, imageError, retry, follow, setFollow }
+  return { map, box, click, coords, imageError, retry, follow, setFollow }
 }

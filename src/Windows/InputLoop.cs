@@ -276,7 +276,7 @@ internal sealed class InputLoop : IDisposable
                 int duration = Duration(action, action.Kind == InputKind.Tap ? 45 : 300);
                 long now = Now;
                 bool held = _keys.TryGetValue(key, out var timed);
-                long limit = held ? timed.HardLimit : now + MaxHoldMs;
+                long limit = action.Kind == InputKind.Hold ? now + MaxHoldMs : (held ? timed.HardLimit : now + MaxHoldMs);
                 _keys[key] = (Math.Min(limit, now + duration), limit);
                 if (!held) _native.Keyboard(_client, channel, key, false);
                 break;
@@ -286,10 +286,12 @@ internal sealed class InputLoop : IDisposable
                 var end = action.Kind == InputKind.Drag ? _client.Clamp(action.To) : start;
                 bool right = string.Equals(action.Key, "right", StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(action.Key, "rbutton", StringComparison.OrdinalIgnoreCase);
-                var ms = Duration(action, action.Kind == InputKind.Click ? 45 : 280);
-                _mouse = new MouseHold(channel, right, start, end, Now, ms);
+                var ms = Duration(action, action.Kind == InputKind.Click ? 80 : 280);
+                // Move cursor first and let game UI process hover before pressing mouse down,
+                // preventing clicks from firing at the previous/stale cursor coordinate or mid-hover.
+                int hoverMs = action.Kind == InputKind.Click ? 90 : 45;
                 _native.Move(_client, channel, start);
-                _native.Button(_client, channel, start, right, false);
+                _mouse = new MouseHold(channel, right, start, end, Now + hoverMs, ms);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -310,7 +312,15 @@ internal sealed class InputLoop : IDisposable
             if (now >= expires.Until) ReleaseKey(key); // Dictionary supports removal during enumeration.
 
         if (_mouse is not { } button) return;
-        double t = Math.Clamp((double)(now - button.Started) / button.Duration, 0, 1);
+        if (!button.Pressed)
+        {
+            if (now < button.PressAt) return;
+            button.Pressed = true;
+            _native.Move(_client, button.Channel, button.Start);
+            _native.Button(_client, button.Channel, button.Start, button.Right, false);
+            return;
+        }
+        double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
         var position = new Pixel(
             button.Start.X + (int)Math.Round((button.End.X - button.Start.X) * t),
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
@@ -333,6 +343,7 @@ internal sealed class InputLoop : IDisposable
     {
         if (_mouse is not { } button) return;
         _mouse = null;
+        if (!button.Pressed) return;
         try { _native.Button(_client, button.Channel, button.Position, button.Right, true); }
         catch (Exception) { _native.Fault(); }
     }
@@ -356,14 +367,15 @@ internal sealed class InputLoop : IDisposable
         if (Thread.CurrentThread != _thread) _thread.Join();
     }
 
-    private sealed class MouseHold(InputChannel channel, bool right, Pixel start, Pixel end, long started, int duration)
+    private sealed class MouseHold(InputChannel channel, bool right, Pixel start, Pixel end, long pressAt, int duration)
     {
         public readonly InputChannel Channel = channel;
         public readonly bool Right = right;
         public readonly Pixel Start = start;
         public readonly Pixel End = end;
-        public readonly long Started = started;
+        public readonly long PressAt = pressAt;
         public readonly int Duration = duration;
+        public bool Pressed;
         public Pixel Position = start;
     }
 

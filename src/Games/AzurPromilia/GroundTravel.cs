@@ -95,9 +95,7 @@ public sealed class GroundTravel
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
         }
-        if (scene is { Page: "ap.world", Overlay: null } && _rotation.Settling(run.NowMs) &&
-            (!scene.Flying || _vertical.Pending)) return Arrival.Approaching;
-        if (scene == null || frame == null || !scene.Flying || scene.Page != "ap.world")
+        if (scene == null || frame == null || (!scene.Flying && !_rotation.FlightGrace(frame.CapturedMs)) || scene.Page != "ap.world")
             _vertical.Interrupt();
         if (scene == null || frame == null) return Arrival.Approaching;
 
@@ -117,8 +115,9 @@ public sealed class GroundTravel
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
-            _vertical.Interrupt();
-            if (_position.Failures >= 2 || _position.InMap)
+            if (!_rotation.FlightGrace(run.NowMs))
+                _vertical.Interrupt();
+            if (_position.InMap || (_position.Failures >= 2 && !_rotation.FlightGrace(run.NowMs)))
             {
                 if (_reviewing) _game.Scanner?.Reset();
                 _reviewing = false;
@@ -148,7 +147,7 @@ public sealed class GroundTravel
         }
         double remaining = here.DistanceTo(target.Position);
         if ((_vertical.Pending || target.Travel == Travel.Air || _arrived && target.Kind == WaypointKind.Takeoff)
-            && !scene.Flying)
+            && !scene.Flying && !_rotation.FlightGrace(frame.CapturedMs))
         {
             _movement.Halt(run, true);
             if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;

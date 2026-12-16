@@ -71,6 +71,7 @@ public sealed partial class GameDevice : IDisposable
     public void Claim(long runId) => _input.Claim(runId);
     public void Revoke(long runId) => _input.Revoke(runId);
     public void Send(long runId, InputAction action) => _input.Send(runId, action);
+    public bool FocusWindow() => WindowTarget.TryFocus(_options);
 
     private static string LocalPath(string path, string errorKey)
     {

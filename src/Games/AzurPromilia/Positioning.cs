@@ -11,6 +11,7 @@ public sealed class Positioning(GameSession game)
     private bool _needMap = true;
     private bool _closing;
     private bool _waitingForLanding;
+    private bool _confirmingTeleport;
     private bool _requestedDetail;
     private bool _triedOtherLayer;
     private bool _checkedOrigin;
@@ -18,6 +19,8 @@ public sealed class Positioning(GameSession game)
     private bool _pickedRegion;
     private int _selectorAttempts;
     private long _landingUntil;
+    private long _teleportClickedAt;
+    private long _detailSeenAt;
     private long _clickUntil;
     private int _registrationMisses;
     private readonly PositionContinuity _continuity = new();
@@ -26,6 +29,7 @@ public sealed class Positioning(GameSession game)
     private int _stalledPans;
     private int _zoomAttempts;
     private int _teleportTries;
+    private int _teleportClickTries;
     private int _dismissals;
     private int _mapCycles;
     private WorldPoint? _anchor;
@@ -43,9 +47,10 @@ public sealed class Positioning(GameSession game)
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null)
     {
         _needMap = true;
-        _closing = _waitingForLanding = _requestedDetail = _triedOtherLayer = false;
+        _closing = _waitingForLanding = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
         _checkedOrigin = _openedRegions = _pickedRegion = false;
-        _selectorAttempts = _stalledPans = _zoomAttempts = 0;
+        _selectorAttempts = _stalledPans = _zoomAttempts = _teleportClickTries = 0;
+        _teleportClickedAt = _detailSeenAt = 0;
         _priorTarget = null;
         _anchor = anchor;
         _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
@@ -78,6 +83,27 @@ public sealed class Positioning(GameSession game)
                 _needMap = false;
                 _mapSeed = current;
                 game.Navigation.Reset();
+            }
+        }
+        if (_confirmingTeleport && scene.Overlay != "ap.teleport")
+        {
+            // Verified that the teleport confirmation overlay closed (loading started or already in world).
+            _confirmingTeleport = false;
+            _needMap = _requestedDetail = false;
+            _mapSeed = _boss?.Position ?? _anchor;
+            _anchor = null;
+            _continuity.Reset(_mapSeed);
+            if (scene.Page == "ap.world")
+            {
+                _waitingForLanding = false;
+                run.Status("nav.landing");
+            }
+            else
+            {
+                _waitingForLanding = true;
+                _landingUntil = run.NowMs + 35000;
+                run.Status("nav.teleporting");
+                return LocationState.Observing;
             }
         }
         if (_waitingForLanding)
@@ -149,18 +175,38 @@ public sealed class Positioning(GameSession game)
                 if (!_requestedDetail)
                 {
                     _requestedDetail = true;
+                    _clickUntil = run.NowMs + 2200;
+                }
+                if (_detailSeenAt == 0)
+                {
+                    // Let the right-side teleport detail panel finish sliding in before clicking the button.
+                    _detailSeenAt = run.NowMs;
+                    return LocationState.Observing;
+                }
+                if (run.NowMs - _detailSeenAt < 350) return LocationState.Observing;
+                if (_confirmingTeleport)
+                {
+                    // Wait briefly for the teleport overlay to close; if it stays open, the click missed—retry immediately.
+                    if (run.NowMs - _teleportClickedAt < 1600) return LocationState.Observing;
+                    _confirmingTeleport = false;
+                    if (_teleportClickTries >= 3)
+                    {
+                        _requestedDetail = false;
+                        run.Status("nav.unavailable");
+                        return LocationState.Unavailable;
+                    }
                     _clickUntil = run.NowMs + 1750;
                 }
                 if (!game.IsCurrent(frame)) return LocationState.Observing;
-                if (game.Click(run, scene, "teleport", 500))
+                if (scene.Hits.TryGetValue("teleport", out var teleportBox))
                 {
-                    _needMap = _requestedDetail = false;
-                    _mapSeed = _boss?.Position ?? _anchor;
-                    _anchor = null;
-                    _continuity.Reset(_mapSeed);
-                    _waitingForLanding = true;
-                    _landingUntil = run.NowMs + 35000;
-                    run.Status("nav.teleporting");
+                    var clickAt = teleportBox.Center;
+                    game.Act(run, scene, new(InputKind.Click, From: clickAt), 550);
+                    _confirmingTeleport = true;
+                    _teleportClickedAt = run.NowMs;
+                    _teleportClickTries++;
+                    run.Log.Add("nav.clickTeleport",
+                        $"try={_teleportClickTries} hit={teleportBox.X},{teleportBox.Y},{teleportBox.Width}x{teleportBox.Height} click={clickAt.X},{clickAt.Y} frame={frame.Width}x{frame.Height} content={frame.Content.X},{frame.Content.Y},{frame.Content.Width}x{frame.Content.Height}");
                     return LocationState.Observing;
                 }
                 if (run.NowMs < _clickUntil) return LocationState.Observing;
@@ -278,14 +324,16 @@ public sealed class Positioning(GameSession game)
                     return LocationState.Observing;
                 }
                 var (start, end) = Geometry.MapPan(safe, target, _stalledPans);
-                game.Act(run, scene, new(InputKind.Drag, DurationMs: 320, From: start, To: end), 660);
+                // Allow map pan inertia to settle before re-projecting and clicking the teleport icon.
+                game.Act(run, scene, new(InputKind.Drag, DurationMs: 320, From: start, To: end), 900);
                 run.Status("nav.panning");
                 return LocationState.Observing;
             }
             if (++_teleportTries > 3) return LocationState.Unavailable;
-            game.Act(run, scene, new(InputKind.Click, From: target), 330);
+            _detailSeenAt = 0;
+            game.Act(run, scene, new(InputKind.Click, From: target), 650);
             _requestedDetail = true;
-            _clickUntil = run.NowMs + 1750;
+            _clickUntil = run.NowMs + 2200;
             run.Status("nav.selectAnchor");
             return LocationState.Observing;
         }

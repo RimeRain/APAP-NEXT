@@ -55,10 +55,10 @@ public sealed class RunContext
     internal long FrameSequence { get; set; }
     // Record a specific failure, independent of transient UI statuses or the next route's logs.
     public string FailureReason { get; private set; } = "";
-    public void Fail(string key)
+    public void Fail(string key, string detail = "")
     {
         FailureReason = key;
-        Log.Add(key);
+        Log.Add(key, detail);
     }
 
     public long LastCommandFrame { get; private set; } = -1;

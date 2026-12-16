@@ -12,7 +12,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly string _root;
     private readonly string _settingsFile;
     private readonly string _content;
-    private readonly RecentLog _log = new();
+    private readonly RecentLog _log;
     private readonly Diagnostics _diagnostics;
     private readonly RunJournal _journal;
     private readonly GameDevice _device;
@@ -39,6 +39,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text)
     {
         _root = Directory.CreateDirectory(root).FullName;
+        _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         _settingsFile = Path.Combine(root, "settings.json");
         _content = content;
         _text = text;
@@ -92,14 +93,22 @@ internal sealed partial class Workbench : IAsyncDisposable
     // Capture manual ordering at receipt, before any native dialog or thread-pool scheduling.
     public int ReceiveControl(string command)
     {
+        bool shouldFocus = false;
+        int current;
         lock (_control)
         {
             if (command == "stop") Stop();
             else if (command == "pause") Pause();
-            else if (command == "resume") _engine.Resume();
+            else if (command == "resume")
+            {
+                _engine.Resume();
+                shouldFocus = true;
+            }
             else if (command == "start") _intent++;
-            return _intent;
+            current = _intent;
         }
+        if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
+        return current;
     }
 
     private void UnbindIdle()
@@ -214,6 +223,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _engine.Start(jobs, Create);
         }
+        if (_device.FocusWindow()) _log.Add("device.focused");
     }
 
     private static Settings ReadSettings(Settings candidate)
@@ -276,6 +286,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             _device.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);
+            _log.Dispose();
         }
     }
 }

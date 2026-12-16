@@ -204,7 +204,7 @@ public sealed class GroundTravel
         {
             if (remaining > takeoffRadius)
             {
-                return Skip(run, "nav.originFar");
+                return Skip(run, "nav.originFar", $"dist={remaining:F1}m here={here.X:F1},{here.Y:F1}");
             }
             if (scene.Flying)
             {
@@ -212,7 +212,9 @@ public sealed class GroundTravel
                 return FinishFlight(target, run);
             }
             if (_launchedAt != 0)
-                return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
+                return run.NowMs - _launchedAt < 3500
+                    ? Arrival.Approaching
+                    : Skip(run, "nav.launchFailed", $"mode={_game.Settings.TakeoffMode} mounted={scene.Mounted}");
             _atOriginSince ??= run.NowMs;
             // The mounted and flight indicators can lag the first world frame after teleportation.
             long stable = run.NowMs - _atOriginSince.Value;
@@ -221,7 +223,8 @@ public sealed class GroundTravel
                 run.Status("nav.checkFlight");
                 return Arrival.Approaching;
             }
-            if (scene.Mounted) return Skip(run, "nav.stillMounted");
+            if (scene.Mounted) return Skip(run, "nav.stillMounted", $"dist={remaining:F1}m");
+            run.Log.Add("nav.takeoff", $"mode={_game.Settings.TakeoffMode} dist={remaining:F1}m");
             run.Status("nav.takeoff");
             _launchedAt = run.NowMs;
             if (_game.Settings.TakeoffMode == "shortcut")
@@ -317,9 +320,9 @@ public sealed class GroundTravel
         return Skip(run, "nav.noInteraction");
     }
 
-    private static Arrival Skip(RunContext run, string reason)
+    private static Arrival Skip(RunContext run, string reason, string detail = "")
     {
-        run.Fail(reason);
+        run.Fail(reason, detail);
         return Arrival.Skip;
     }
 

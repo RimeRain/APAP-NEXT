@@ -144,6 +144,36 @@ internal static class WindowTarget
         return new(client.X - rect.Left, client.Y - rect.Top);
     }
 
+    public static bool TryFocus(DeviceOptions options)
+    {
+        nint handle = Find(options);
+        if (handle == 0) return false;
+        if (IsIconic(handle)) ShowWindow(handle, 9 /* SW_RESTORE */);
+        if (GetWindowThreadProcessId(handle, out uint pid) != 0)
+            AllowSetForegroundWindow(pid);
+        BringWindowToTop(handle);
+        if (SetForegroundWindow(handle)) return true;
+
+        nint fg = GetForegroundWindow();
+        if (fg == handle) return true;
+        uint curThread = GetCurrentThreadId();
+        uint fgThread = fg != 0 ? GetWindowThreadProcessId(fg, out _) : 0;
+        uint targetThread = GetWindowThreadProcessId(handle, out _);
+        bool attachedFg = fgThread != 0 && fgThread != curThread && AttachThreadInput(curThread, fgThread, true);
+        bool attachedTarget = targetThread != 0 && targetThread != curThread && AttachThreadInput(curThread, targetThread, true);
+        try
+        {
+            BringWindowToTop(handle);
+            SetForegroundWindow(handle);
+        }
+        finally
+        {
+            if (attachedTarget) AttachThreadInput(curThread, targetThread, false);
+            if (attachedFg) AttachThreadInput(curThread, fgThread, false);
+        }
+        return GetForegroundWindow() == handle;
+    }
+
     public static bool IsOriginal(nint handle, uint expected) =>
         GetWindowThreadProcessId(handle, out uint pid) != 0 && pid == expected;
 
@@ -158,6 +188,12 @@ internal static class WindowTarget
     [DllImport("user32")] private static extern nint WindowFromPoint(Point point);
     [DllImport("user32")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32")] private static extern bool IsIconic(nint window);
+    [DllImport("user32")] private static extern bool ShowWindow(nint window, int cmdShow);
+    [DllImport("user32")] private static extern bool BringWindowToTop(nint window);
+    [DllImport("user32")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32")] private static extern bool AllowSetForegroundWindow(uint processId);
+    [DllImport("user32")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("kernel32")] private static extern uint GetCurrentThreadId();
     [DllImport("user32")] private static extern bool GetClientRect(nint window, out Rect rect);
     [DllImport("user32")] private static extern bool GetWindowRect(nint window, out Rect rect);
     [DllImport("user32")] private static extern bool ClientToScreen(nint window, ref Point point);

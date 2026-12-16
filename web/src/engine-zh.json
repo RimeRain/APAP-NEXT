@@ -22,6 +22,7 @@
   "dialog.zip": "压缩文件|*.zip",
   "device.directory": "本地数据目录不可用",
   "device.focus": "等待游戏窗口回到前台",
+  "device.focused": "已切换到游戏窗口",
   "device.idle": "未绑定窗口",
   "ap.interact": "交互提示",
   "vision.modelShape": "文字识别模型的输入或输出维度不匹配",

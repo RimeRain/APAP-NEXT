@@ -53,12 +53,14 @@ internal static partial class Program
 
         static void PaintPill(byte[] buf, int s, int x0, int y0, int x1, int y1)
         {
+            int mx = Math.Max(1, (x1 - x0) / 4);
+            int my = Math.Max(1, (y1 - y0) / 4);
             for (int y = y0; y < y1; y++)
             for (int x = x0; x < x1; x++)
             {
                 int idx = y * s + x * 4;
                 // ~75% bright white pill background, ~25% dark glyph interior
-                bool glyph = x >= x0 + (x1 - x0) / 3 && x < x1 - (x1 - x0) / 3 && y >= y0 + 5 && y < y1 - 5;
+                bool glyph = x >= x0 + mx && x < x1 - mx && y >= y0 + my && y < y1 - my;
                 byte v = glyph ? (byte)60 : (byte)238;
                 buf[idx] = v; buf[idx + 1] = v; buf[idx + 2] = v; buf[idx + 3] = 255;
             }
@@ -71,5 +73,19 @@ internal static partial class Program
         // Both Space and Ctrl pills present -> airborne detected.
         PaintPill(bgra, stride, 1836, 639, 1861, 662);
         Check(FlightKeycapDetector.IsAirborne(bgra, w, h, stride, 4), "dual Space/Ctrl pills detected as airborne");
+
+        // Stage 3: Proportional 1920x1080 baseline scaling across 720p, 1440p, and 4K.
+        foreach (var (rw, rh, label) in new[] { (1280, 720, "720p"), (2560, 1440, "1440p"), (3840, 2160, "4K") })
+        {
+            double sc = rh / 1080.0;
+            int rs = rw * 4;
+            var buf = new byte[rh * rs];
+            Check(!FlightKeycapDetector.IsAirborne(buf, rw, rh, rs, 4), $"{label} blank frame is ground");
+            PaintPill(buf, rs, rw - (int)Math.Round((1920 - 1792) * sc), (int)Math.Round(603 * sc),
+                rw - (int)Math.Round((1920 - 1859) * sc), (int)Math.Round(624 * sc));
+            PaintPill(buf, rs, rw - (int)Math.Round((1920 - 1836) * sc), (int)Math.Round(639 * sc),
+                rw - (int)Math.Round((1920 - 1861) * sc), (int)Math.Round(662 * sc));
+            Check(FlightKeycapDetector.IsAirborne(buf, rw, rh, rs, 4), $"{label} scaled Space/Ctrl pills detected");
+        }
     }
 }

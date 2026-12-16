@@ -23,12 +23,14 @@ public static class FlightKeycapDetector
             (height - 1L) * stride + (long)width * channels > pixels.Length)
             return false;
 
+        double scale = height / 1080.0;
         bool Pill(ReadOnlySpan<byte> data, int left, int top, int right, int bottom)
         {
-            int x0 = (int)Math.Round(left * (width / 1920.0));
-            int x1 = (int)Math.Round(right * (width / 1920.0));
-            int y0 = (int)Math.Round(top * (height / 1080.0));
-            int y1 = (int)Math.Round(bottom * (height / 1080.0));
+            // Anchor to right HUD edge at 1920x1080 reference; scales proportionally across 720p-4K and ultrawide.
+            int x0 = width - (int)Math.Round((1920 - left) * scale);
+            int x1 = width - (int)Math.Round((1920 - right) * scale);
+            int y0 = (int)Math.Round(top * scale);
+            int y1 = (int)Math.Round(bottom * scale);
             int size = (x1 - x0) * (y1 - y0);
             if (size <= 0 || x0 < 0 || y0 < 0 || x1 > width || y1 > height) return false;
             int white = 0, dark = 0;
@@ -53,12 +55,11 @@ public static class FlightKeycapDetector
 
     public static PixelRect KeycapZone(PixelRect content)
     {
-        double sx = content.Width / 1920.0;
-        double sy = content.Height / 1080.0;
-        int x = content.X + (int)Math.Round(1788 * sx);
-        int y = content.Y + (int)Math.Round(598 * sy);
-        int w = Math.Max(1, (int)Math.Round(80 * sx));
-        int h = Math.Max(1, (int)Math.Round(70 * sy));
+        double scale = content.Height / 1080.0;
+        int x = content.X + content.Width - (int)Math.Round((1920 - 1788) * scale);
+        int y = content.Y + (int)Math.Round(598 * scale);
+        int w = Math.Max(1, (int)Math.Round(80 * scale));
+        int h = Math.Max(1, (int)Math.Round(70 * scale));
         return new PixelRect(x, y, w, h).Intersect(content);
     }
 }

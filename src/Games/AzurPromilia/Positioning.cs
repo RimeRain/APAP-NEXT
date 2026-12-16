@@ -99,7 +99,7 @@ public sealed class Positioning(GameSession game)
             _checkedOrigin = true;
             var expected = _landing ?? origin;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
-            if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
+            if (local is { Ambiguous: false, Score: > 0, Position: { } current } &&
                 current.DistanceTo(expected) < 8 && game.IsCurrent(frame))
             {
                 initial = local;

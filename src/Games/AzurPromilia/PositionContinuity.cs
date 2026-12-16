@@ -64,7 +64,7 @@ internal sealed class PositionContinuity
         var heading = scene.HeadingDeg ?? double.NaN;
         double dt = Math.Clamp((capturedMs - _acceptedAt) / 1000d, 0, 3);
         if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } ||
-            fix is not { Ambiguous: false, Score: >= .40 and <= 1.001, Position: { } point } ||
+            fix is not { Ambiguous: false, Score: > 0 and <= 1.001, Position: { } point } ||
             !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
             (_landing is { } expected && expected.DistanceTo(point) > 24) ||
             (Position is { } last && last.DistanceTo(point) > 8 + dt * metersPerSecond * 2.2))

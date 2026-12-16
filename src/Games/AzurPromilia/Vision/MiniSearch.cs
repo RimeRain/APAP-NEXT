@@ -23,7 +23,7 @@ internal sealed class MiniSearch : IDisposable
     private readonly Mat _ringMask;
     private readonly Mat _phaseWindow;
     private readonly DirectLocator _direct;
-    private readonly SIFT _sift = SIFT.Create(600, contrastThreshold: 0.025);
+    private readonly SIFT _sift = SIFT.Create(600, contrastThreshold: 0.01, edgeThreshold: 12);
     private readonly BFMatcher _matcher = new(NormTypes.L2);
     private readonly double _metersX;
     private readonly double _metersY;
@@ -256,8 +256,7 @@ internal sealed class MiniSearch : IDisposable
         }
 
         WorldPoint refined = new((cx + dx) * _metersX, (cy + dy) * _metersY);
-        double score = Math.Clamp(0.42 + (response - PhaseResponseFloor) * 2.2, 0.42, 1.0);
-        return new MiniFix(refined, score, 0, false);
+        return new MiniFix(refined, Math.Clamp(response, 0.0, 1.0), 0, false);
     }
 
     private MiniFix? TrySiftVote(Mat qryGray, WorldPoint? prior, double radiusM, CancellationToken token)
@@ -302,14 +301,14 @@ internal sealed class MiniSearch : IDisposable
             var votes = new List<(double X, double Y)>();
             foreach (var pair in knn)
             {
-                if (pair.Length < 2 || pair[0].Distance >= 0.75f * pair[1].Distance) continue;
+                if (pair.Length < 2 || pair[0].Distance >= 0.85f * pair[1].Distance) continue;
                 var qpt = qKps[pair[0].QueryIdx].Pt;
                 var rpt = rKps[pair[0].TrainIdx].Pt;
                 votes.Add((offsetX + rpt.X - qpt.X + Half, offsetY + rpt.Y - qpt.Y + Half));
             }
-            if (votes.Count < 4) return null;
+            if (votes.Count < 6) return null;
 
-            // 2D translation consensus voting (radius 4px).
+            // 2D translation consensus voting aligned with v91 (CLUSTER_PX=3.0, MIN_INLIERS=6, inliers >= 2*second+2).
             int bestCount = 0, runnerCount = 0;
             double bestX = 0, bestY = 0;
             for (int i = 0; i < votes.Count; i++)
@@ -318,7 +317,7 @@ internal sealed class MiniSearch : IDisposable
                 double sx = 0, sy = 0;
                 for (int j = 0; j < votes.Count; j++)
                 {
-                    if (double.Hypot(votes[j].X - votes[i].X, votes[j].Y - votes[i].Y) <= 4.0)
+                    if (double.Hypot(votes[j].X - votes[i].X, votes[j].Y - votes[i].Y) <= 3.0)
                     {
                         cnt++;
                         sx += votes[j].X;
@@ -327,22 +326,22 @@ internal sealed class MiniSearch : IDisposable
                 }
                 if (cnt > bestCount)
                 {
-                    if (bestCount > 0 && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 10.0)
+                    if (bestCount > 0 && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 12.0)
                         runnerCount = bestCount;
                     bestCount = cnt;
                     bestX = sx / cnt;
                     bestY = sy / cnt;
                 }
-                else if (cnt > runnerCount && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 10.0)
+                else if (cnt > runnerCount && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 12.0)
                 {
                     runnerCount = cnt;
                 }
             }
 
-            if (bestCount < 4) return null;
-            double score = Math.Clamp(bestCount / 14.0, 0.42, 0.98);
-            double runnerScore = Math.Clamp(runnerCount / 14.0, 0, 0.98);
-            if (runnerCount > 0 && bestCount < runnerCount * 1.4)
+            if (bestCount < 6) return null;
+            double score = Math.Clamp(bestCount / 14.0, 0.0, 1.0);
+            double runnerScore = Math.Clamp(runnerCount / 14.0, 0.0, 1.0);
+            if (bestCount < 2 * runnerCount + 2)
                 return new MiniFix(null, score, runnerScore, true);
 
             return new MiniFix(new WorldPoint(bestX * _metersX, bestY * _metersY), score, runnerScore, false);
@@ -401,11 +400,10 @@ internal sealed class MiniSearch : IDisposable
         if (!double.IsFinite(peak) || peak < 0.28) return null;
         Cv2.Circle(combined, best, 14, Scalar.All(-1), -1);
         Cv2.MinMaxLoc(combined, out _, out double runner);
-        if (peak - runner < 0.08) return new MiniFix(null, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), true);
+        if (peak - runner < 0.045) return new MiniFix(null, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), true);
 
         WorldPoint pos = new((x0 + best.X + Half) * _metersX, (y0 + best.Y + Half) * _metersY);
-        double score = Math.Clamp(0.42 + (peak - 0.28) * 1.4, 0.42, 1.0);
-        return new MiniFix(pos, score, Math.Clamp(runner, 0, 1), false);
+        return new MiniFix(pos, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), false);
     }
 
     private static Mat FftCorrelate(Mat fieldF, Mat weightedKernel)

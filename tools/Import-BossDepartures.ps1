@@ -7,9 +7,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Source,
-    [string]$DataRoot = (Join-Path $env:LOCALAPPDATA 'APAP-NEXT')
+    [string]$DataRoot = (Join-Path $env:LOCALAPPDATA 'APAP-NEXT'),
+    [ValidatePattern('^[a-z]{2,3}(-[a-zA-Z0-9]+)*$')][string]$Locale = 'zh-CN'
 )
 $ErrorActionPreference = 'Stop'
+$Locale = [Globalization.CultureInfo]::GetCultureInfo($Locale).Name
 function Read-LocalJson([string]$File) {
     Get-Content -LiteralPath $File -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
 }
@@ -59,8 +61,8 @@ foreach ($map in 'sprout_valley','felis') {
         }
     )
     if (!$sites.Count) { Write-Warning "$id 缺少可信的首领落地记录。"; continue }
-    $result = [ordered]@{ mapId=$id; revision=$atlas.revision; metersPerPixel=$atlas.metersPerPixel; sites=$sites }
-    $destination = Join-Path $directory 'departures.json'
+    $result = [ordered]@{ mapId=$id; locale=$Locale; revision=$atlas.revision; metersPerPixel=$atlas.metersPerPixel; sites=$sites }
+    $destination = Join-Path $directory "departures.$Locale.json"
     $json = ConvertTo-Json $result -Depth 6
     if (Test-Path -LiteralPath $destination) {
         if ((Get-Content -LiteralPath $destination -Raw).Trim() -eq $json.Trim()) {

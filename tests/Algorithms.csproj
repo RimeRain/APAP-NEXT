@@ -2,12 +2,9 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/Core/Core.csproj"/>
-    <Compile Include="../src/Desktop/KiboAssociations.cs" Link="KiboAssociations.cs"/>
-    <Compile Include="../src/Desktop/KiboResources.cs" Link="KiboResources.cs"/>
-    <Compile Include="../src/Games/AzurPromilia/PositionContinuity.cs" Link="PositionContinuity.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BossDepartures.cs" Link="BossDepartures.cs"/>
-    <Compile Include="../src/Games/AzurPromilia/Vision/MenuReturn.cs" Link="MenuReturn.cs"/>
-    <Compile Include="../src/Games/AzurPromilia/Vision/DeliveryPopup.cs" Link="DeliveryPopup.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/FlightKeycapDetector.cs" Link="FlightKeycapDetector.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>

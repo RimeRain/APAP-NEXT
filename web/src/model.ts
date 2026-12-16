@@ -8,6 +8,7 @@ export type Waypoint = Point & {
   interaction: string
   teleport?: Point | null
   bossName?: string | null
+  bossLocale?: string | null
   height?: number | null
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
@@ -168,6 +169,7 @@ export type Discovery = HabitatMatch & {
   mapId: string
   source: string
   detail: string
+  counts?: { key: string; mini: number; world: number; reviewed: boolean }
 }
 export type Work = {
   id: string
@@ -183,6 +185,9 @@ export type Work = {
   active: string
   blocked: string[]
   available: boolean
+  remoteVersion: string
+  remoteHash: string
+  remoteType: string
   description: string
 }
 type PageQuery = { page: number; size: number }

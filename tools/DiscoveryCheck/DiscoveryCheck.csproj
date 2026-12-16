@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Games/AzurPromilia/AzurPromilia.csproj" />
+    <ProjectReference Include="../../src/Windows/Windows.csproj" />
   </ItemGroup>
 </Project>

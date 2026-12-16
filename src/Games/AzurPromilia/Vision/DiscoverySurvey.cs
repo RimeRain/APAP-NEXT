@@ -250,8 +250,8 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         }
         int observations = measured ? direct.Length : obs.Count;
         int rank = (measured ? 200 : 100) + Math.Min(16, observations) / 2;
-        string method = measured ? "近场定位" : "多视角方位交会";
-        return new(track.Kind, pos, rank, $"{method} · 小地图 {obs.Count} 帧 · 世界标识 {dual} 帧");
+        string method = measured ? "discovery.near" : "discovery.bearings";
+        return new(track.Kind, pos, rank, $"{method}|{obs.Count}|{dual}");
     }
 
     // Replay cannot invent a world match or approve a special. Samples must already be
@@ -269,7 +269,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
                 origin.Y + hit.Dy * miniMetersPerPixel), radius >= 64, hit.Dx / radius, hit.Dy / radius, true, null));
         }
         if (Locate(track) is not { } result || !atlas.Contains(result.Position)) return null;
-        return result with { Detail = result.Detail + " · 原图复核",
+        return result with { Detail = result.Detail + "|review",
             Proof = track.Proof() with { Track = trackId } };
     }
 
@@ -315,6 +315,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
     private bool _disabled;
     private DiscoveryArchive? _archive;
     private DateTime _day;
+    private Task _review = Task.CompletedTask;
     public IconHit[] LastHits { get; private set; } = [];
 
     public void Reset()
@@ -340,20 +341,19 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
         _next = frame.CapturedMs + 220;
         try
         {
+            var now = DateTimeOffset.Now;
+            if (_day != now.Date)
+            {
+                _day = now.Date;
+                _survey.Reset();
+                FinishDay();
+            }
             _vision ??= DiscoveryVision.Open(modelRoot);
             if (_vision == null)
             {
                 _disabled = true;
                 run.Log.Add("discovery.disabled");
                 return false;
-            }
-            var now = DateTimeOffset.Now;
-            if (_day != now.Date)
-            {
-                _day = now.Date;
-                _survey.Reset();
-                _archive?.Complete(_vision);
-                _archive = null;
             }
             LastHits = _vision.Observe(frame, region);
             var fixes = _survey.Add(frame.CapturedMs, position, LastHits, _vision.Fingerprint);
@@ -362,7 +362,7 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
                     ReviewEvent.Started => "discovery.review", ReviewEvent.Passed => "discovery.verified",
                     _ => "discovery.unverified" });
             foreach (var fix in fixes)
-                run.Journal.RecordDiscovery(run.Id, fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
+                run.Journal.RecordDiscovery(KiboResources.Origin(run.Id), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, fix.Proof, now);
             _archive ??= new DiscoveryArchive(atlas, miniMetersPerPixel, sampleMeters, run.Id, run.Journal, run.Log);
             _archive.Capture(frame, region, position, _survey, fixes, now);
             return _survey.Reviewing;
@@ -376,14 +376,25 @@ internal sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, 
         }
     }
 
+    private void FinishDay()
+    {
+        if (_vision is not { } model) return;
+        var archive = _archive;
+        _archive = null;
+        _vision = null;
+        var review = Task.Run(async () =>
+        {
+            using (model)
+            {
+                if (archive != null) await archive.CompleteAsync(model).ConfigureAwait(false);
+            }
+        });
+        _review = Task.WhenAll(_review, review);
+    }
+
     public void Dispose()
     {
-        if (_vision == null) return;
-        try { _archive?.Complete(_vision); }
-        finally
-        {
-            _vision.Dispose();
-            _vision = null;
-        }
+        FinishDay();
+        _review.GetAwaiter().GetResult();
     }
 }

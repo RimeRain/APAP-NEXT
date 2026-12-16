@@ -162,14 +162,13 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     // Store one row per independently measured track. Upgrading a track must never consume
     // another track's evidence. Legacy and weaker rows remain available for inspection.
-    public void RecordDiscovery(long run, string kind, WorldPoint point, string mapId, string detail, int quality,
+    public void RecordDiscovery(string origin, string kind, WorldPoint point, string mapId, string detail, int quality,
         DiscoveryProof? proof = null, DateTimeOffset? observed = null)
     {
         var now = observed ?? DateTimeOffset.Now;
         long start = new DateTimeOffset(now.LocalDateTime.Date).ToUnixTimeMilliseconds();
         long end = new DateTimeOffset(now.LocalDateTime.Date.AddDays(1)).ToUnixTimeMilliseconds();
         string token = proof?.Track ?? Guid.NewGuid().ToString("N");
-        string origin = $"patrol:{run}";
         if (!double.IsFinite(point.X) || !double.IsFinite(point.Y)) return;
         Enqueue(db =>
         {
@@ -250,112 +249,15 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     public ResultPage<HistoryRow> History(int page, int size) => Page("runs", page, size, HistoryItem);
 
-    public HistoryRow? LastPatrol()
+    public HistoryRow? LastFinished(string plugin)
     {
         using var db = Open();
         using var cmd = Query(db, """
-            SELECT * FROM runs WHERE plugin='patrol' AND status<>'task.running'
+            SELECT * FROM runs WHERE plugin=$0 AND status<>'task.running'
             ORDER BY started DESC, id DESC LIMIT 1
-            """);
+            """, plugin);
         using var reader = cmd.ExecuteReader();
         return reader.Read() ? HistoryItem(reader) : null;
-    }
-
-    private long _revision;
-    private (long Revision, Discovery[]? Rows) _shown;
-    private readonly Lock _displayLock = new();
-    private sealed record Observation(Discovery Item, int Rank, DiscoveryProof? Evidence);
-
-    // Attach candidates to the strongest location, never to the last attached point. In
-    // particular A--B--C cannot make A and C identical by transitive radius expansion.
-    private static bool Compatible(Observation item, List<Observation> group)
-    {
-        var anchor = group[0];
-        double meters = item.Item.Position.DistanceTo(anchor.Item.Position);
-        if (meters > 8) return false;
-        foreach (var prior in group)
-        {
-            if (item.Evidence is not { } a || prior.Evidence is not { } b) continue;
-            if (a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true) return false;
-        }
-        if (meters <= 4) return true;
-        // A moving special can drift beyond the ordinary radius. Require a continuous
-        // handoff between two independent near-field observations in the same run.
-        if (item.Item.Kind != "discovery.special" || item.Item.Source != anchor.Item.Source ||
-            item.Rank < 200 || anchor.Rank < 200 ||
-            item.Evidence is not { } one || anchor.Evidence is not { } two) return false;
-        var (before, after) = one.FirstMs < two.FirstMs ? (one, two) : (two, one);
-        return after.FirstMs - before.LastMs is >= 0 and <= 3500 &&
-            before.LastPoint is { } p && after.FirstPoint is { } q && p.DistanceTo(q) <= 2.5;
-    }
-
-    private Discovery[] DisplayRows()
-    {
-        lock (_displayLock)
-        {
-            long revision = Volatile.Read(ref _revision);
-            if (_shown.Rows != null && _shown.Revision == revision) return _shown.Rows;
-            using var db = Open();
-            using var cmd = Query(db, """
-                SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof FROM discoveries d
-                LEFT JOIN discovery_quality q ON q.id=d.id LEFT JOIN discovery_proof p ON p.id=d.id
-                ORDER BY COALESCE(q.rank,0) DESC,d.id
-                """);
-            using var r = cmd.ExecuteReader();
-            var days = new Dictionary<(DateTime, string, string), List<List<Observation>>>();
-            var visible = new List<Discovery>();
-            var locations = new Dictionary<long, DiscoveryMeasurement>();
-            var views = new Dictionary<(DateTime, string, string), WorldPoint>();
-            while (r.Read())
-            {
-                var d = new Discovery(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2),
-                    new(r.GetDouble(3), r.GetDouble(4)), r.GetString(5), r.GetString(6), r.GetString(7));
-                if (!d.Source.StartsWith("patrol:", StringComparison.Ordinal) ||
-                    d.Kind is not ("discovery.egg" or "discovery.special"))
-                {
-                    visible.Add(d);
-                    continue;
-                }
-                DiscoveryProof? proof = null;
-                if (!r.IsDBNull(9) && r.GetString(9) is { Length: > 0 } json)
-                {
-                    try { proof = System.Text.Json.JsonSerializer.Deserialize<DiscoveryProof>(json); }
-                    catch (System.Text.Json.JsonException) { /* A damaged proof cannot extend the radius. */ }
-                }
-                if (proof is { Image: { Length: > 0 } image, Origin: { } origin })
-                {
-                    var view = (d.Time.Date, d.MapId, image);
-                    if (views.TryGetValue(view, out var actual) && actual.DistanceTo(origin) > 4) continue;
-                    views.TryAdd(view, origin);
-                }
-                var obs = new Observation(d, r.GetInt32(8), proof);
-                var key = (d.Time.Date, d.MapId, d.Kind);
-                if (!days.TryGetValue(key, out var groups)) days[key] = groups = [];
-                var options = groups.Where(g => Compatible(obs, g)).Take(2).ToArray();
-                // A clipped bearing compatible with two measured sites cannot identify either.
-                // Retain the raw row without adding a third marker between the sites.
-                if (options.Length > 1 && obs.Rank < 200 && options.All(g => g[0].Rank >= 200)) continue;
-                if (options.Length == 1) options[0].Add(obs);
-                else
-                {
-                    groups.Add([obs]);
-                    visible.Add(d);
-                    if (IsAutoSpecial(d)) locations[d.Id] = new(d, obs.Rank, proof);
-                }
-            }
-            var rows = visible.OrderByDescending(x => x.Time).ThenByDescending(x => x.Id).ToArray();
-            _locations = new(Array.AsReadOnly(rows), locations.AsReadOnly());
-            _shown = (revision, rows);
-            return rows;
-        }
-    }
-
-    public ResultPage<Discovery> Discoveries(int page, int size)
-    {
-        var rows = DisplayRows();
-        size = Math.Clamp(size, 1, 100);
-        long offset = (Math.Max(1, page) - 1L) * size;
-        return new(rows.Length, offset >= rows.Length ? [] : rows.Skip((int)offset).Take(size).ToArray());
     }
 
     public TrackPage Track(long id, long? before)

@@ -9,7 +9,7 @@ public sealed record Catalog(CatalogItem[] Packages, PackVersion[]? Blocked = nu
 public sealed record InstalledPack(PackManifest Manifest, string Hash, string Source);
 public sealed record PackageView(string Id, string Version, string Title, string Author, string Type,
     string Locale, string MapId, string Hash, string Source, string[] Installed, string Active,
-    string[] Blocked, bool Available, string Description);
+    string[] Blocked, bool Available, string Description, string RemoteVersion, string RemoteHash, string RemoteType);
 
 /// <summary>Immutable version directories, atomically switched pointers. User copies never live under this root.</summary>
 public sealed class Workshop
@@ -117,12 +117,15 @@ public sealed class Workshop
             var local = versions.FirstOrDefault(v => v.Manifest.Version == active) ?? versions.FirstOrDefault();
             var spec = local?.Manifest;
             var blocked = _shelf.Blocked.Where(b => b.Id == id).Select(b => b.Version).ToArray();
-            rows.Add(new(id, remote?.Version ?? spec!.Version, remote?.Title ?? spec!.Title,
-                remote?.Author ?? spec!.Author, remote?.Type ?? spec!.Type, remote?.Locale ?? spec?.Locale ?? "common",
-                remote?.MapId ?? spec?.MapId ?? "", remote?.Sha256 ?? local!.Hash, local?.Source ?? "catalog",
-                versions.Select(v => v.Manifest.Version).ToArray(), active, blocked,
-                remote != null && !blocked.Contains(remote.Version) && remote.Version != active,
-                remote?.Description ?? spec?.Description ?? ""));
+            var installed = versions.Select(v => v.Manifest.Version).ToArray();
+            rows.Add(new(id, spec?.Version ?? remote!.Version, spec?.Title ?? remote!.Title,
+                spec?.Author ?? remote!.Author, spec?.Type ?? remote!.Type, spec?.Locale ?? remote?.Locale ?? "common",
+                spec?.MapId ?? remote?.MapId ?? "", local?.Hash ?? remote!.Sha256, local?.Source ?? "catalog",
+                installed, active, blocked,
+                remote != null && !blocked.Contains(remote.Version) && !installed.Contains(remote.Version) &&
+                    (spec == null || spec.Type == remote.Type),
+                spec?.Description ?? remote?.Description ?? "", remote?.Version ?? "", remote?.Sha256 ?? "",
+                remote?.Type ?? ""));
         }
         return [.. rows];
     }

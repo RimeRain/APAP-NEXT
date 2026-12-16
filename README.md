@@ -28,7 +28,9 @@ pwsh -File .\tools\build.ps1 -CheckOnly
 pwsh -File .\tools\build.ps1
 ```
 
-`sdk.ps1` 校验 SHA-512 后解压到 `%LOCALAPPDATA%\APAP-NEXT-SDK`，不修改系统 PATH。构建脚本优先使用该 SDK。首次还原和收集第三方声明需要联网，代理沿用当前终端的环境变量。`-CheckOnly` 执行前端安装与构建、锁定还原、完整解决方案编译和纯算法测试。
+`sdk.ps1` 校验 SHA-512 后解压到 `%LOCALAPPDATA%\APAP-NEXT-SDK`，不修改系统 PATH。构建脚本优先使用该 SDK。首次还原和收集第三方声明需要联网，代理沿用当前终端的环境变量。`-CheckOnly` 先运行 `tools/check-rules.ps1`，再执行前端安装与构建、锁定还原、完整解决方案编译和纯算法测试。
+
+在源码仓库从 `AGENTS.md` 开始，工程约束以 `rules/立项报告.md` 为准。每次合入前按 `.agents/skills/apap-review/SKILL.md` 逐项核查。自动检查的范围和待实机项目见[交付核对表](docs/交付核对表.md)。
 
 完整构建另行生成 `artifacts\<时间>\APAP-NEXT\`、ZIP 与对应 SHA-256 文件。构建目录按时间隔离，脚本不改动正在使用的安装目录。支持对解压目录或 ZIP 复核。
 

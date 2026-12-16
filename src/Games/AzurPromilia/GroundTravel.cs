@@ -131,7 +131,8 @@ public sealed class GroundTravel
         }
         _wasControlling = true;
         var here = _position.Position;
-        if (!_rotation.LightEffect(frame.CapturedMs) && _game.Scanner?.Scan(frame, scene, here, run) == true)
+        if (!_arrived && !_finishAfterVertical && !_rotation.LightEffect(frame.CapturedMs) &&
+            _game.Scanner?.Scan(frame, scene, here, run) == true)
         {
             // Brake once. Releasing again on each frame could cut the reverse tap short.
             if (!_reviewing)

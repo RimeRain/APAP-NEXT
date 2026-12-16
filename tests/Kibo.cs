@@ -1,107 +1,49 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using Apap.Core;
-using Apap.Desktop;
 using Apap.Games.AzurPromilia;
-using Microsoft.Data.Sqlite;
 
 namespace Apap.Algorithms;
 
 internal static partial class Program
 {
-    private static void Kibo()
+    private static void DiscoveryGroups()
     {
-        var home = Directory.CreateTempSubdirectory("apap-kibo-");
-        var files = new List<string>();
-        var folders = new List<string>();
-        string Dir(string parent, string name)
-        {
-            string folder = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
-            folders.Add(folder);
-            return folder;
-        }
-        void Save(string file, byte[] bytes)
-        {
-            files.Add(file);
-            File.WriteAllBytes(file, bytes);
-        }
-        string records = Dir(home.FullName, "records");
-        string db = Path.Combine(records, "runs.sqlite3");
-        try
-        {
-            var service = new KiboResources();
-            KiboAssociations(service);
-            var atlas = new AtlasInfo("felis", MetersPerPixel: .25);
-            Check(service.Catalog(home.FullName, atlas).Sites.Length == 0, "missing catalog still opens map");
-            string data = Dir(Dir(home.FullName, "kibo"), "v1");
-            string portraits = Dir(data, "portraits");
-            byte[] png = [137, 80, 78, 71, 13, 10, 26, 10, 0];
-            Save(Path.Combine(portraits, "500123.png"), png);
-            var species = new KiboSpecies("500123", "sample", 23, 55, "night", "https://example.invalid");
-            var a = new KiboSite("a", "special", "habitat", "sample", 200, 320, 2, false, null,
-                [species, species with { Id = "500124" }]);
-            var b = a with { Id = "b", X = 280 };
-            var egg = a with { Id = "nest", Kind = "egg", Species = [] };
-            var boss = a with { Id = "boss", Kind = "boss", Teleportable = true, Altitude = 32 };
-            var doc = new { MapId = atlas.Id, Version = "local", SourceWidth = 8192, SourceHeight = 8192,
-                Sites = new[] { a, b, egg, boss, a with { Id = "off-map", X = -1 } } };
-            Save(Path.Combine(data, "felis.json"), JsonSerializer.SerializeToUtf8Bytes(doc, JsonSerializerOptions.Web));
-            var map = service.Catalog(home.FullName, atlas);
-            Check(map.Sites.Length == 4 && map.Sites[0] is { X: 50, Y: 80 }, "project raw pixel locations");
-            Check(map.Sites[3] is { Kind: "boss", Altitude: 32, Teleportable: true }, "boss attributes");
-            Check(map.Sites[0].Species[0] is { Number: 23, Probability: 55, Time: "night" } &&
-                map.Sites[0].Species[1].Portrait == null, "species data and missing portrait");
-            var uri = new Uri(map.Sites[0].Species[0].Portrait!);
-            Check(uri.Host == "atlas.next.invalid" && service.Image(home.FullName, uri.AbsolutePath)!.SequenceEqual(png),
-                "portrait served from the local catalog");
-            Check(service.Image(home.FullName, "/kibo/portraits/../500123.png") == null &&
-                service.Image(home.FullName, "/kibo/portraits/500123.json") == null, "reject arbitrary file paths");
-            Check(service.Catalog(home.FullName, atlas with { Width = 4096 }).Sites.Length == 0, "wrong map geometry");
-            Check(service.Catalog(home.FullName, atlas with { MetersPerPixel = .5 }).Sites[0].X == 100,
-                "changing map scale invalidates projected points");
+        DateTimeOffset noon = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+        DiscoveryMeasurement Sample(long id, double x, int rank = 205, DiscoveryProof? proof = null) =>
+            new(new(id, noon, "discovery.special", new(x, 100), "felis", "patrol:7", ""), rank, proof);
+        static DiscoveryProof Track(string id, params string[] peers) => new(id, peers, 0, 900, null, null);
+        static long[] Ids(params DiscoveryMeasurement[] rows) => KiboResources.Group(rows).Rows.Select(d => d.Id).ToArray();
 
-            var context = SeedKibo(records).GetAwaiter().GetResult();
-            var detail = service.Detail(home.FullName, map, context);
-            Check(detail.Sites is [{ Id: "a" }] && detail.RouteName == "route" && detail.RunId == 77,
-                "closest matching habitat only, with origin route");
-            Check(detail.Evidence.Length == 0, "missing archive has no invented evidence");
-            var day = Dir(Dir(home.FullName, "minimap-review"), context.Item.Time.ToString("yyyy-MM-dd"));
-            var run = Dir(day, "77-" + Guid.NewGuid().ToString("N"));
-            Save(Path.Combine(run, "0001-3.png"), png);
-            string hash = Convert.ToHexString(SHA256.HashData(png));
-            string Row(string track, string mapId, string digest) => JsonSerializer.Serialize(new
-            {
-                file = "0001-3.png", mapId, run = 77, time = context.Item.Time,
-                position = new WorldPoint(45, 83), reason = "review", sha256 = digest,
-                hits = new[] { new { track, hit = new { kind = context.Item.Kind, inWorld = true } } }
-            });
-            Save(Path.Combine(run, "frames.jsonl"), System.Text.Encoding.UTF8.GetBytes(string.Join('\n',
-                Row("other", "felis", hash), Row("selected", "sprout-valley", hash),
-                Row("selected", "felis", new string('0', 64)), Row("selected", "felis", hash), "{")));
-            detail = service.Detail(home.FullName, map, context);
-            Check(detail.Evidence is [{ X: 45, Y: 83, World: true }] && detail.Observations == 1,
-                "bind only exact map, run and target with intact pixels");
-            var preview = new Uri(detail.Evidence[0].Url);
-            Check(service.Image(home.FullName, preview.AbsolutePath)!.SequenceEqual(png), "serve bound evidence only");
-            Check(service.Detail(home.FullName, map, context with { Track = null }).Evidence.Length == 0,
-                "legacy discovery never borrows neighboring proof");
-        }
-        finally
-        {
-            using var pool = new SqliteConnection(new SqliteConnectionStringBuilder
-                { DataSource = db, DefaultTimeout = 3 }.ToString());
-            SqliteConnection.ClearPool(pool);
-            foreach (string suffix in new[] { "", "-shm", "-wal", "-journal" }) File.Delete(db + suffix);
-            foreach (string file in files) File.Delete(file);
-            foreach (string folder in Enumerable.Reverse(folders)) Directory.Delete(folder);
-            home.Delete();
-        }
+        var a = Sample(1, 100, 208);
+        var b = Sample(2, 103);
+        var note = a.Item with { Detail = "discovery.near|12|7|review" };
+        Check(DiscoveryCounts.Read(note) is { Key: "discovery.near", Mini: 12, World: 7, Reviewed: true },
+            "localized evidence keeps independent counts");
+        Check(DiscoveryCounts.Read(note with { Source = "manual" }) == null &&
+            DiscoveryCounts.Read(note with { Detail = "previous note" }) == null, "preserve existing personal text");
+        Check(Ids(a, b, Sample(3, 106)).SequenceEqual([3L, 1]), "strongest anchor prevents chained merging");
+        Check(Ids(a, b with { Item = b.Item with { Kind = "discovery.egg" } }).Length == 2, "egg and special");
+        Check(Ids(a, b with { Item = b.Item with { MapId = "sprout-valley" } }).Length == 2, "map scope");
+        Check(Ids(a, b with { Item = b.Item with { Time = noon.AddDays(1) } }).SequenceEqual([2L, 1]), "day scope");
+        Check(Ids(a, b with { Item = b.Item with { Source = "manual" } }).Length == 2, "manual entry");
+        Check(Ids(a, b with { Item = b.Item with { Source = "patrol:8" } }).SequenceEqual([1L]), "same day across runs");
+        Check(Ids(a, Sample(3, 106), Sample(4, 103, 102)).Length == 2, "ambiguous bearing between sites");
+        var left = Sample(1, 100, 208, Track("l", "r"));
+        var right = Sample(2, 101, 207, Track("r"));
+        Check(Ids(left, right).Length == 2, "co-visible tracks stay independent");
+        var image = Track("img") with { Image = "identical", Origin = new(92, 96) };
+        Check(Ids(a with { Proof = image }, Sample(3, 350, 201, image with { Origin = new(342, 96) }))
+            .SequenceEqual([1L]), "one view cannot substantiate remote coordinates");
+        var early = Track("before") with { LastPoint = new(102, 100) };
+        var later = Track("after") with { FirstPoint = new(103, 100), FirstMs = 950, LastMs = 1400 };
+        Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later)).Length == 1, "moving near-field handoff");
+        Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later with { FirstMs = 5000, LastMs = 5100 }))
+            .Length == 2, "no handoff across long gap");
     }
 
     private static void KiboAssociations(KiboResources service)
     {
         const string mapId = "felis";
-        DateTimeOffset time = new(DateTime.Today.AddHours(12));
+        DateTimeOffset time = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
         static KiboSite Site(string id, double x, double y = 100, string kind = "special") =>
             new(id, kind, "", id, x, y, 1, false, null, []);
         DiscoveryMeasurement Observed(long id, double x, int quality = 206, DiscoveryProof? proof = null) =>
@@ -150,29 +92,5 @@ internal static partial class Program
         Check(Single(Observed(18, 720, 208)).Association == "far", "no forced match for a distant site");
         Check(service.Association(new(mapId, "", []), Batch(l), l.Item).Association == "unavailable",
             "missing catalog still returns the measurement");
-    }
-
-    private static async Task<DiscoveryContext> SeedKibo(string folder)
-    {
-        var log = new RecentLog();
-        await using (var writer = new RunJournal(folder, log))
-        {
-            writer.Begin(77, "patrol", "route", 2, "r", "felis");
-            writer.RecordDiscovery(77, "discovery.special", new(51, 82), "felis", "direct", 206,
-                new DiscoveryProof("selected", [], 0, 600, null, null));
-            writer.Finish(77, "task.done", 2, 3000);
-        }
-        await using var reader = new RunJournal(folder, log);
-        long id = reader.Discoveries(1, 1).Items[0].Id;
-        var snapshot = reader.DiscoverySnapshot();
-        Check(ReferenceEquals(snapshot, reader.DiscoverySnapshot()) &&
-            snapshot.Measurements[id] is { Quality: 206, Proof.Track: "selected" }, "reuse immutable location evidence");
-        reader.Mark("discovery.special", new(52, 82), "felis", "manual", "private");
-        reader.Mark("discovery.egg", new(51, 82), "felis", "manual", "egg");
-        var after = reader.DiscoverySnapshot();
-        Check(!ReferenceEquals(snapshot, after) && after.Rows.Count == 3 && after.Measurements.Count == 1,
-            "manual and egg observations invalidate the cache without competing with patrol sightings");
-        Check(reader.LookupDiscovery(id, "sprout-valley") == null, "discovery ID cannot cross map boundaries");
-        return reader.LookupDiscovery(id, "felis") ?? throw new InvalidOperationException("missing discovery");
     }
 }

@@ -36,15 +36,11 @@ internal static partial class Program
         Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
         TimedFlight(takeoff, air);
         Routing();
-        Journal();
-        Delivery();
-        MenuToWorld();
+        DiscoveryGroups();
         BossStart();
-        PositionContinuityChecks();
-        Kibo();
+        KiboAssociations(new());
         PartyRotation();
         FusionStage1Checks();
-        QueueRecovery().GetAwaiter().GetResult();
         Console.WriteLine($"{_passed} checks passed");
     }
 

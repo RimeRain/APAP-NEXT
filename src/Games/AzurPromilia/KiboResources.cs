@@ -2,25 +2,18 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Apap.Core;
-using Apap.Games.AzurPromilia;
 
-namespace Apap.Desktop;
+namespace Apap.Games.AzurPromilia;
 
-internal sealed record KiboSpecies(string Id, string Name, int? Number, double? Probability, string Time,
-    string? Portrait = null);
-internal sealed record KiboSite(string Id, string Kind, string Category, string Label, double X, double Y,
-    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species);
-internal sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
-internal sealed record KiboEvidence(string Url, DateTimeOffset Time, string Reason, double X, double Y, bool World);
-internal sealed record KiboInfo(KiboSite[] Sites, KiboEvidence[] Evidence, string RouteName, string Source,
+public sealed record KiboEvidence(string Url, DateTimeOffset Time, string Reason, double X, double Y, bool World);
+public sealed record KiboInfo(KiboSite[] Sites, KiboEvidence[] Evidence, string RouteName, string Source,
     long? RunId, int Observations, KiboAnchor? Habitat = null, string? Association = null);
 
 /// <summary>Only local catalog coordinates and explicitly matched archive entries are exposed to WebView.</summary>
-internal sealed partial class KiboResources
+public sealed partial class KiboResources
 {
     private const string Host = "https://atlas.next.invalid/kibo/";
     private const int MaxPicture = 4 * 1024 * 1024;
-    private readonly Lock _gate = new();
     private readonly Dictionary<string, (AtlasInfo Atlas, DateTime Modified, KiboMap Data)> _maps = [];
     private readonly Dictionary<string, byte[]> _evidence = [];
     private readonly Queue<string> _order = [];
@@ -134,9 +127,9 @@ internal sealed partial class KiboResources
             }
             catch (Exception e) when (Missing(e)) { /* Retain the discovery if an archive is unavailable. */ }
         }
-        string source = context.RunId.HasValue ? "自动巡航" : "手动标记";
+        string source = context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
         return new(references, evidence.OrderByDescending(x => x.World)
-            .ThenByDescending(x => x.Reason is "复核通过" or "首次发现").ThenBy(x => x.Time).Take(12)
+            .ThenByDescending(x => x.Reason is "kibo.passed" or "kibo.detected").ThenBy(x => x.Time).Take(12)
             .OrderBy(x => x.Time).ToArray(), context.RouteName, source, context.RunId, evidence.Count);
     }
 
@@ -173,8 +166,8 @@ internal sealed partial class KiboResources
                 }
                 string why = shot.Reason switch
                 {
-                    "Started" => "首次发现", "Passed" => "复核通过", "Rejected" => "复核未通过",
-                    "review" => "原地复核", "confirmation" => "首次确认", _ => "定距采样"
+                    "Started" => "kibo.detected", "Passed" => "kibo.passed", "Rejected" => "kibo.rejected",
+                    "review" => "kibo.review", "confirmation" => "kibo.confirmation", _ => "kibo.distance"
                 };
                 evidence.Add(new(Host + "evidence/" + shot.Sha256 + ".png", shot.Time, why,
                     shot.Position.X, shot.Position.Y, hit.Hit.InWorld));

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.Channels;
 using Apap.Core;
 using OpenCvSharp;
 
@@ -19,7 +20,12 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
     private long _last;
     private WorldPoint? _previous;
     private double _traveled;
-    private bool _closed, _limited;
+    // The worker owns all files and the list of successfully persisted entries.
+    private readonly Channel<(Mat Crop, Snapshot Shot)> _queue = Channel.CreateBounded<(Mat, Snapshot)>(
+        new BoundedChannelOptions(12) { SingleWriter = true, SingleReader = true });
+    private Task? _writer;
+    private int _queued, _dropped;
+    private volatile bool _limited;
     public string? Folder { get; private set; }
     public int Count => _entries.Count;
     public int Rechecked { get; private set; }
@@ -65,7 +71,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         foreach (var fix in fixes)
             if (fix.Proof is { } proof) _proofs[proof.Track] = proof;
         foreach (string id in survey.Approved) _verified[id] = survey.ApprovedAfter ?? frame.CapturedMs;
-        if (_closed || _limited || sampleMeters <= 0 || !atlas.Contains(here) || survey.ReusedView ||
+        if (_limited || sampleMeters <= 0 || !atlas.Contains(here) || survey.ReusedView ||
             frame.CapturedMs <= _last && _previous.HasValue) return;
         bool due = Due(frame.CapturedMs, here);
         _last = frame.CapturedMs;
@@ -77,40 +83,69 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         if (!due && !review && !confirmation) return;
         try
         {
-            if (Count >= MaxFrames) { Limit(); return; }
+            if (_queued >= MaxFrames) { Limit(_queued); return; }
             using var pixels = frame.View();
             using var crop = pixels.Crop(region);
-            byte[] png = crop.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 4)]);
-            if (_bytes + png.LongLength > MaxBytes) { Limit(); return; }
             Folder ??= Path.Combine(Path.GetDirectoryName(journal.DirectoryPath)!, "minimap-review",
                 now.ToString("yyyy-MM-dd"), $"{runId}-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(Folder);
-            string name = $"{Count + 1:D4}-{frame.Sequence}.png";
-            var item = new Snapshot(name, atlas.Id, runId, frame.CapturedMs, now, here, miniMetersPerPixel,
+            string name = $"{_queued + 1:D4}-{frame.Sequence}.png";
+            var shot = new Snapshot(name, atlas.Id, runId, frame.CapturedMs, now, here, miniMetersPerPixel,
                 review ? survey.Review == ReviewEvent.None ? "review" : survey.Review.ToString() :
-                    due ? "distance" : "confirmation",
-                Convert.ToHexString(SHA256.HashData(png)), survey.Seen, survey.Approved, survey.ApprovedAfter);
-            using (var file = new FileStream(Path.Combine(Folder, name), FileMode.CreateNew, FileAccess.Write))
-                file.Write(png);
-            File.AppendAllText(Path.Combine(Folder, "frames.jsonl"),
-                JsonSerializer.Serialize(item, JsonSerializerOptions.Web) + "\n");
-            _entries.Add(item);
-            foreach (var icon in item.Hits)
+                    due ? "distance" : "confirmation", "", survey.Seen, survey.Approved, survey.ApprovedAfter);
+            _writer ??= Task.Run(WriteAsync);
+            // Copy only the ROI. The original frame may return to its pool on the next tick.
+            var owned = crop.Clone();
+            if (!_queue.Writer.TryWrite((owned, shot)))
+            {
+                owned.Dispose();
+                if (due) _previous = null;
+                _dropped++;
+                return; // Leave the odometer due so the next observation can retry.
+            }
+            _queued++;
+            foreach (var icon in shot.Hits)
                 if (icon.Hit.InWorld) _photographed.Add(icon.Track);
-            _bytes += png.Length;
             if (due) _traveled = Math.Max(0, _traveled - sampleMeters);
         }
-        catch (Exception ex) when (IsFailure(ex))
+        catch (Exception ex) when (IsFailure(ex)) { Failed(ex); }
+    }
+
+    private async Task WriteAsync()
+    {
+        bool finished = false;
+        await foreach (var (crop, shot) in _queue.Reader.ReadAllAsync().ConfigureAwait(false))
         {
-            _limited = true;
-            log.Add("discovery.archiveFailed", ex.GetType().Name);
+            using (crop)
+            {
+                if (finished) continue;
+                try
+                {
+                    var png = crop.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 4)]);
+                    if (_bytes + png.LongLength > MaxBytes) { Limit(Count); finished = true; continue; }
+                    if (Count == 0) Directory.CreateDirectory(Folder!);
+                    var item = shot with { Sha256 = Convert.ToHexString(SHA256.HashData(png)) };
+                    using (var file = new FileStream(Path.Combine(Folder!, shot.File), FileMode.CreateNew, FileAccess.Write))
+                        file.Write(png);
+                    File.AppendAllText(Path.Combine(Folder!, "frames.jsonl"),
+                        JsonSerializer.Serialize(item, JsonSerializerOptions.Web) + "\n");
+                    _entries.Add(item);
+                    _bytes += png.Length;
+                }
+                catch (Exception ex) when (IsFailure(ex)) { Failed(ex); finished = true; }
+            }
         }
     }
 
-    private void Limit()
+    private void Failed(Exception ex)
     {
         _limited = true;
-        log.Add("discovery.archiveLimit", Count.ToString());
+        log.Add("discovery.archiveFailed", ex.GetType().Name);
+    }
+
+    private void Limit(int count)
+    {
+        _limited = true;
+        log.Add("discovery.archiveLimit", count.ToString());
     }
 
     private static Frame? Restore(string folder, Snapshot shot)
@@ -166,10 +201,14 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
         }
     }
 
-    public void Complete(DiscoveryVision vision)
+    // Called once after the scanner hands off this day's model and evidence.
+    public async Task CompleteAsync(DiscoveryVision vision)
     {
-        if (_closed || Folder == null) return;
-        _closed = true;
+        if (!_queue.Writer.TryComplete()) return;
+        if (_writer == null) return;
+        await _writer.ConfigureAwait(false);
+        if (_dropped > 0) log.Add("discovery.archiveBusy", _dropped.ToString());
+        if (Folder == null || Count == 0) return;
         var groups = new Dictionary<(DateTime, string), List<(long At, WorldPoint Origin, IconHit Hit)>>();
         var results = new List<IconLocation>();
         int rejected = 0;
@@ -199,13 +238,13 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             // A replay cannot turn a previously unverified suspicion into a new sighting.
             if (!_proofs.TryGetValue(track, out var proof)) continue;
             var capture = _entries.Last(s => s.Time.Date == day && s.CapturedMs == points[^1].At);
-            journal.RecordDiscovery(runId, fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, proof, capture.Time);
+            journal.RecordDiscovery(KiboResources.Origin(runId), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, proof, capture.Time);
             results.Add(fix with { Proof = proof });
         }
         try
         {
             using var file = new FileStream(Path.Combine(Folder, "review.json"), FileMode.CreateNew, FileAccess.Write);
-            JsonSerializer.Serialize(file, new { runId, atlas.Id, Count, Rechecked, rejected, results },
+            JsonSerializer.Serialize(file, new { runId, atlas.Id, Count, Rechecked, rejected, dropped = _dropped, results },
                 JsonSerializerOptions.Web);
             log.Add("discovery.archive", $"{Rechecked}/{Count}");
         }

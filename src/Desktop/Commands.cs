@@ -27,7 +27,7 @@ internal sealed partial class Workbench
                 if (file != null) _chosenExe = file;
                 return file;
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
-            case "lastPatrol": return _journal.LastPatrol();
+            case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "history":
                 return _journal.History(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32());
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));

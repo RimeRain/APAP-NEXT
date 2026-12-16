@@ -18,7 +18,7 @@ public enum RouteSource { Local, Builtin, Workshop }
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
-    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null)
+    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -29,6 +29,11 @@ public sealed record Route(
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
     bool Flight = false, bool PreviewOnly = false)
 {
+    // Existing imported boss names predate language tags and were calibrated on the Simplified Chinese client.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ClientLocale => Points.FirstOrDefault() is { BossName: { Length: > 0 } } first
+        ? first.BossLocale ?? "zh-CN" : "common";
+
     public static bool GroundLeg(Waypoint? from, Waypoint to, int layer) =>
         to.Layer == layer && to.Travel == Travel.Ground && to.Kind is not (WaypointKind.Takeoff or WaypointKind.Land)
         && (from == null || from.Layer == layer && from.Kind != WaypointKind.Takeoff && from.Travel == Travel.Ground);

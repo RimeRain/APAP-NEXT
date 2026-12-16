@@ -9,15 +9,15 @@ internal sealed class DeliveryPopup
     public enum Decision { Other, Wait, Close, Review }
 
     private long _until;
-    private long _firstFrame = -1;
     private long _seenAt;
     private long? _clickedAt;
     private Pixel? _hint;
 
+    public void Clicked(long now) => _clickedAt = now;
+
     public void Reset()
     {
         _until = 0;
-        _firstFrame = -1;
         _hint = null;
         _clickedAt = null;
     }
@@ -33,15 +33,17 @@ internal sealed class DeliveryPopup
         }
         if (scene.Overlay == "ap.subscription")
         {
-            _firstFrame = -1;
-            _until = now + 10000;
+            _hint = null;
+            if (_until == 0) _until = now + 10000;
+            if (now >= _until) return Decision.Review;
             return Decision.Wait;
         }
         if (scene.Overlay != "ap.receipt")
         {
-            _firstFrame = -1;
-            // Do not send Escape into the fade between the two panels.
-            if (scene.Page == "ap.unknown" && (scene.Overlay is null or "ap.unknown") && now < _until)
+            _hint = null;
+            // The world can briefly show between the countdown and the receipt.
+            if (_clickedAt == null && (scene.Page is "ap.unknown" or "ap.world") &&
+                (scene.Overlay is null or "ap.unknown") && now < _until)
                 return Decision.Wait;
             Reset();
             return Decision.Other;
@@ -57,22 +59,21 @@ internal sealed class DeliveryPopup
             Math.Abs(title.Center.Y - content.Y - content.Height * .325) > content.Height * .05 ||
             Math.Abs(hint.Center.Y - content.Y - content.Height * .75) > content.Height * .04)
         {
-            _firstFrame = -1;
+            _hint = null;
             return Decision.Review;
         }
-        if (_firstFrame < 0 || now - _seenAt > 2200 || _hint is not { } last ||
+        if (_hint is not { } last ||
             Math.Abs(last.X - hint.Center.X) > content.Width * .02 ||
             Math.Abs(last.Y - hint.Center.Y) > content.Height * .02)
         {
-            _firstFrame = scene.FrameId;
             _seenAt = now;
             _hint = hint.Center;
             return Decision.Wait;
         }
-        if (scene.FrameId == _firstFrame || now - _seenAt < 230) return Decision.Wait;
+        // The full receipt geometry was rechecked above. WGC need not present a new static image.
+        if (now - _seenAt < 230) return Decision.Wait;
         // Click below the instruction, never on the row of items.
         target = new(content.Center.X, content.Y + (int)(content.Height * .83));
-        _clickedAt = now;
         return Decision.Close;
     }
 }

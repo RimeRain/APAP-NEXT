@@ -18,12 +18,12 @@ internal sealed partial class Workbench
     }
 
     private ResultPage<MappedDiscovery> MappedDiscoveries(int page, int size) =>
-        _kiboResources.MapPage(_journal.DiscoverySnapshot(), page, size, KiboCatalog);
+        _kiboResources.MapPage(_kiboResources.Snapshot(_journal), page, size, KiboCatalog);
 
     private KiboInfo KiboDetail(string mapId, long id)
     {
-        var snapshot = _journal.DiscoverySnapshot();
-        var context = _journal.LookupDiscovery(id, mapId);
+        var snapshot = _kiboResources.Snapshot(_journal);
+        var context = KiboResources.Lookup(_journal, snapshot, id, mapId);
         var catalog = KiboCatalog(mapId);
         var info = _kiboResources.Detail(_root, catalog, context);
         if (context == null) return info;

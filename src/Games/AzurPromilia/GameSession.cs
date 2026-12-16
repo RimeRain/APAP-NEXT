@@ -175,7 +175,10 @@ public sealed class GameSession : IDisposable
             _recovering = true;
             _waitUntil = run.NowMs + 260;
             if (delivery == DeliveryPopup.Decision.Close && _device().Foreground && IsCurrent(frame))
+            {
                 Act(run, scene, new(InputKind.Click, From: blank), 950);
+                _delivery.Clicked(run.NowMs);
+            }
             return null;
         }
         if (scene.InCombat)
@@ -280,8 +283,11 @@ public sealed class GameSession : IDisposable
 
     public void Dispose()
     {
-        Scanner?.Dispose();
-        _vision.Dispose();
-        Locator?.Dispose();
+        try { Scanner?.Dispose(); }
+        finally
+        {
+            _vision.Dispose();
+            Locator?.Dispose();
+        }
     }
 }

@@ -213,11 +213,14 @@ public sealed class GameLibrary
         LoadRoutes(_routes, RouteSource.Local, "");
         foreach (var atlas in Atlases().Where(item => item.HasImage))
         {
-            string file = Path.Combine(_home, "maps", atlas.Id, "departures.json");
+            string folder = Path.Combine(_home, "maps", atlas.Id);
+            string file = Path.Combine(folder, $"departures.{_locale}.json");
+            if (_locale == "zh-CN" && !File.Exists(file)) file = Path.Combine(folder, "departures.json");
             if (!File.Exists(file)) continue;
             try
             {
                 var origins = JsonFile.Read<BossDepartures>(file);
+                if ((origins.Locale ?? "zh-CN") != _locale) continue;
                 foreach (var (id, item) in _library.Where(kv => kv.Value.Source == RouteSource.Local).ToArray())
                     _library[id] = (origins.Resolve(item.Route, atlas), item.Source, item.Path, item.Hash);
             }
@@ -228,11 +231,19 @@ public sealed class GameLibrary
         }
     }
 
-    private static Route CheckStored(Route route)
+    private void CheckLocale(Route route)
+    {
+        if (!string.IsNullOrEmpty(route.Points[0].BossName) && route.ClientLocale != _locale)
+            throw new DataError("pack.compatibility");
+    }
+
+    private Route CheckStored(Route route)
     {
         if (!Supported(route.MapId) || string.IsNullOrWhiteSpace(route.MapVersion)) throw new DataError("route.version");
         // Stored routes may target a different revision. Exact dimensions are checked when selected for use.
-        return route.Checked(new(route.MapId, route.MapVersion, 32768, 32768, 100));
+        var valid = route.Checked(new(route.MapId, route.MapVersion, 32768, 32768, 100));
+        CheckLocale(valid);
+        return valid;
     }
 
     private static string PackageKey(string prefix, string relative)
@@ -286,6 +297,7 @@ public sealed class GameLibrary
     public Route Save(Route route, bool asCopy)
     {
         var valid = route.Checked(AssetsFor(route.MapId).Atlas);
+        CheckLocale(valid);
         bool existing = _library.TryGetValue(valid.Id ?? "", out var item);
         bool updating = existing && item.Source == RouteSource.Local && !asCopy;
         if (updating) CheckUnchanged(item.Path, item.Hash);
@@ -324,7 +336,7 @@ public sealed class GameLibrary
         string digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var spec = new PackManifest("route-" + Convert.ToHexStringLower(SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(id)))[..24], $"1.0.{route.Revision}", route.Name, "local",
-            "route", GameId, _version.ToString(3), route.MapId, new() { ["routes/path.json"] = digest });
+            "route", GameId, _version.ToString(3), route.MapId, new() { ["routes/path.json"] = digest }, route.ClientLocale);
         PackFiles.Archive(destination, spec, _ => new MemoryStream(bytes, false));
     }
 
@@ -334,6 +346,7 @@ public sealed class GameLibrary
         var members = new Dictionary<string, byte[]>();
         var names = new Dictionary<string, string>();
         var bound = new List<Job>();
+        string locale = "common";
         foreach (var job in jobs)
         {
             _validateJob(job);
@@ -343,6 +356,7 @@ public sealed class GameLibrary
                 file = $"routes/{names.Count + 1:D3}.json";
                 names.Add(job.RouteId, file);
                 var route = Get(job.RouteId) with { Id = Path.GetFileNameWithoutExtension(file) };
+                if (route.ClientLocale != "common") locale = route.ClientLocale;
                 members.Add(file, JsonSerializer.SerializeToUtf8Bytes(route, JsonFile.Options));
             }
             bound.Add(job with { RouteId = file });
@@ -354,7 +368,7 @@ public sealed class GameLibrary
         var spec = new PackManifest("playlist-" + Convert.ToHexStringLower(digest)[..24], "1.0.0", title,
             "local", "playlist", GameId, _version.ToString(3), bound.Where(j => j.Plugin == "patrol").Any() && jobs.Where(j => j.Plugin == "patrol")
                 .Select(j => Get(j.RouteId).MapId).Distinct().Count() == 1
-                ? Get(jobs.First(j => j.Plugin == "patrol").RouteId).MapId : "", hashes);
+                ? Get(jobs.First(j => j.Plugin == "patrol").RouteId).MapId : "", hashes, locale);
         PackFiles.Validate(spec, GameId, _version, _locale);
         PackFiles.Archive(destination, spec, name => new MemoryStream(members[name], false));
     }

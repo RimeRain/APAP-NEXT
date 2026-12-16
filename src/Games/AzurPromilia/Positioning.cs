@@ -34,6 +34,7 @@ public sealed class Positioning(GameSession game)
     private long _lastAcceptedId = -1;
 
     public WorldPoint Position => _continuity.Position!.Value;
+    public WorldPoint? LastPosition => _continuity.Position;
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
     internal bool ReadingBoss => AwaitingDetail && _boss != null && _requestedDetail;
     public bool InMap => _needMap || _closing;
@@ -56,7 +57,8 @@ public sealed class Positioning(GameSession game)
         game.Navigation.Reset();
     }
 
-    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false)
+    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token,
+        bool tolerateMissing = false, MiniLocateMode mode = MiniLocateMode.Precision)
     {
         if (game.Locator == null)
         {
@@ -190,7 +192,7 @@ public sealed class Positioning(GameSession game)
         if (_lastAcceptedId == scene.FrameId)
             return run.LastCommandFrame == scene.FrameId ? LocationState.Observing : LocationState.Measured;
         var seed = _continuity.Position ?? _mapSeed;
-        var fix = initial ?? game.Locator.LocateMini(frame, scene, seed, _continuity.Wide || seed == null, token);
+        var fix = initial ?? game.Locator.LocateMini(frame, scene, seed, _continuity.Wide || seed == null, token, mode);
         token.ThrowIfCancellationRequested();
         if (!game.IsCurrent(frame)) return LocationState.Observing;
         var check = _continuity.Check(scene, frame.CapturedMs, frame.CaptureId, game.Discontinuity,

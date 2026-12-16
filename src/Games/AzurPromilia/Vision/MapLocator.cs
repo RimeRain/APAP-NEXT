@@ -16,28 +16,30 @@ public sealed class MapLocator : IDisposable
 
     public MapLocator(string mapPath, double metersPerPixel, double? miniMetersPerPixel1080 = null)
     {
-        using var original = Cv2.ImDecode(File.ReadAllBytes(mapPath), ImreadModes.Grayscale);
-        if (original.Empty()) throw new InvalidDataException("vision.mapImage");
-        double ratio = Math.Min(1, 2560.0 / Math.Max(original.Width, original.Height));
-        Cv2.Resize(original, reference, default, ratio, ratio, InterpolationFlags.Area);
+        using var originalColor = Cv2.ImDecode(File.ReadAllBytes(mapPath), ImreadModes.Color);
+        if (originalColor.Empty()) throw new InvalidDataException("vision.mapImage");
+        using var originalGray = new Mat();
+        Cv2.CvtColor(originalColor, originalGray, ColorConversionCodes.BGR2GRAY);
+        double ratio = Math.Min(1, 2560.0 / Math.Max(originalGray.Width, originalGray.Height));
+        Cv2.Resize(originalGray, reference, default, ratio, ratio, InterpolationFlags.Area);
         referenceMeters = metersPerPixel / ratio;
-        mini = new MiniSearch(original, metersPerPixel,
+        mini = new MiniSearch(originalColor, metersPerPixel,
             miniMetersPerPixel1080 is > 0 ? miniMetersPerPixel1080.Value : MiniSearch.DefaultScale);
     }
 
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
-        bool wide = false, CancellationToken token = default)
+        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Precision)
     {
         if (scene.FrameId != frame.Sequence || scene.MiniMap is not { } region) return null;
-        return LocateMini(frame, region, nearby, wide, token);
+        return LocateMini(frame, region, nearby, wide, token, mode);
     }
 
     public MiniFix? LocateMini(Frame frame, PixelRect region, WorldPoint? nearby,
-        bool wide = false, CancellationToken token = default)
+        bool wide = false, CancellationToken token = default, MiniLocateMode mode = MiniLocateMode.Precision)
     {
         token.ThrowIfCancellationRequested();
         if (region.Intersect(frame.Content) != region) return null;
-        return mini.Match(frame, region, nearby, wide, token);
+        return mini.Match(frame, region, nearby, wide, token, mode);
     }
 
     public MapFix? LocateMap(Frame frame, Scene scene, CancellationToken token = default)

@@ -12,10 +12,10 @@ namespace Apap.Games.AzurPromilia.Vision;
 /// </summary>
 internal sealed class IconCnnDetector : IDisposable
 {
-    private readonly record struct Scores(float Egg, float SpecialKibo, float OtherIcon, float Background);
+    internal readonly record struct Scores(float Egg, float SpecialKibo, float OtherIcon, float Background);
     private readonly record struct Seed(Point Center, bool Egg);
 
-    private sealed class Classifier : IDisposable
+    internal sealed class Classifier : IDisposable
     {
         private readonly InferenceSession _session;
         public bool IsWorld { get; }
@@ -155,16 +155,9 @@ internal sealed class IconCnnDetector : IDisposable
         bool worldEgg = false, worldSpecial = false;
         if (!miniOnly && _world != null)
         {
-            int hw = (int)Math.Round(650 * scale);
-            int hh = (int)Math.Round(380 * scale);
-            var worldRoi = new Rect(bgr.Width / 2 - hw, bgr.Height / 2 - hh, 2 * hw, 2 * hh)
-                .Intersect(new Rect(0, 0, bgr.Width, bgr.Height));
-            if (worldRoi.Width >= 16 && worldRoi.Height >= 16)
-            {
-                var worldHits = DetectInView(bgr, worldRoi, bgr.Width / 2.0, bgr.Height / 2.0, scale, _world);
-                worldEgg = worldHits.Any(h => h.Kind == DiscoveryVision.Egg);
-                worldSpecial = worldHits.Any(h => h.Kind == DiscoveryVision.Special);
-            }
+            var worldHits = WorldBuoyDetector.Detect(bgr, scale, _world);
+            worldEgg = worldHits.Any(h => h.Kind == DiscoveryVision.Egg);
+            worldSpecial = worldHits.Any(h => h.Kind == DiscoveryVision.Special);
         }
 
         return miniHits.Select(h => new IconHit(
@@ -201,10 +194,12 @@ internal sealed class IconCnnDetector : IDisposable
                 }
             }
             if (!egg && !world && score.SpecialKibo >= 0.9f && PurplePixels(patch) < 4) continue;
-            string? kind = egg && score.Egg >= 0.9f ? DiscoveryVision.Egg
-                : !egg && score.SpecialKibo >= 0.9f ? DiscoveryVision.Special : null;
-            if (kind == null) continue;
-            proposals.Add((p, kind, egg ? score.Egg : score.SpecialKibo));
+            if (!WorldBuoyMath.PassesStage2Gate(
+                    score.Egg, score.SpecialKibo, score.OtherIcon, score.Background,
+                    expectEgg: egg, out float conf, out _,
+                    minConfidence: 0.85f, minMargin: 0.35f))
+                continue;
+            proposals.Add((p, egg ? DiscoveryVision.Egg : DiscoveryVision.Special, conf));
         }
 
         var accepted = new List<(Point Center, string Kind, float Confidence)>();

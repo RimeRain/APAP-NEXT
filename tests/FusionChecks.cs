@@ -87,5 +87,41 @@ internal static partial class Program
                 rw - (int)Math.Round((1920 - 1861) * sc), (int)Math.Round(662 * sc));
             Check(FlightKeycapDetector.IsAirborne(buf, rw, rh, rs, 4), $"{label} scaled Space/Ctrl pills detected");
         }
+
+        // Stage 4: Scheme D (high-precision) vs Scheme F (high-speed) routing policy.
+        Check(MiniLocatePolicy.SelectMode(true, Travel.Air, WaypointKind.Pass, 50, 14, true) == MiniLocateMode.Fast,
+            "flight defaults to Scheme F");
+        Check(MiniLocatePolicy.SelectMode(false, Travel.Ground, WaypointKind.Pass, 40, 12, true) == MiniLocateMode.Fast,
+            "high-speed mounted ground cruising defaults to Scheme F");
+        Check(MiniLocatePolicy.SelectMode(false, Travel.Ground, WaypointKind.Stop, 30, 5.5, false) == MiniLocateMode.Precision,
+            "on-foot ground travel defaults to Scheme D");
+        Check(MiniLocatePolicy.SelectMode(false, Travel.Ground, WaypointKind.Stop, 10, 12, true) == MiniLocateMode.Precision,
+            "precise arrival within 16m switches to Scheme D");
+        Check(MiniLocatePolicy.SelectMode(false, Travel.Ground, WaypointKind.Interact, 25, 11, true) == MiniLocateMode.Precision,
+            "interact waypoint defaults to Scheme D");
+
+        // Stage 4: World buoy 1080p-anchored inscribed ellipse (720p-4K), soft rank, and Stage-2 margin gate.
+        foreach (var (rw, rh, label) in new[] { (1280, 720, "720p"), (1920, 1080, "1080p"), (2560, 1440, "1440p"), (3840, 2160, "4K") })
+        {
+            Check(WorldBuoyMath.InWorldBuoyEllipse(rw * 0.5, rh * (555.0 / 1080.0), rw, rh),
+                $"{label} ellipse center is inside");
+            Check(!WorldBuoyMath.InWorldBuoyEllipse(rw * 0.05, rh * 0.05, rw, rh),
+                $"{label} minimap corner is excluded from world buoy ellipse");
+            Check(!WorldBuoyMath.InWorldBuoyEllipse(rw * 0.5, rh * 0.96, rw, rh),
+                $"{label} bottom HUD bar is excluded from world buoy ellipse");
+        }
+        double goodRank = WorldBuoyMath.RankPurpleCandidate(65, 10, 10, 50, 110);
+        double badRank = WorldBuoyMath.RankPurpleCandidate(420, 40, 12, 8, 20);
+        Check(goodRank < badRank, "compact sharp purple buoy outranks large blurry blob");
+
+        Check(WorldBuoyMath.PassesStage2Gate(0.02f, 0.92f, 0.04f, 0.02f, expectEgg: false,
+            out float sc1, out float mg1) && sc1 >= 0.9f && mg1 >= 0.85f,
+            "high-confidence high-margin special Kibo passes Stage-2 gate");
+        Check(!WorldBuoyMath.PassesStage2Gate(0.35f, 0.60f, 0.03f, 0.02f, expectEgg: false,
+            out _, out _),
+            "low-margin ambiguous cross-class candidate rejected by Stage-2 gate");
+        Check(!WorldBuoyMath.PassesStage2Gate(0.91f, 0.04f, 0.03f, 0.02f, expectEgg: false,
+            out _, out _),
+            "wrong argmax class rejected by Stage-2 mutual-exclusion gate");
     }
 }

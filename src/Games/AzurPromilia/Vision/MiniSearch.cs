@@ -1,47 +1,511 @@
 using Apap.Core;
 using OpenCvSharp;
+using OpenCvSharp.Features2D;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-/// <summary>Search a filtered north-up terrain pyramid. Terrain carries position, HUD pixels do not.</summary>
+/// <summary>
+/// Unified minimap localizer combining Scheme D (default for on-foot / precise arrival)
+/// and Scheme F with 3-tier fallback (default for mounted flight / high-speed travel).
+/// </summary>
 internal sealed class MiniSearch : IDisposable
 {
     public const double DefaultScale = .5845;
     private const int Diameter = 184;
     private const int Half = 76;
     private const int Tile = 2 * Half;
-    private const int Coarse = 3;
     private const double PhaseResponseFloor = 0.14;
     private const double PhaseMaxShiftPx = 42.0;
-    private readonly Mat terrain;
-    private readonly Mat overview = new();
-    private readonly Mat ignore;
-    private readonly Mat phaseWindow;
-    private readonly double metersX, metersY;
 
-    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale)
+    private readonly Mat _scaledBgr;
+    private readonly Mat _edgeRef;
+    private readonly Mat _grayRef;
+    private readonly Mat _ringMask;
+    private readonly Mat _phaseWindow;
+    private readonly DirectLocator _direct;
+    private readonly SIFT _sift = SIFT.Create(600, contrastThreshold: 0.025);
+    private readonly BFMatcher _matcher = new(NormTypes.L2);
+    private readonly double _metersX;
+    private readonly double _metersY;
+    private int _missStreak;
+
+    private KeyPoint[]? _globalKps;
+    private Mat? _globalDesc;
+
+    public MiniSearch(Mat atlasColorOrGray, double metersPerPixel, double miniScale)
     {
-        int width = (int)Math.Round(atlas.Width * metersPerPixel / miniScale);
-        int height = (int)Math.Round(atlas.Height * metersPerPixel / miniScale);
+        int width = (int)Math.Round(atlasColorOrGray.Width * metersPerPixel / miniScale);
+        int height = (int)Math.Round(atlasColorOrGray.Height * metersPerPixel / miniScale);
         if (width < Tile || height < Tile || (long)width * height > 100_000_000)
             throw new InvalidDataException("vision.mapScale");
-        metersX = atlas.Width * metersPerPixel / width;
-        metersY = atlas.Height * metersPerPixel / height;
-        using var scaled = new Mat();
-        Cv2.Resize(atlas, scaled, new Size(width, height), interpolation: InterpolationFlags.Area);
-        terrain = Texture(scaled);
-        Reduce(terrain, overview);
-        ignore = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.White);
-        Cv2.Circle(ignore, new Point(Half, Half), Half - 1, Scalar.Black, -1);
-        Cv2.Circle(ignore, new Point(Half, Half), 12, Scalar.White, -1);
-        phaseWindow = BuildAnnularWindow(Tile, Half, 13.0, Half - 2.0);
+        _metersX = atlasColorOrGray.Width * metersPerPixel / width;
+        _metersY = atlasColorOrGray.Height * metersPerPixel / height;
+
+        using var bgrSource = new Mat();
+        if (atlasColorOrGray.Channels() == 1)
+            Cv2.CvtColor(atlasColorOrGray, bgrSource, ColorConversionCodes.GRAY2BGR);
+        else if (atlasColorOrGray.Channels() == 4)
+            Cv2.CvtColor(atlasColorOrGray, bgrSource, ColorConversionCodes.BGRA2BGR);
+        else
+            atlasColorOrGray.CopyTo(bgrSource);
+
+        _scaledBgr = new Mat();
+        Cv2.Resize(bgrSource, _scaledBgr, new Size(width, height), interpolation: InterpolationFlags.Area);
+        _grayRef = new Mat();
+        Cv2.CvtColor(_scaledBgr, _grayRef, ColorConversionCodes.BGR2GRAY);
+        _edgeRef = BuildEdgeSignal(_grayRef);
+        _direct = new DirectLocator(_scaledBgr, _metersX, _metersY);
+
+        _ringMask = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.Black);
+        Cv2.Circle(_ringMask, new Point(Half, Half), Half - 2, Scalar.White, -1);
+        Cv2.Circle(_ringMask, new Point(Half, Half), 13, Scalar.Black, -1);
+        _phaseWindow = BuildAnnularWindow(Tile, Half, 13.0, Half - 2.0);
+    }
+
+    public static MiniLocateMode SelectMode(
+        bool flying, Travel travel, WaypointKind kind, double remainingM, double speedMps, bool cruising) =>
+        MiniLocatePolicy.SelectMode(flying, travel, kind, remainingM, speedMps, cruising);
+
+    public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide,
+        CancellationToken token, MiniLocateMode mode = MiniLocateMode.Precision)
+    {
+        if (region.Width <= 0 || region.Height <= 0) return null;
+        using var bgrTile = ExtractMinimapBgrTile(frame, region);
+        if (bgrTile == null) return null;
+        token.ThrowIfCancellationRequested();
+        return MatchTile(bgrTile, nearby, wide, token, mode);
+    }
+
+    internal MiniFix? MatchTile(Mat bgrTile, WorldPoint? nearby, bool wide,
+        CancellationToken token, MiniLocateMode mode)
+    {
+        if (bgrTile.Rows != Tile || bgrTile.Cols != Tile || bgrTile.Channels() != 3)
+            return null;
+
+        if (mode == MiniLocateMode.Precision && nearby is { } prior && !wide)
+        {
+            if (_direct.TryAlign(bgrTile, prior) is { } directFix)
+            {
+                _missStreak = 0;
+                return directFix;
+            }
+            // Cold-recovery via Scheme F 3-tier stack, then immediately polish once with Scheme D.
+            var coarse = LocatePhaseFThreeTier(bgrTile, prior, wide: false, token);
+            if (coarse is { Ambiguous: false, Position: { } cp })
+                return _direct.TryAlign(bgrTile, cp) ?? coarse;
+            return coarse;
+        }
+
+        var fastFix = LocatePhaseFThreeTier(bgrTile, nearby, wide, token);
+        if (mode == MiniLocateMode.Precision && fastFix is { Ambiguous: false, Position: { } pos })
+            return _direct.TryAlign(bgrTile, pos) ?? fastFix;
+        return fastFix;
+    }
+
+    /// <summary>
+    /// Scheme F 3-tier automatic stack (no legacy template-matching fallback):
+    /// Tier 1: Annular FFT phase correlation + 4-iter Huber Gauss-Newton polish
+    /// Tier 2: SIFT annular translation voting (expanded radius / full-map on streak)
+    /// Tier 3: Scheme E multi-channel masked FFT normalized correlation (L, a, b, Grad)
+    /// </summary>
+    internal MiniFix? LocatePhaseFThreeTier(Mat bgrTile, WorldPoint? prior, bool wide, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var gray = new Mat();
+        Cv2.CvtColor(bgrTile, gray, ColorConversionCodes.BGR2GRAY);
+        using var edge = BuildEdgeSignal(gray);
+
+        // Tier 1: PhaseF FFT + Huber Gauss-Newton sub-pixel polish (requires prior and non-wide).
+        bool outOfRadius = false;
+        if (prior is { } p && !wide)
+        {
+            var tier1 = TryPhaseCorrelate(bgrTile, edge, p, out outOfRadius);
+            if (tier1 != null)
+            {
+                _missStreak = 0;
+                return tier1;
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+
+        // Tier 2: SIFT annular translation voting.
+        bool forceGlobal = prior == null || wide || _missStreak >= 1;
+        WorldPoint? siftPrior = forceGlobal ? null : prior;
+        double siftRadiusM = outOfRadius ? 280.0 : 110.0;
+        var tier2 = TrySiftVote(gray, siftPrior, siftRadiusM, token);
+        if (tier2 == null && siftPrior != null && outOfRadius)
+            tier2 = TrySiftVote(gray, null, 0, token);
+        if (tier2 != null)
+        {
+            _missStreak = 0;
+            return tier2;
+        }
+
+        token.ThrowIfCancellationRequested();
+
+        // Tier 3: Scheme E multi-channel masked FFT normalized correlation (defeats textureless areas).
+        if (prior is { } p3)
+        {
+            var tier3 = TrySpectralE(bgrTile, p3, wide ? 160.0 : 75.0);
+            if (tier3 != null)
+            {
+                _missStreak = 0;
+                return tier3;
+            }
+        }
+
+        _missStreak++;
+        return null;
+    }
+
+    private MiniFix? TryPhaseCorrelate(Mat bgrTile, Mat qryEdge, WorldPoint prior, out bool outOfRadius)
+    {
+        outOfRadius = false;
+        int cx = (int)Math.Round(prior.X / _metersX);
+        int cy = (int)Math.Round(prior.Y / _metersY);
+        int x0 = cx - Half, y0 = cy - Half;
+        if (x0 < 0 || y0 < 0 || x0 + Tile > _edgeRef.Cols || y0 + Tile > _edgeRef.Rows)
+            return null;
+
+        using var refCrop = new Mat(_edgeRef, new Rect(x0, y0, Tile, Tile));
+        using var qNorm = NormalizeMasked(qryEdge, _ringMask);
+        using var rNorm = NormalizeMasked(refCrop, _ringMask);
+        if (qNorm == null || rNorm == null) return null;
+
+        var shift = Cv2.PhaseCorrelate(qNorm, rNorm, _phaseWindow, out double response);
+        if (!double.IsFinite(response) || !double.IsFinite(shift.X) || !double.IsFinite(shift.Y))
+            return null;
+        if (Math.Abs(shift.X) > PhaseMaxShiftPx || Math.Abs(shift.Y) > PhaseMaxShiftPx)
+        {
+            outOfRadius = true;
+            return null;
+        }
+        if (response < PhaseResponseFloor) return null;
+
+        double dx = shift.X;
+        double dy = shift.Y;
+
+        // 4-iteration single-channel Huber Gauss-Newton sub-pixel polish (~0.6ms).
+        int cx2 = (int)Math.Round(cx + dx);
+        int cy2 = (int)Math.Round(cy + dy);
+        int rx0 = cx2 - Half - 3, ry0 = cy2 - Half - 3;
+        if (rx0 >= 0 && ry0 >= 0 && rx0 + Tile + 6 <= _edgeRef.Cols && ry0 + Tile + 6 <= _edgeRef.Rows)
+        {
+            using var refPad = new Mat(_edgeRef, new Rect(rx0, ry0, Tile + 6, Tile + 6));
+            using var gxPad = new Mat();
+            using var gyPad = new Mat();
+            Cv2.Sobel(refPad, gxPad, MatType.CV_32F, 1, 0, ksize: 3, scale: 0.125);
+            Cv2.Sobel(refPad, gyPad, MatType.CV_32F, 0, 1, ksize: 3, scale: 0.125);
+
+            double subDx = (cx + dx) - cx2;
+            double subDy = (cy + dy) - cy2;
+            double initDx = subDx, initDy = subDy;
+            bool ok = true;
+
+            for (int iter = 0; iter < 4; iter++)
+            {
+                double sumR = 0, sumRR = 0;
+                int n = 0;
+                for (int v = 2; v < Tile - 2; v += 2)
+                for (int u = 2; u < Tile - 2; u += 2)
+                {
+                    if (_phaseWindow.Get<float>(v, u) < 0.05f) continue;
+                    var px = bgrTile.At<Vec3b>(v, u);
+                    if (Math.Max(px.Item0, Math.Max(px.Item1, px.Item2)) < 42) continue;
+                    double rv = Bilinear1(refPad, u + 3.0 + subDx, v + 3.0 + subDy);
+                    sumR += rv;
+                    sumRR += rv * rv;
+                    n++;
+                }
+                if (n < 150) { ok = false; break; }
+                double rMean = sumR / n;
+                double rStd = Math.Sqrt(Math.Max(0, sumRR / n - rMean * rMean)) + 1e-3;
+
+                double h00 = 1e-4, h01 = 0, h11 = 1e-4, b0 = 0, b1 = 0;
+                for (int v = 2; v < Tile - 2; v += 2)
+                for (int u = 2; u < Tile - 2; u += 2)
+                {
+                    if (_phaseWindow.Get<float>(v, u) < 0.05f) continue;
+                    var px = bgrTile.At<Vec3b>(v, u);
+                    if (Math.Max(px.Item0, Math.Max(px.Item1, px.Item2)) < 42) continue;
+                    double sx = u + 3.0 + subDx;
+                    double sy = v + 3.0 + subDy;
+                    double rv = (Bilinear1(refPad, sx, sy) - rMean) / rStd;
+                    double jx = Bilinear1(gxPad, sx, sy) / rStd;
+                    double jy = Bilinear1(gyPad, sx, sy) / rStd;
+                    double res = rv - qNorm.Get<float>(v, u);
+                    double ar = Math.Abs(res);
+                    double w = ar <= 1.2 ? 1.0 : 1.2 / (ar + 1e-6);
+                    h00 += w * jx * jx;
+                    h01 += w * jx * jy;
+                    h11 += w * jy * jy;
+                    b0 += w * jx * res;
+                    b1 += w * jy * res;
+                }
+                double det = h00 * h11 - h01 * h01;
+                if (Math.Abs(det) < 1e-8) { ok = false; break; }
+                double stepX = Math.Clamp(-(h11 * b0 - h01 * b1) / det, -1.0, 1.0);
+                double stepY = Math.Clamp(-(-h01 * b0 + h00 * b1) / det, -1.0, 1.0);
+                subDx += stepX;
+                subDy += stepY;
+                if (double.Hypot(stepX, stepY) < 0.005) break;
+            }
+
+            if (ok && double.Hypot(subDx - initDx, subDy - initDy) <= 2.5)
+            {
+                dx = (cx2 - cx) + subDx;
+                dy = (cy2 - cy) + subDy;
+            }
+        }
+
+        WorldPoint refined = new((cx + dx) * _metersX, (cy + dy) * _metersY);
+        double score = Math.Clamp(response * 2.0, 0.35, 1.0);
+        return new MiniFix(refined, score, 0, false);
+    }
+
+    private MiniFix? TrySiftVote(Mat qryGray, WorldPoint? prior, double radiusM, CancellationToken token)
+    {
+        using var qDesc = new Mat();
+        _sift.DetectAndCompute(qryGray, _ringMask, out var qKps, qDesc);
+        if (qKps.Length < 6 || qDesc.Empty()) return null;
+
+        KeyPoint[] rKps;
+        Mat rDesc;
+        int offsetX = 0, offsetY = 0;
+        bool disposeRef = false;
+
+        if (prior is { } p && radiusM > 0)
+        {
+            int cx = (int)Math.Round(p.X / _metersX);
+            int cy = (int)Math.Round(p.Y / _metersY);
+            int rx = (int)Math.Ceiling(radiusM / _metersX) + Half;
+            int ry = (int)Math.Ceiling(radiusM / _metersY) + Half;
+            var box = new Rect(cx - rx, cy - ry, 2 * rx, 2 * ry)
+                .Intersect(new Rect(0, 0, _grayRef.Cols, _grayRef.Rows));
+            if (box.Width < Tile || box.Height < Tile) return null;
+            offsetX = box.X;
+            offsetY = box.Y;
+            using var sub = new Mat(_grayRef, box);
+            rDesc = new Mat();
+            disposeRef = true;
+            _sift.DetectAndCompute(sub, null, out rKps, rDesc);
+        }
+        else
+        {
+            EnsureGlobalSift(token);
+            if (_globalKps == null || _globalDesc == null || _globalDesc.Empty()) return null;
+            rKps = _globalKps;
+            rDesc = _globalDesc;
+        }
+
+        try
+        {
+            if (rKps.Length < 6 || rDesc.Empty()) return null;
+            var knn = _matcher.KnnMatch(qDesc, rDesc, 2);
+            var votes = new List<(double X, double Y)>();
+            foreach (var pair in knn)
+            {
+                if (pair.Length < 2 || pair[0].Distance >= 0.75f * pair[1].Distance) continue;
+                var qpt = qKps[pair[0].QueryIdx].Pt;
+                var rpt = rKps[pair[0].TrainIdx].Pt;
+                votes.Add((offsetX + rpt.X - qpt.X + Half, offsetY + rpt.Y - qpt.Y + Half));
+            }
+            if (votes.Count < 4) return null;
+
+            // 2D translation consensus voting (radius 4px).
+            int bestCount = 0, runnerCount = 0;
+            double bestX = 0, bestY = 0;
+            for (int i = 0; i < votes.Count; i++)
+            {
+                int cnt = 0;
+                double sx = 0, sy = 0;
+                for (int j = 0; j < votes.Count; j++)
+                {
+                    if (double.Hypot(votes[j].X - votes[i].X, votes[j].Y - votes[i].Y) <= 4.0)
+                    {
+                        cnt++;
+                        sx += votes[j].X;
+                        sy += votes[j].Y;
+                    }
+                }
+                if (cnt > bestCount)
+                {
+                    if (bestCount > 0 && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 10.0)
+                        runnerCount = bestCount;
+                    bestCount = cnt;
+                    bestX = sx / cnt;
+                    bestY = sy / cnt;
+                }
+                else if (cnt > runnerCount && double.Hypot(sx / cnt - bestX, sy / cnt - bestY) > 10.0)
+                {
+                    runnerCount = cnt;
+                }
+            }
+
+            if (bestCount < 4) return null;
+            double score = Math.Clamp(bestCount / 14.0, 0.42, 0.98);
+            double runnerScore = Math.Clamp(runnerCount / 14.0, 0, 0.98);
+            if (runnerCount > 0 && bestCount < runnerCount * 1.4)
+                return new MiniFix(null, score, runnerScore, true);
+
+            return new MiniFix(new WorldPoint(bestX * _metersX, bestY * _metersY), score, runnerScore, false);
+        }
+        finally
+        {
+            if (disposeRef) rDesc.Dispose();
+        }
+    }
+
+    private MiniFix? TrySpectralE(Mat bgrTile, WorldPoint prior, double radiusM)
+    {
+        int cx = (int)Math.Round(prior.X / _metersX);
+        int cy = (int)Math.Round(prior.Y / _metersY);
+        int rx = Math.Min((int)Math.Ceiling(radiusM / _metersX), 120);
+        int ry = Math.Min((int)Math.Ceiling(radiusM / _metersY), 120);
+        int x0 = Math.Max(0, cx - Half - rx);
+        int y0 = Math.Max(0, cy - Half - ry);
+        int x1 = Math.Min(_scaledBgr.Cols, cx + Half + rx);
+        int y1 = Math.Min(_scaledBgr.Rows, cy + Half + ry);
+        int w = x1 - x0, h = y1 - y0;
+        if (w < Tile + 8 || h < Tile + 8) return null;
+
+        using var refSub = new Mat(_scaledBgr, new Rect(x0, y0, w, h));
+        using var refLab = new Mat();
+        using var qryLab = new Mat();
+        Cv2.CvtColor(refSub, refLab, ColorConversionCodes.BGR2Lab);
+        Cv2.CvtColor(bgrTile, qryLab, ColorConversionCodes.BGR2Lab);
+
+        var rCh = Cv2.Split(refLab);
+        var qCh = Cv2.Split(qryLab);
+        using var combined = new Mat(h - Tile + 1, w - Tile + 1, MatType.CV_32FC1, Scalar.All(0));
+        double[] weights = [0.45, 0.275, 0.275];
+        try
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                using var rF = new Mat();
+                using var qF = new Mat();
+                rCh[c].ConvertTo(rF, MatType.CV_32FC1);
+                qCh[c].ConvertTo(qF, MatType.CV_32FC1);
+                using var qZero = NormalizeMasked(qF, _ringMask);
+                if (qZero == null) return null;
+                Cv2.Multiply(qZero, _phaseWindow, qZero);
+                using var resp = FftCorrelate(rF, qZero);
+                Cv2.AddWeighted(combined, 1.0, resp, weights[c], 0, combined);
+            }
+        }
+        finally
+        {
+            foreach (var m in rCh) m.Dispose();
+            foreach (var m in qCh) m.Dispose();
+        }
+
+        Cv2.MinMaxLoc(combined, out _, out double peak, out _, out Point best);
+        if (!double.IsFinite(peak) || peak < 0.28) return null;
+        Cv2.Circle(combined, best, 14, Scalar.All(-1), -1);
+        Cv2.MinMaxLoc(combined, out _, out double runner);
+        if (peak - runner < 0.08) return new MiniFix(null, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), true);
+
+        WorldPoint pos = new((x0 + best.X + Half) * _metersX, (y0 + best.Y + Half) * _metersY);
+        return new MiniFix(pos, Math.Clamp(peak, 0, 1), Math.Clamp(runner, 0, 1), false);
+    }
+
+    private static Mat FftCorrelate(Mat fieldF, Mat weightedKernel)
+    {
+        int outH = fieldF.Rows - weightedKernel.Rows + 1;
+        int outW = fieldF.Cols - weightedKernel.Cols + 1;
+        int dftH = Cv2.GetOptimalDFTSize(fieldF.Rows);
+        int dftW = Cv2.GetOptimalDFTSize(fieldF.Cols);
+
+        using var fPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
+        using var kPad = new Mat(dftH, dftW, MatType.CV_32FC1, Scalar.All(0));
+        var fMean = Cv2.Mean(fieldF).Val0;
+        using (var fRoi = new Mat(fPad, new Rect(0, 0, fieldF.Cols, fieldF.Rows)))
+            Cv2.Subtract(fieldF, Scalar.All(fMean), fRoi);
+        using (var kRoi = new Mat(kPad, new Rect(0, 0, weightedKernel.Cols, weightedKernel.Rows)))
+            weightedKernel.CopyTo(kRoi);
+
+        using var fSpec = new Mat();
+        using var kSpec = new Mat();
+        using var prod = new Mat();
+        using var inv = new Mat();
+        Cv2.Dft(fPad, fSpec, DftFlags.ComplexOutput);
+        Cv2.Dft(kPad, kSpec, DftFlags.ComplexOutput);
+        Cv2.MulSpectrums(fSpec, kSpec, prod, DftFlags.None, conjB: true);
+        Cv2.Dft(prod, inv, DftFlags.Inverse | DftFlags.RealOutput | DftFlags.Scale);
+
+        double kNorm = Cv2.Norm(weightedKernel, NormTypes.L2);
+        double fNorm = Math.Sqrt(Cv2.Norm(fieldF, NormTypes.L2SQR) / Math.Max(1.0, (double)fieldF.Total()) * weightedKernel.Total());
+        double denom = Math.Max(1e-3, kNorm * fNorm);
+        var cropped = new Mat(inv, new Rect(0, 0, outW, outH)).Clone();
+        cropped *= (1.0 / denom);
+        return cropped;
+    }
+
+    private void EnsureGlobalSift(CancellationToken token)
+    {
+        if (_globalKps != null) return;
+        token.ThrowIfCancellationRequested();
+        using var globalSift = SIFT.Create(6000, contrastThreshold: 0.03);
+        _globalDesc = new Mat();
+        globalSift.DetectAndCompute(_grayRef, null, out _globalKps, _globalDesc);
+    }
+
+    private static Mat? ExtractMinimapBgrTile(Frame frame, PixelRect region)
+    {
+        using var source = frame.View();
+        using var crop = source.Crop(region);
+        using var normalized = new Mat();
+        Cv2.Resize(crop, normalized, new Size(Diameter, Diameter), interpolation:
+            region.Width > Diameter ? InterpolationFlags.Area : InterpolationFlags.Linear);
+        using var bgr = new Mat();
+        if (normalized.Channels() == 4)
+            Cv2.CvtColor(normalized, bgr, ColorConversionCodes.BGRA2BGR);
+        else
+            normalized.CopyTo(bgr);
+        Rect box = new(Diameter / 2 - Half, Diameter / 2 - Half, Tile, Tile);
+        return new Mat(bgr, box).Clone();
+    }
+
+    private static Mat BuildEdgeSignal(Mat gray)
+    {
+        using var grayF = new Mat();
+        gray.ConvertTo(grayF, MatType.CV_32FC1);
+        using var gx = new Mat();
+        using var gy = new Mat();
+        using var mag = new Mat();
+        Cv2.Sobel(grayF, gx, MatType.CV_32F, 1, 0, ksize: 3);
+        Cv2.Sobel(grayF, gy, MatType.CV_32F, 0, 1, ksize: 3);
+        Cv2.Magnitude(gx, gy, mag);
+        var fused = new Mat();
+        Cv2.AddWeighted(mag, 0.65, grayF, 0.35, 0, fused);
+        return fused;
+    }
+
+    private static Mat? NormalizeMasked(Mat src32F, Mat mask8U)
+    {
+        Cv2.MeanStdDev(src32F, out var mean, out var stddev, mask8U);
+        if (stddev.Val0 < 1e-4) return null;
+        var norm = new Mat();
+        src32F.ConvertTo(norm, MatType.CV_32FC1, 1.0 / (stddev.Val0 + 1e-3), -mean.Val0 / (stddev.Val0 + 1e-3));
+        return norm;
+    }
+
+    private static double Bilinear1(Mat m, double x, double y)
+    {
+        int ix = Math.Clamp((int)Math.Floor(x), 0, m.Cols - 2);
+        int iy = Math.Clamp((int)Math.Floor(y), 0, m.Rows - 2);
+        double fx = x - ix, fy = y - iy;
+        return (m.Get<float>(iy, ix) * (1 - fx) + m.Get<float>(iy, ix + 1) * fx) * (1 - fy)
+             + (m.Get<float>(iy + 1, ix) * (1 - fx) + m.Get<float>(iy + 1, ix + 1) * fx) * fy;
     }
 
     private static Mat BuildAnnularWindow(int size, double center, double innerR, double outerR)
     {
         var win = new Mat(size, size, MatType.CV_32FC1, Scalar.All(0));
         const double innerFeather = 6.0;
-        const double outerFeather = 10.0;
+        const double outerFeather = 12.0;
         for (int y = 0; y < size; y++)
         {
             double dy = y - center;
@@ -62,274 +526,16 @@ internal sealed class MiniSearch : IDisposable
         return win;
     }
 
-    private static Mat Texture(Mat gray)
-    {
-        // Local contrast removes the brightness change caused by the translucent camera cone.
-        using var smooth = new Mat();
-        using var mean = new Mat();
-        var result = new Mat();
-        Cv2.GaussianBlur(gray, smooth, new Size(3, 3), .8);
-        Cv2.Blur(smooth, mean, new Size(13, 13));
-        Cv2.AddWeighted(smooth, 6, mean, -6, 128, result);
-        return result;
-    }
-
-    private static void Reduce(Mat input, Mat target) =>
-        Cv2.Resize(input, target, default, 1d / Coarse, 1d / Coarse, InterpolationFlags.Area);
-
-    private static Mat? TerrainPatch(Frame frame, PixelRect region, Mat ignore)
-    {
-        using var source = frame.View();
-        using var crop = source.Crop(region);
-        using var normalized = new Mat();
-        Cv2.Resize(crop, normalized, new Size(Diameter, Diameter), interpolation:
-            region.Width > Diameter ? InterpolationFlags.Area : InterpolationFlags.Linear);
-        using var scaled = normalized.Gray();
-        using var light = new Mat();
-        Cv2.Threshold(scaled, light, 207, 255, ThresholdTypes.Binary);
-        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(11, 11));
-        Cv2.Dilate(light, light, kernel);
-        Rect box = new(Diameter / 2 - Half, Diameter / 2 - Half, Tile, Tile);
-        using var mask = new Mat(light, box);
-        Cv2.BitwiseOr(ignore, mask, mask);
-
-        // Measure fog before adding icon masks. A group of badges is not a fog bank.
-        if (Cv2.CountNonZero(mask) > Tile * Tile / 2) return null;
-
-        // Round gold badges can dominate weak terrain, particularly over water.
-        // Keep warm-coloured terrain by masking only compact icon-sized components.
-        using var hue = new Mat();
-        using var gold = new Mat();
-        Cv2.CvtColor(normalized, hue, ColorConversionCodes.BGR2HSV);
-        Cv2.InRange(hue, new Scalar(2, 55, 145), new Scalar(27, 255, 255), gold);
-        Cv2.FindContours(gold, out Point[][] curves, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-        foreach (var outline in curves)
-        {
-            Rect r = Cv2.BoundingRect(outline);
-            int major = Math.Max(r.Width, r.Height), minor = Math.Min(r.Width, r.Height);
-            if (major > 48 || minor < 13 || minor < .58 * major) continue;
-            Cv2.Circle(light, new Point(r.X + r.Width / 2, r.Y + r.Height / 2),
-                (int)(.62 * major), Scalar.White, -1);
-        }
-        using var texture = Texture(scaled);
-        var patch = new Mat(texture, box);
-        patch.SetTo(128, mask);
-        return patch;
-    }
-
-    public MiniFix? Match(Frame frame, PixelRect region, WorldPoint? nearby, bool wide, CancellationToken token)
-    {
-        if (region.Width <= 0 || region.Height <= 0) return null;
-        using var patch = TerrainPatch(frame, region, ignore);
-        if (patch == null) return null;
-        token.ThrowIfCancellationRequested();
-
-        if (nearby is { } priorFast && !wide && TryPhaseCorrelate(patch, priorFast) is { } phaseFix)
-            return phaseFix;
-
-        (Point best, double peak, double runner) = nearby is { } prior
-            ? Around(patch, prior, wide ? 250 : 70)
-            : Global(patch, token);
-        WorldPoint position = new((best.X + Half) * metersX, (best.Y + Half) * metersY);
-        // Masked correlation is costly. Only recheck a unique weak peak near a known position,
-        // never use it to guess a global location or choose between two plausible peaks.
-        if (peak is >= .24 and < .40 && peak - runner >= .14 && nearby is { } origin &&
-            position.DistanceTo(origin) <= 12)
-        {
-            var (local, strength, alternative) = Around(patch, origin, 18, masked: true);
-            var delta = local - best;
-            if (double.IsFinite(strength) && strength is >= .50 and <= 1.001 &&
-                strength - alternative >= .16 && delta.DotProduct(delta) <= 4)
-                return new MiniFix(position, strength, alternative, false);
-        }
-        if (peak < .40) return null;
-        if (peak - runner < .12) return new MiniFix(null, peak, runner, true);
-        return new MiniFix(position, peak, runner, false);
-    }
-
-    internal MiniFix? TryPhaseCorrelate(Mat patch, WorldPoint prior)
-    {
-        int cx = (int)Math.Round(prior.X / metersX);
-        int cy = (int)Math.Round(prior.Y / metersY);
-        int x0 = cx - Half, y0 = cy - Half;
-        if (x0 < 0 || y0 < 0 || x0 + Tile > terrain.Width || y0 + Tile > terrain.Height)
-            return null;
-
-        using var refCrop = new Mat(terrain, new Rect(x0, y0, Tile, Tile));
-        using var refF = new Mat();
-        using var patchF = new Mat();
-        refCrop.ConvertTo(refF, MatType.CV_32FC1, 1.0, -128.0);
-        patch.ConvertTo(patchF, MatType.CV_32FC1, 1.0, -128.0);
-
-        var shift = Cv2.PhaseCorrelate(patchF, refF, phaseWindow, out double response);
-        if (!double.IsFinite(response) || !double.IsFinite(shift.X) || !double.IsFinite(shift.Y))
-            return null;
-        if (response < PhaseResponseFloor || Math.Abs(shift.X) > PhaseMaxShiftPx || Math.Abs(shift.Y) > PhaseMaxShiftPx)
-            return null;
-
-        double dx = shift.X;
-        double dy = shift.Y;
-        const double huberDelta = 25.0;
-        for (int iter = 0; iter < 4; iter++)
-        {
-            double h00 = 0, h01 = 0, h11 = 0, b0 = 0, b1 = 0;
-            int samples = 0;
-            for (int v = 2; v < Tile - 2; v += 2)
-            {
-                for (int u = 2; u < Tile - 2; u += 2)
-                {
-                    if (phaseWindow.Get<float>(v, u) < 0.2f) continue;
-                    byte pv = patch.Get<byte>(v, u);
-                    if (pv == 128) continue;
-
-                    double sx = x0 + u + dx;
-                    double sy = y0 + v + dy;
-                    int ix = (int)Math.Floor(sx);
-                    int iy = (int)Math.Floor(sy);
-                    if (ix < 1 || iy < 1 || ix >= terrain.Width - 2 || iy >= terrain.Height - 2) continue;
-
-                    double fx = sx - ix;
-                    double fy = sy - iy;
-                    double t00 = terrain.Get<byte>(iy, ix);
-                    double t10 = terrain.Get<byte>(iy, ix + 1);
-                    double t01 = terrain.Get<byte>(iy + 1, ix);
-                    double t11 = terrain.Get<byte>(iy + 1, ix + 1);
-                    double tv = (t00 * (1 - fx) + t10 * fx) * (1 - fy) + (t01 * (1 - fx) + t11 * fx) * fy;
-                    double gx = (t10 - t00) * (1 - fy) + (t11 - t01) * fy;
-                    double gy = (t01 - t00) * (1 - fx) + (t11 - t10) * fx;
-
-                    double r = tv - pv;
-                    double ar = Math.Abs(r);
-                    double w = ar <= huberDelta ? 1.0 : huberDelta / ar;
-                    h00 += w * gx * gx;
-                    h01 += w * gx * gy;
-                    h11 += w * gy * gy;
-                    b0 += w * gx * r;
-                    b1 += w * gy * r;
-                    samples++;
-                }
-            }
-            if (samples < 200) break;
-            double det = h00 * h11 - h01 * h01;
-            if (Math.Abs(det) < 1e-6) break;
-            double stepX = Math.Clamp(-(h11 * b0 - h01 * b1) / det, -1.5, 1.5);
-            double stepY = Math.Clamp(-(h00 * b1 - h01 * b0) / det, -1.5, 1.5);
-            dx += stepX;
-            dy += stepY;
-            if (stepX * stepX + stepY * stepY < 1e-4) break;
-        }
-
-        if (Math.Abs(dx) > PhaseMaxShiftPx + 2 || Math.Abs(dy) > PhaseMaxShiftPx + 2)
-            return null;
-
-        // Verify normalized correlation on valid annular pixels to guard against false phase peaks.
-        double sumP = 0, sumT = 0, sumPP = 0, sumTT = 0, sumPT = 0;
-        int n = 0;
-        for (int v = 2; v < Tile - 2; v += 2)
-        {
-            for (int u = 2; u < Tile - 2; u += 2)
-            {
-                if (phaseWindow.Get<float>(v, u) < 0.2f) continue;
-                byte pv = patch.Get<byte>(v, u);
-                if (pv == 128) continue;
-
-                double sx = x0 + u + dx;
-                double sy = y0 + v + dy;
-                int ix = (int)Math.Floor(sx);
-                int iy = (int)Math.Floor(sy);
-                if (ix < 0 || iy < 0 || ix >= terrain.Width - 1 || iy >= terrain.Height - 1) continue;
-
-                double fx = sx - ix;
-                double fy = sy - iy;
-                double tv = (terrain.Get<byte>(iy, ix) * (1 - fx) + terrain.Get<byte>(iy, ix + 1) * fx) * (1 - fy)
-                          + (terrain.Get<byte>(iy + 1, ix) * (1 - fx) + terrain.Get<byte>(iy + 1, ix + 1) * fx) * fy;
-                sumP += pv;
-                sumT += tv;
-                sumPP += pv * pv;
-                sumTT += tv * tv;
-                sumPT += pv * tv;
-                n++;
-            }
-        }
-        if (n < 200) return null;
-        double varP = sumPP - sumP * sumP / n;
-        double varT = sumTT - sumT * sumT / n;
-        if (varP < 1e-3 || varT < 1e-3) return null;
-        double ncc = (sumPT - sumP * sumT / n) / Math.Sqrt(varP * varT);
-        if (!double.IsFinite(ncc) || ncc < 0.36) return null;
-
-        WorldPoint refined = new((cx + dx) * metersX, (cy + dy) * metersY);
-        double score = Math.Clamp(Math.Max(ncc, response), 0, 1);
-        return new MiniFix(refined, score, 0, false);
-    }
-
-    private (Point Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM, bool masked = false)
-    {
-        int x = (int)Math.Round(center.X / metersX), y = (int)Math.Round(center.Y / metersY);
-        int rx = (int)Math.Ceiling(radiusM / metersX) + Half;
-        int ry = (int)Math.Ceiling(radiusM / metersY) + Half;
-        Rect bounds = new Rect(x - rx, y - ry, 2 * rx, 2 * ry).Intersect(new Rect(0, 0, terrain.Width, terrain.Height));
-        if (bounds.Width < Tile || bounds.Height < Tile) return default;
-        using var field = new Mat(terrain, bounds);
-        using var scores = new Mat();
-        if (masked)
-        {
-            // TerrainPatch fills the compass, icons and outer ring with neutral grey. Exclude these
-            // and other textureless pixels from both the numerator and the normalisation.
-            using var visible = new Mat();
-            Cv2.InRange(patch, Scalar.All(128), Scalar.All(128), visible);
-            Cv2.BitwiseNot(visible, visible);
-            if (Cv2.CountNonZero(visible) < 1800) return default;
-            Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed, visible);
-        }
-        else Cv2.MatchTemplate(field, patch, scores, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(scores, out _, out double peak, out _, out Point best);
-        Cv2.Circle(scores, best, 15, Scalar.All(-1), -1);
-        Cv2.MinMaxLoc(scores, out _, out double runner);
-        return (best + bounds.TopLeft, peak, runner);
-    }
-
-    private (Point Best, double Peak, double Runner) Global(Mat patch, CancellationToken token)
-    {
-        using var reduced = new Mat();
-        using var scores = new Mat();
-        Reduce(patch, reduced);
-        Cv2.MatchTemplate(overview, reduced, scores, TemplateMatchModes.CCoeffNormed);
-        Point best = default;
-        double peak = 0, runner = 0;
-        using var precise = new Mat();
-        for (int i = 0; i < 5; i++)
-        {
-            token.ThrowIfCancellationRequested();
-            Cv2.MinMaxLoc(scores, out _, out double coarse, out _, out Point p);
-            if (coarse <= 0) break;
-            Cv2.Circle(scores, p, 6, Scalar.All(-1), -1);
-            int left = Math.Clamp(p.X * Coarse - 6, 0, terrain.Width - Tile);
-            int top = Math.Clamp(p.Y * Coarse - 6, 0, terrain.Height - Tile);
-            using var field = new Mat(terrain, new Rect(left, top,
-                Math.Min(Tile + 12, terrain.Width - left), Math.Min(Tile + 12, terrain.Height - top)));
-            Cv2.MatchTemplate(field, patch, precise, TemplateMatchModes.CCoeffNormed);
-            Cv2.MinMaxLoc(precise, out _, out double value, out _, out Point seed);
-            Point candidate = new(seed.X + left, seed.Y + top);
-            var offset = candidate - best;
-            bool distinct = offset.DotProduct(offset) > 225;
-            if (value > peak)
-            {
-                if (distinct) runner = peak;
-                peak = value;
-                best = candidate;
-            }
-            else if (distinct)
-                runner = Math.Max(runner, value);
-        }
-        return (best, peak, runner);
-    }
-
     public void Dispose()
     {
-        phaseWindow.Dispose();
-        overview.Dispose();
-        terrain.Dispose();
-        ignore.Dispose();
+        _globalDesc?.Dispose();
+        _matcher.Dispose();
+        _sift.Dispose();
+        _direct.Dispose();
+        _phaseWindow.Dispose();
+        _ringMask.Dispose();
+        _edgeRef.Dispose();
+        _grayRef.Dispose();
+        _scaledBgr.Dispose();
     }
 }

@@ -115,7 +115,16 @@ public sealed class GroundTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
+        double estRemaining = _position.LastPosition is { } lastPos && _target != null
+            ? lastPos.DistanceTo(_target.Position) : double.PositiveInfinity;
+        var locateMode = MiniSearch.SelectMode(
+            scene.Flying,
+            _target?.Travel ?? Travel.Ground,
+            _target?.Kind ?? WaypointKind.Stop,
+            estRemaining,
+            _movement.Speed,
+            _movement.Cruising(run.NowMs));
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), locateMode);
         if (!_game.IsCurrent(frame)) return Arrival.Approaching;
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)

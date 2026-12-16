@@ -10,8 +10,15 @@ public sealed class DiscoveryVision : IDisposable
 {
     public const string Egg = "discovery.egg", Special = "discovery.special";
     public string? Fingerprint { get; private set; }
-    private readonly Mat _egg, _special, _worldEgg, _worldSpecial;
-    private readonly Mat _eggProbe = new(), _specialProbe = new();
+    private readonly IconCnnDetector? _cnn;
+    private readonly Mat? _egg, _special, _worldEgg, _worldSpecial;
+    private readonly Mat? _eggProbe, _specialProbe;
+
+    private DiscoveryVision(IconCnnDetector cnn)
+    {
+        _cnn = cnn;
+    }
+
     private DiscoveryVision(byte[] bytes)
     {
         int offset = 8;
@@ -25,12 +32,16 @@ public sealed class DiscoveryVision : IDisposable
         _special = Read(21, 23);
         _worldEgg = Read(24, 30);
         _worldSpecial = Read(29, 31);
+        _eggProbe = new Mat();
+        _specialProbe = new Mat();
         Cv2.Resize(_worldEgg, _eggProbe, new Size(6, 8), interpolation: InterpolationFlags.Area);
         Cv2.Resize(_worldSpecial, _specialProbe, new Size(7, 8), interpolation: InterpolationFlags.Area);
     }
 
     public static DiscoveryVision? Open(string? modelRoot)
     {
+        if (IconCnnDetector.TryOpen(modelRoot) is { } cnn)
+            return new DiscoveryVision(cnn);
         if (string.IsNullOrEmpty(modelRoot)) return null;
         var file = new FileInfo(Path.Combine(modelRoot, "discovery", "profile-v1.bin"));
         try
@@ -130,6 +141,20 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.Resize(crop, reference, new Size(184, 184), interpolation:
             crop.Width > 184 ? InterpolationFlags.Area : InterpolationFlags.Linear);
         Cv2.CvtColor(reference, map, ColorConversionCodes.BGRA2BGR);
+
+        if (_cnn != null)
+        {
+            var cnnHits = _cnn.Observe(pixels, frame.Content, region, miniOnly);
+            Fingerprint = null;
+            if (cnnHits.Length != 0 && map.GetArray(out Vec3b[] cnnData))
+                Fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(cnnData.AsSpan())));
+            return cnnHits;
+        }
+
+        if (_egg == null || _special == null || _worldEgg == null || _worldSpecial == null ||
+            _eggProbe == null || _specialProbe == null) return [];
+
         List<IconHit> hits = [];
         FindMini(map, _special, true, hits);
         FindMini(map, _egg, false, hits);
@@ -162,11 +187,12 @@ public sealed class DiscoveryVision : IDisposable
 
     public void Dispose()
     {
-        _egg.Dispose();
-        _special.Dispose();
-        _worldEgg.Dispose();
-        _worldSpecial.Dispose();
-        _eggProbe.Dispose();
-        _specialProbe.Dispose();
+        _cnn?.Dispose();
+        _egg?.Dispose();
+        _special?.Dispose();
+        _worldEgg?.Dispose();
+        _worldSpecial?.Dispose();
+        _eggProbe?.Dispose();
+        _specialProbe?.Dispose();
     }
 }

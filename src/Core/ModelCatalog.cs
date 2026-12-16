@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Apap.Core;
@@ -139,6 +140,18 @@ public static class ModelCatalog
         if (!File.Exists(path)) return false;
         try { return TryParseJson(File.ReadAllText(path), out manifest, out _); }
         catch (IOException) { return false; }
+    }
+
+    public static ModelVerificationStatus VerifyBytes(ReadOnlySpan<byte> payload, ModelEntry entry)
+    {
+        if (entry == null || !ValidModelPath(entry.RelativePath))
+            return ModelVerificationStatus.InvalidPath;
+        if (payload.Length != entry.SizeBytes)
+            return ModelVerificationStatus.SizeMismatch;
+        string actual = Convert.ToHexStringLower(SHA256.HashData(payload));
+        return string.Equals(actual, entry.Sha256, StringComparison.OrdinalIgnoreCase)
+            ? ModelVerificationStatus.Verified
+            : ModelVerificationStatus.HashMismatch;
     }
 
     public static ModelVerificationStatus VerifyEntry(string modelRoot, ModelEntry entry, out string? fullPath)

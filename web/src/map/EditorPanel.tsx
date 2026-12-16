@@ -97,7 +97,7 @@ function PointTable({ ed, onOpenDetail }: { ed: Editor; onOpenDetail: (i: number
               }}>
               {pointKinds.map(kind => <option key={kind} value={kind}>{t('kind.' + kind)}</option>)}
             </select>
-            {wp.teleport && <span className="point-row-badge" title={pointLabel(wp.teleport)}>TP</span>}
+            {wp.teleport && <span className="point-row-badge" title={pointLabel(wp.teleport)}>{t('editor.tpBadge')}</span>}
             <div className="point-row-ops" onClick={e => e.stopPropagation()}>
               <IconButton icon={ArrowUp} label={t('common.up')} disabled={i === 0} onClick={() => ed.shift(i - 1, i)} />
               <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last} onClick={() => ed.shift(i + 1, i)} />

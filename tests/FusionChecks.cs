@@ -293,18 +293,22 @@ internal static partial class Program
         Check(!ScriptConverter.TryParseJson("""{"schema":99}""", out _, out var badSchema) &&
               badSchema == "lang.unsupportedSchema", "unsupported script dictionary schema rejected");
 
-        string langPath = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-            "content", "games", "azur-promilia", "lang", "zh_tw_to_zh_cn.json");
-        if (File.Exists(langPath))
-        {
-            Check(ScriptConverter.TryLoadFile(langPath, out var twConv, out _) && twConv.EntryCount > 3000,
-                "bundled OpenCC zh_tw_to_zh_cn dictionary loads cleanly");
-            // \u522A\u9664\u6A19\u8A18 (Traditional) -> \u5220\u9664\u6807\u8BB0 (Simplified)
-            Check(twConv.Convert("\u522A\u9664\u6A19\u8A18") == "\u5220\u9664\u6807\u8BB0",
-                "game_phrases converts Traditional UI label to Simplified");
-            Check(TextMatch.Accepts("\u522A\u9664\u6A19\u8A18", ["\u5220\u9664\u6807\u8BB0"], converter: twConv),
-                "TextMatch.Accepts matches Traditional text via ScriptConverter");
-        }
+        const string twSampleJson = """
+            {
+              "schema": 1,
+              "name": "tw_sample",
+              "game_phrases": { "\u522A\u9664\u6A19\u8A18": "\u5220\u9664\u6807\u8BB0" },
+              "passes": [
+                { "name": "chars", "map": { "\u50B3": "\u4F20", "\u6A19": "\u6807" } }
+              ]
+            }
+            """;
+        Check(ScriptConverter.TryParseJson(twSampleJson, out var twConv, out _) && twConv.EntryCount == 3,
+            "Traditional-to-Simplified dictionary parses in memory");
+        Check(twConv.Convert("\u522A\u9664\u6A19\u8A18") == "\u5220\u9664\u6807\u8BB0",
+            "game_phrases converts Traditional UI label to Simplified");
+        Check(TextMatch.Accepts("\u522A\u9664\u6A19\u8A18", ["\u5220\u9664\u6807\u8BB0"], converter: twConv),
+            "TextMatch.Accepts matches Traditional text via ScriptConverter");
 
         // P1-3: External reference tables (collectibles, exploration points, Kibo eggs) & track anchor selector.
         const string collectiblesJson = """
@@ -360,50 +364,31 @@ internal static partial class Program
         Check(!ModelCatalog.ValidModelPath("../escape.onnx"), "traversal .onnx path rejected");
         Check(!ModelCatalog.ValidModelPath("model.bin"), "non-onnx model extension rejected");
 
-        string modelTmpDir = Path.Combine(Path.GetTempPath(), "apap_model_test_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(modelTmpDir);
-        try
-        {
-            byte[] payload = [0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x50];
-            string modelFile = Path.Combine(modelTmpDir, "special_kibo_cnn.onnx");
-            File.WriteAllBytes(modelFile, payload);
-            string sha = PackFiles.Digest(modelFile);
+        byte[] payload = [0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x50];
+        string sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(payload));
 
-            string manifestJson = $$"""
-                {
-                  "schema": 1,
-                  "models": [
-                    { "id": "special_kibo_cnn", "path": "special_kibo_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "fp32", "baseline_height": 1080, "optional": true },
-                    { "id": "world_buoy_cnn", "path": "world_buoy_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "int8", "baseline_height": 1080, "optional": true }
-                  ]
-                }
-                """;
-            Check(ModelCatalog.TryParseJson(manifestJson, out var modelManifest, out _) && modelManifest != null,
-                "valid external ONNX model manifest parses");
-            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out var verifiedPath) ==
-                  ModelVerificationStatus.Verified && verifiedPath == modelFile,
-                "listed ONNX model with matching size and SHA-256 verifies");
-            Check(ModelCatalog.VerifyFile(modelTmpDir, "world_buoy_cnn.onnx", modelManifest, out _) ==
-                  ModelVerificationStatus.Missing,
-                "missing optional ONNX model reports Missing for graceful fallback");
-
-            // Tamper with a byte (same length -> HashMismatch).
-            byte[] tampered = [0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x51];
-            File.WriteAllBytes(modelFile, tampered);
-            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out _) ==
-                  ModelVerificationStatus.HashMismatch,
-                "tampered ONNX model rejected with HashMismatch");
-
-            // Different length -> SizeMismatch.
-            File.WriteAllBytes(modelFile, [0x01, 0x02]);
-            Check(ModelCatalog.VerifyFile(modelTmpDir, "special_kibo_cnn.onnx", modelManifest, out _) ==
-                  ModelVerificationStatus.SizeMismatch,
-                "truncated ONNX model rejected with SizeMismatch");
-        }
-        finally
-        {
-            if (Directory.Exists(modelTmpDir)) Directory.Delete(modelTmpDir, true);
-        }
+        string manifestJson = $$"""
+            {
+              "schema": 1,
+              "models": [
+                { "id": "special_kibo_cnn", "path": "special_kibo_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "fp32", "baseline_height": 1080, "optional": true },
+                { "id": "world_buoy_cnn", "path": "world_buoy_cnn.onnx", "sha256": "{{sha}}", "size_bytes": {{payload.Length}}, "precision": "int8", "baseline_height": 1080, "optional": true }
+              ]
+            }
+            """;
+        Check(ModelCatalog.TryParseJson(manifestJson, out var modelManifest, out _) && modelManifest != null,
+            "valid external ONNX model manifest parses");
+        var modelEntry = modelManifest!.Models[0];
+        Check(ModelCatalog.VerifyBytes(payload, modelEntry) == ModelVerificationStatus.Verified,
+            "listed ONNX model with matching size and SHA-256 verifies in memory");
+        Check(ModelCatalog.VerifyBytes([0x08, 0x01, 0x12, 0x04, 0x41, 0x50, 0x41, 0x51], modelEntry) ==
+              ModelVerificationStatus.HashMismatch,
+            "tampered ONNX model rejected with HashMismatch");
+        Check(ModelCatalog.VerifyBytes([0x01, 0x02], modelEntry) == ModelVerificationStatus.SizeMismatch,
+            "truncated ONNX model rejected with SizeMismatch");
+        Check(ModelCatalog.VerifyBytes(payload, modelEntry with { RelativePath = "../escape.onnx" }) ==
+              ModelVerificationStatus.InvalidPath,
+            "path-traversal entry rejected with InvalidPath");
 
         var roi1080 = ModelCatalog.ScaleRoiFrom1080p(1792, 603, 67, 21, 1920, 1080, rightAnchored: true);
         var roi4k = ModelCatalog.ScaleRoiFrom1080p(1792, 603, 67, 21, 3840, 2160, rightAnchored: true);

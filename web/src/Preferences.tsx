@@ -243,8 +243,8 @@ function Calibration({ settings, update }: SectionProps) {
             </div>
             <div className="atlas-thumb-meta">
               <strong>{mapTitle(item.id)}</strong>
-              <small>{item.width} × {item.height}</small>
-              <small>{item.metersPerPixel.toFixed(6)} m/px · {ppm} px/m</small>
+              <small>{t('unit.pixels', { width: item.width, height: item.height })}</small>
+              <small>{t('atlas.scaleSummary', { mpp: item.metersPerPixel.toFixed(6), ppm })}</small>
             </div>
           </button>
         })}
@@ -253,7 +253,7 @@ function Calibration({ settings, update }: SectionProps) {
         <Fact label={t('atlas.id')}>{mapTitle(atlas.id)} ({atlas.id})</Fact>
         <Fact label={t('atlas.version')}>{atlas.version}</Fact>
         <Fact label={t('atlas.size')}>{t('unit.pixels', { width: atlas.width, height: atlas.height })}</Fact>
-        <Fact label={t('atlas.ratio')}>{atlas.metersPerPixel} m/px ({pxPerMeter} px/m)</Fact>
+        <Fact label={t('atlas.ratio')}>{t('atlas.ratioSummary', { mpp: atlas.metersPerPixel, ppm: pxPerMeter })}</Fact>
         <Fact label={t('atlas.bounds')}>{t('atlas.boundsInfo', {
           width: (atlas.width * atlas.metersPerPixel).toFixed(1), height: (atlas.height * atlas.metersPerPixel).toFixed(1),
         })}</Fact>

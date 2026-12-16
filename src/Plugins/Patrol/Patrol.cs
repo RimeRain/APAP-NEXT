@@ -14,6 +14,7 @@ public sealed class Patrol : IActivity
     private readonly GroundTravel _travel;
     private readonly string _stamp;
     private readonly bool _levelFlight;
+    private readonly Action<double>? _onTurnSensitivityLearned;
     private int _next;
     private int _skipped;
     private bool _targetSet;
@@ -26,10 +27,12 @@ public sealed class Patrol : IActivity
     public int RetryLimit => _route.Points[0].Teleport != null ? _game.Settings.RouteRetries : 0;
     public int Count => _route.Points.Length + (_route.Loop && _route.Points.Length > 1 ? 1 : 0);
 
-    public Patrol(GameSession game, AtlasInfo atlas, Route route, RunJournal journal, bool resume, bool levelFlight = false)
+    public Patrol(GameSession game, AtlasInfo atlas, Route route, RunJournal journal, bool resume,
+        bool levelFlight = false, Action<double>? onTurnSensitivityLearned = null)
     {
         _game = game;
         _levelFlight = levelFlight;
+        _onTurnSensitivityLearned = onTurnSensitivityLearned;
         _route = route;
         _travel = new GroundTravel(game, atlas, route);
         _stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -94,5 +97,10 @@ public sealed class Patrol : IActivity
         return _skipped > 0 ? StepResult.Partial : StepResult.Done;
     }
 
-    public void Dispose() => _game.Dispose();
+    public void Dispose()
+    {
+        if (_travel.CalibratedTurnPixelsPerDegree is { } learned)
+            _onTurnSensitivityLearned?.Invoke(learned);
+        _game.Dispose();
+    }
 }

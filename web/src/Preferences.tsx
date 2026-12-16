@@ -156,6 +156,8 @@ function PatrolOptions({ settings, update }: SectionProps) {
     </div>
     <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
       onChange={switchParty => update({ switchParty })} />
+    <Switch label={t('settings.enableSprint')} help={t('settings.sprintHelp')} checked={settings.enableSprint}
+      onChange={enableSprint => update({ enableSprint })} />
     <div className="two">
       <Field label={t('settings.switchSeconds')} help={t('settings.secondsHelp')}>
         <Numeric value={settings.switchSeconds} {...limits.switchSeconds} onChange={switchSeconds => update({ switchSeconds })} />

@@ -42,6 +42,9 @@ public sealed class GroundTravel
         _anchors = route.Points.Where(p => p.Teleport.HasValue).Select(p => p.Teleport!.Value).Distinct().ToArray();
     }
 
+    public double? CalibratedTurnPixelsPerDegree =>
+        _movement.IsSensitivityCalibrated ? _movement.LearnedPixelsPerDegree : null;
+
     public void Target(Waypoint point, WorldPoint? lastMeasured, bool continuous, bool canContinue, bool lastPoint = false)
     {
         _target = point;

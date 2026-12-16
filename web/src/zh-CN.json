@@ -352,6 +352,8 @@
   "settings.reviewHelp": "每移动指定距离，保留小地图原图和当前位置供复核。",
   "settings.switchParty": "巡航时切换角色刷新扫描",
   "settings.switchHelp": "仅在稳定水平飞行时轮换角色。升降时暂停，恢复巡航后再补切。",
+  "settings.enableSprint": "直线巡航冲刺（Shift）",
+  "settings.sprintHelp": "默认关闭。开启后在较长直线段轻触冲刺键提速，灵敏度未稳定前不会触发。",
   "settings.switchSeconds": "切人间隔（秒）",
   "settings.secondsHelp": "可设为 1.8 至 12 秒，默认 3 秒。",
   "settings.partyKeys": "角色键顺序",

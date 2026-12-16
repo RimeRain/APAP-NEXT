@@ -11,9 +11,12 @@ internal sealed class MiniSearch : IDisposable
     private const int Half = 76;
     private const int Tile = 2 * Half;
     private const int Coarse = 3;
+    private const double PhaseResponseFloor = 0.14;
+    private const double PhaseMaxShiftPx = 42.0;
     private readonly Mat terrain;
     private readonly Mat overview = new();
     private readonly Mat ignore;
+    private readonly Mat phaseWindow;
     private readonly double metersX, metersY;
 
     public MiniSearch(Mat atlas, double metersPerPixel, double miniScale)
@@ -31,6 +34,32 @@ internal sealed class MiniSearch : IDisposable
         ignore = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.White);
         Cv2.Circle(ignore, new Point(Half, Half), Half - 1, Scalar.Black, -1);
         Cv2.Circle(ignore, new Point(Half, Half), 12, Scalar.White, -1);
+        phaseWindow = BuildAnnularWindow(Tile, Half, 13.0, Half - 2.0);
+    }
+
+    private static Mat BuildAnnularWindow(int size, double center, double innerR, double outerR)
+    {
+        var win = new Mat(size, size, MatType.CV_32FC1, Scalar.All(0));
+        const double innerFeather = 6.0;
+        const double outerFeather = 10.0;
+        for (int y = 0; y < size; y++)
+        {
+            double dy = y - center;
+            for (int x = 0; x < size; x++)
+            {
+                double dx = x - center;
+                double r = Math.Sqrt(dx * dx + dy * dy);
+                if (r <= innerR || r >= outerR) continue;
+                double wIn = r < innerR + innerFeather
+                    ? 0.5 * (1.0 - Math.Cos(Math.PI * (r - innerR) / innerFeather))
+                    : 1.0;
+                double wOut = r > outerR - outerFeather
+                    ? 0.5 * (1.0 - Math.Cos(Math.PI * (outerR - r) / outerFeather))
+                    : 1.0;
+                win.Set(y, x, (float)(wIn * wOut));
+            }
+        }
+        return win;
     }
 
     private static Mat Texture(Mat gray)
@@ -95,6 +124,9 @@ internal sealed class MiniSearch : IDisposable
         if (patch == null) return null;
         token.ThrowIfCancellationRequested();
 
+        if (nearby is { } priorFast && !wide && TryPhaseCorrelate(patch, priorFast) is { } phaseFix)
+            return phaseFix;
+
         (Point best, double peak, double runner) = nearby is { } prior
             ? Around(patch, prior, wide ? 250 : 70)
             : Global(patch, token);
@@ -113,6 +145,122 @@ internal sealed class MiniSearch : IDisposable
         if (peak < .40) return null;
         if (peak - runner < .12) return new MiniFix(null, peak, runner, true);
         return new MiniFix(position, peak, runner, false);
+    }
+
+    internal MiniFix? TryPhaseCorrelate(Mat patch, WorldPoint prior)
+    {
+        int cx = (int)Math.Round(prior.X / metersX);
+        int cy = (int)Math.Round(prior.Y / metersY);
+        int x0 = cx - Half, y0 = cy - Half;
+        if (x0 < 0 || y0 < 0 || x0 + Tile > terrain.Width || y0 + Tile > terrain.Height)
+            return null;
+
+        using var refCrop = new Mat(terrain, new Rect(x0, y0, Tile, Tile));
+        using var refF = new Mat();
+        using var patchF = new Mat();
+        refCrop.ConvertTo(refF, MatType.CV_32FC1, 1.0, -128.0);
+        patch.ConvertTo(patchF, MatType.CV_32FC1, 1.0, -128.0);
+
+        var shift = Cv2.PhaseCorrelate(patchF, refF, phaseWindow, out double response);
+        if (!double.IsFinite(response) || !double.IsFinite(shift.X) || !double.IsFinite(shift.Y))
+            return null;
+        if (response < PhaseResponseFloor || Math.Abs(shift.X) > PhaseMaxShiftPx || Math.Abs(shift.Y) > PhaseMaxShiftPx)
+            return null;
+
+        double dx = shift.X;
+        double dy = shift.Y;
+        const double huberDelta = 25.0;
+        for (int iter = 0; iter < 4; iter++)
+        {
+            double h00 = 0, h01 = 0, h11 = 0, b0 = 0, b1 = 0;
+            int samples = 0;
+            for (int v = 2; v < Tile - 2; v += 2)
+            {
+                for (int u = 2; u < Tile - 2; u += 2)
+                {
+                    if (phaseWindow.Get<float>(v, u) < 0.2f) continue;
+                    byte pv = patch.Get<byte>(v, u);
+                    if (pv == 128) continue;
+
+                    double sx = x0 + u + dx;
+                    double sy = y0 + v + dy;
+                    int ix = (int)Math.Floor(sx);
+                    int iy = (int)Math.Floor(sy);
+                    if (ix < 1 || iy < 1 || ix >= terrain.Width - 2 || iy >= terrain.Height - 2) continue;
+
+                    double fx = sx - ix;
+                    double fy = sy - iy;
+                    double t00 = terrain.Get<byte>(iy, ix);
+                    double t10 = terrain.Get<byte>(iy, ix + 1);
+                    double t01 = terrain.Get<byte>(iy + 1, ix);
+                    double t11 = terrain.Get<byte>(iy + 1, ix + 1);
+                    double tv = (t00 * (1 - fx) + t10 * fx) * (1 - fy) + (t01 * (1 - fx) + t11 * fx) * fy;
+                    double gx = (t10 - t00) * (1 - fy) + (t11 - t01) * fy;
+                    double gy = (t01 - t00) * (1 - fx) + (t11 - t10) * fx;
+
+                    double r = tv - pv;
+                    double ar = Math.Abs(r);
+                    double w = ar <= huberDelta ? 1.0 : huberDelta / ar;
+                    h00 += w * gx * gx;
+                    h01 += w * gx * gy;
+                    h11 += w * gy * gy;
+                    b0 += w * gx * r;
+                    b1 += w * gy * r;
+                    samples++;
+                }
+            }
+            if (samples < 200) break;
+            double det = h00 * h11 - h01 * h01;
+            if (Math.Abs(det) < 1e-6) break;
+            double stepX = Math.Clamp(-(h11 * b0 - h01 * b1) / det, -1.5, 1.5);
+            double stepY = Math.Clamp(-(h00 * b1 - h01 * b0) / det, -1.5, 1.5);
+            dx += stepX;
+            dy += stepY;
+            if (stepX * stepX + stepY * stepY < 1e-4) break;
+        }
+
+        if (Math.Abs(dx) > PhaseMaxShiftPx + 2 || Math.Abs(dy) > PhaseMaxShiftPx + 2)
+            return null;
+
+        // Verify normalized correlation on valid annular pixels to guard against false phase peaks.
+        double sumP = 0, sumT = 0, sumPP = 0, sumTT = 0, sumPT = 0;
+        int n = 0;
+        for (int v = 2; v < Tile - 2; v += 2)
+        {
+            for (int u = 2; u < Tile - 2; u += 2)
+            {
+                if (phaseWindow.Get<float>(v, u) < 0.2f) continue;
+                byte pv = patch.Get<byte>(v, u);
+                if (pv == 128) continue;
+
+                double sx = x0 + u + dx;
+                double sy = y0 + v + dy;
+                int ix = (int)Math.Floor(sx);
+                int iy = (int)Math.Floor(sy);
+                if (ix < 0 || iy < 0 || ix >= terrain.Width - 1 || iy >= terrain.Height - 1) continue;
+
+                double fx = sx - ix;
+                double fy = sy - iy;
+                double tv = (terrain.Get<byte>(iy, ix) * (1 - fx) + terrain.Get<byte>(iy, ix + 1) * fx) * (1 - fy)
+                          + (terrain.Get<byte>(iy + 1, ix) * (1 - fx) + terrain.Get<byte>(iy + 1, ix + 1) * fx) * fy;
+                sumP += pv;
+                sumT += tv;
+                sumPP += pv * pv;
+                sumTT += tv * tv;
+                sumPT += pv * tv;
+                n++;
+            }
+        }
+        if (n < 200) return null;
+        double varP = sumPP - sumP * sumP / n;
+        double varT = sumTT - sumT * sumT / n;
+        if (varP < 1e-3 || varT < 1e-3) return null;
+        double ncc = (sumPT - sumP * sumT / n) / Math.Sqrt(varP * varT);
+        if (!double.IsFinite(ncc) || ncc < 0.36) return null;
+
+        WorldPoint refined = new((cx + dx) * metersX, (cy + dy) * metersY);
+        double score = Math.Clamp(Math.Max(ncc, response), 0, 1);
+        return new MiniFix(refined, score, 0, false);
     }
 
     private (Point Best, double Peak, double Runner) Around(Mat patch, WorldPoint center, double radiusM, bool masked = false)
@@ -179,6 +327,7 @@ internal sealed class MiniSearch : IDisposable
 
     public void Dispose()
     {
+        phaseWindow.Dispose();
         overview.Dispose();
         terrain.Dispose();
         ignore.Dispose();

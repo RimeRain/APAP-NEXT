@@ -14,5 +14,6 @@
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/YawSensitivityLearner.cs" Link="YawSensitivityLearner.cs"/>
   </ItemGroup>
 </Project>

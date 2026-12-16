@@ -1,0 +1,47 @@
+using Apap.Games.AzurPromilia;
+
+namespace Apap.Algorithms;
+
+internal static partial class Program
+{
+    private static void FusionStage1Checks()
+    {
+        // Wide-range online yaw sensitivity learner converges in 2 turns and rejects wrong-sign noise.
+        var learner = new YawSensitivityLearner(initialPixelsPerDegree: 3.2);
+        Check(!learner.IsCalibrated, "uncalibrated before samples");
+
+        // Opposite-sign turn rejected.
+        learner.RecordTurn(120, 10, 1000);
+        Check(!learner.ObserveBearing(5, 1300), "opposite-sign delta rejected");
+
+        // Too-small pixel turn rejected.
+        learner.RecordTurn(10, 10, 2000);
+        Check(!learner.ObserveBearing(20, 2300), "too-small pixel turn rejected");
+        learner.ResetAnchor();
+
+        // High-DPI true sensitivity = 24 px/deg (7.5x above initial 3.2).
+        learner.RecordTurn(240, 10, 3000);
+        Check(learner.ObserveBearing(20, 3300), "first high-dpi sample accepted (24 px/deg)");
+        Check(!learner.IsCalibrated, "needs at least 2 samples to be calibrated");
+
+        learner.RecordTurn(240, 20, 4000);
+        Check(learner.ObserveBearing(30, 4300), "second high-dpi sample accepted");
+        Check(learner.IsCalibrated, "calibrated after 2 consistent turns");
+        Check(Math.Abs(learner.PixelsPerDegree - 24.0) < 2.0, $"converged across 7.5x sensitivity gap (got {learner.PixelsPerDegree:F2})");
+
+        // Wrap-around across 350 -> 5 degrees (+15 deg) with 360 px => 24 px/deg.
+        learner.ResetAnchor();
+        learner.RecordTurn(360, 350, 5000);
+        Check(learner.ObserveBearing(5, 5300), "wrap-around heading delta handled");
+        Check(Math.Abs(learner.PixelsPerDegree - 24.0) < 1.5, $"wrap-around preserves calibration (got {learner.PixelsPerDegree:F2})");
+
+        // Outlier rejection: single 2x glitch should not destabilize robust median.
+        learner.RecordTurn(480, 5, 6000);
+        learner.ObserveBearing(15, 6300);
+        Check(Math.Abs(learner.PixelsPerDegree - 24.0) < 1.5, $"median resists single outlier (got {learner.PixelsPerDegree:F2})");
+
+        // Out-of-bounds initial prior falls back to safe default prior.
+        var fallback = new YawSensitivityLearner(initialPixelsPerDegree: 0.2);
+        Check(Math.Abs(fallback.PixelsPerDegree - YawSensitivityLearner.DefaultPrior) < 1e-6, "invalid prior falls back to default");
+    }
+}

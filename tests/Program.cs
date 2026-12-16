@@ -43,6 +43,7 @@ internal static partial class Program
         PositionContinuityChecks();
         Kibo();
         PartyRotation();
+        FusionStage1Checks();
         QueueRecovery().GetAwaiter().GetResult();
         Console.WriteLine($"{_passed} checks passed");
     }

@@ -16,7 +16,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
     private long _turnUntil;
     private long _lastProgress;
     private double _speed = settings.MoveMetersPerSecond;
-    private double _pixelsPerDeg = settings.TurnPixelsPerDegree;
+    private readonly YawSensitivityLearner _sensitivity = new(settings.TurnPixelsPerDegree);
     private double? _beforeTurn;
     private double? _expectedCamera;
     private int _turnsWithoutMotion;
@@ -28,11 +28,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
     private long _replanAt;
     private long _brakeUntil;
     private long _forwardSince;
+    private long _lastSprintAt;
     private bool _passed;
     private double _attemptDistance;
     private bool _moving;
     private long _lastAdvance;
     private WorldPoint? _anchor;
+
+    public double LearnedPixelsPerDegree => _sensitivity.PixelsPerDegree;
+    public bool IsSensitivityCalibrated => _sensitivity.IsCalibrated;
 
     public void Reset(bool newTarget = false, bool keepMotion = false)
     {
@@ -44,9 +48,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         _previous = _lastForward = null;
         _pulseUntil = _turnUntil = _recoveryUntil = _unorientedAt = _lastAt = _lastProgress = _replanAt = 0;
         _beforeTurn = _travelHeading = _expectedCamera = null;
+        _sensitivity.ResetAnchor();
         _turnsWithoutMotion = 0;
         _speed = settings.MoveMetersPerSecond;
-        _pixelsPerDeg = settings.TurnPixelsPerDegree;
         _moving = false;
         _brakeUntil = 0;
         _lastAdvance = 0;
@@ -197,15 +201,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             return now - _unorientedAt > 2200 ? DriveResult.Reanchor : DriveResult.Moving;
         }
         _unorientedAt = 0;
-        if (_beforeTurn is { } prior && scene.CameraDeg.HasValue)
+        if (scene.CameraDeg.HasValue)
         {
-            double observed = Geometry.Turn(prior, scene.CameraDeg.Value);
-            if (Math.Abs(observed) > 2 && Math.Sign(observed) == Math.Sign(_lastTurn))
-            {
-                double scale = _lastTurn / observed;
-                if (scale > .6 * _pixelsPerDeg && scale < 1.6 * _pixelsPerDeg)
-                    _pixelsPerDeg = .75 * _pixelsPerDeg + .25 * scale;
-            }
+            _sensitivity.ObserveBearing(scene.CameraDeg.Value, now);
             _beforeTurn = null;
         }
         double direction = Geometry.Bearing(p, aim);
@@ -219,7 +217,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 Halt(run, true);
                 return DriveResult.Moving;
             }
-            _lastTurn = (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * _pixelsPerDeg), 1, 460), yaw);
+            double ppd = _sensitivity.PixelsPerDegree;
+            double gain = _sensitivity.IsCalibrated ? 0.85 : 0.70;
+            _lastTurn = (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * ppd * gain), 1, 460), yaw);
             if (++_turnsWithoutMotion > 10)
             {
                 Halt(run, true);
@@ -227,7 +227,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
                 return DriveResult.Reanchor;
             }
             _beforeTurn = scene.CameraDeg == facing ? facing : null;
-            _expectedCamera = (facing.Value + _lastTurn / _pixelsPerDeg + 360) % 360;
+            _sensitivity.RecordTurn(_lastTurn, _beforeTurn, now);
+            _expectedCamera = (facing.Value + _lastTurn / ppd + 360) % 360;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
             _turnUntil = now + 190;
             run.Status("nav.turn");
@@ -246,6 +247,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         _moving = true;
         _pulseUntil = now + (int)(duration * 1000);
         run.Send(new(InputKind.Hold, settings.Bindings["forward"], (int)(duration * 1000)));
+        if (settings.EnableSprint && _sensitivity.IsCalibrated && !precise &&
+            distance > 18 && Math.Abs(yaw) < 12 && now - _lastSprintAt >= 6000 &&
+            settings.Bindings.TryGetValue("sprint", out var sprintKey) && !string.IsNullOrWhiteSpace(sprintKey))
+        {
+            run.Send(new(InputKind.Tap, sprintKey, 60));
+            _lastSprintAt = now;
+        }
         var prediction = Geometry.Offset(p, direction, Math.Min(duration * _speed, p.DistanceTo(aim)));
         run.Update(run.Live with { Status = "nav.forward", Prediction = [p, prediction] });
         return DriveResult.Moving;

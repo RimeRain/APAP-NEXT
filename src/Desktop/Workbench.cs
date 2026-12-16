@@ -199,7 +199,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             try
             {
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
-                                  levelFlight: routes[job.RouteId].Flight)
+                                  levelFlight: routes[job.RouteId].Flight,
+                                  onTurnSensitivityLearned: PersistTurnSensitivity)
                               : new Rewards(session, job.Category);
             }
             catch { session.Dispose(); throw; }
@@ -240,6 +241,25 @@ internal sealed partial class Workbench : IAsyncDisposable
         _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
         _log.Add("settings.saved");
         return next;
+    }
+
+    private void PersistTurnSensitivity(double learned)
+    {
+        double rounded = Math.Round(Math.Clamp(learned, 0.1, 100.0), 2);
+        lock (_control)
+        {
+            if (_closed || Math.Abs(rounded - _settings.TurnPixelsPerDegree) < 0.25) return;
+            var next = _settings with { TurnPixelsPerDegree = rounded };
+            try
+            {
+                JsonFile.Save(_settingsFile, next);
+                _settings = next;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // Best-effort off-hot-path persistence on patrol disposal.
+            }
+        }
     }
 
     public async ValueTask DisposeAsync()

@@ -73,6 +73,7 @@ export type Settings = {
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
+  enableSprint: boolean
 }
 export type Job = {
   plugin: 'patrol' | 'rewards'

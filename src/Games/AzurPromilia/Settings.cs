@@ -8,7 +8,7 @@ public sealed record Settings(
     string CatalogUrl = "", double TurnPixelsPerDegree = 3.2, double MiniPixelsPerMeter = 1 / Vision.MiniSearch.DefaultScale,
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
-    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50)
+    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50, bool EnableSprint = false)
 {
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
@@ -16,7 +16,7 @@ public sealed record Settings(
         {
             ["forward"] = "W", ["backward"] = "S", ["left"] = "A", ["right"] = "D",
             ["interact"] = "F", ["map"] = "M", ["menu"] = "Escape", ["rewards"] = "F5", ["jump"] = "Space",
-            ["descend"] = "Ctrl"
+            ["descend"] = "Ctrl", ["sprint"] = "Shift"
         });
 
     public Settings Normalize()

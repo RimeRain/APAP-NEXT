@@ -442,5 +442,21 @@ internal static partial class Program
             "FindLandingHeading resolves default yaw by TP landing point");
         Check(yawContract.FindLandingHeading(new WorldPoint(0, 0), new WorldPoint(0, 0)) is null,
             "FindLandingHeading returns null for distant non-TP positions");
+
+        // Airborne pathfinding in Find() (used by Movement.NewPath) must bypass 2D ground NavMask barriers
+        var airFindCells = new byte[100 * 100];
+        Array.Fill(airFindCells, (byte)NavCellKind.Road);
+        for (int r = 0; r < 100; r++)
+            for (int c = 45; c <= 55; c++)
+                airFindCells[r * 100 + c] = (byte)NavCellKind.Unwalkable;
+        var airFindMeta = new NavMaskMeta("sprout_valley", 100, 100, 1.0, -50.0, -50.0, 1.0, 0.0, 0.0, NavMask.ComputeSha256(airFindCells));
+        Check(NavMask.TryCreate(airFindMeta, airFindCells, out var airFindMask, out _) && airFindMask != null,
+            "airborne Find test NavMask creates cleanly");
+        var airFindPlanner = new GroundPlanner(navAtlas, flightRoute, airFindMask);
+        Check(airFindPlanner.Find(new(20, 50), new(80, 50), airborne: false).Length == 0,
+            "GroundPlanner ground Find respects impassable NavMask barrier");
+        var airDirectPath = airFindPlanner.Find(new(20, 50), new(80, 50), airborne: true);
+        Check(airDirectPath.Length == 2 && airDirectPath[0] == new WorldPoint(20, 50) && airDirectPath[1] == new WorldPoint(80, 50),
+            "GroundPlanner airborne Find flies directly over ground NavMask barriers");
     }
 }

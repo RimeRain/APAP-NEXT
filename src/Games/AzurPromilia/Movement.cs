@@ -86,10 +86,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         _pulseUntil = 0;
     }
 
-    private void NewPath(WorldPoint p, WorldPoint target, RunContext run, CancellationToken token,
+    private void NewPath(WorldPoint p, WorldPoint target, bool airborne, RunContext run, CancellationToken token,
         WorldPoint? obstacle = null)
     {
-        var line = planner.Find(p, target, token, obstacle);
+        var line = planner.Find(p, target, token, obstacle, airborne);
         _path = line.Length > 1 ? new PathCursor(line) : null;
         _replanAt = run.NowMs;
         run.Update(run.Live with { Rejoin = line, Prediction = null });
@@ -141,13 +141,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
             return DriveResult.Arrived;
         }
         if (now < _recoveryUntil) return DriveResult.Moving;
-        if (_path == null) NewPath(p, goal, run, token);
+        bool airborne = target.Travel == Travel.Air;
+        if (_path == null) NewPath(p, goal, airborne, run, token);
         if (_path == null) return DriveResult.NoPath;
         double look = Math.Clamp(_speed * 1.7, 4, 22);
         var aim = _path.Aim(p, look, delta);
         if (!planner.Clear(p, aim) || (_path.Deviation > Math.Max(4, look * .6) && now - _replanAt > 450))
         {
-            NewPath(p, goal, run, token);
+            NewPath(p, goal, airborne, run, token);
             if (_path == null) return DriveResult.NoPath;
             aim = _path.Path[1];
             run.Status("nav.rejoin");
@@ -292,7 +293,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner)
         if (_recovery == 2)
         {
             var obstruction = Geometry.Offset(p, Geometry.Bearing(p, aim), 2.6);
-            NewPath(p, goal, run, token, obstruction);
+            NewPath(p, goal, flying, run, token, obstruction);
             if (_path != null) return DriveResult.Moving;
         }
         return _recovery <= 3 ? DriveResult.Reanchor : DriveResult.Blocked;

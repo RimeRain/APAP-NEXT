@@ -130,11 +130,12 @@ public sealed class GroundPlanner
 
     // A temporary obstacle is local to the current target. It never changes stored geometry.
     public WorldPoint[] Find(WorldPoint start, WorldPoint goal, CancellationToken token = default,
-        WorldPoint? obstruction = null)
+        WorldPoint? obstruction = null, bool airborne = false)
     {
         token.ThrowIfCancellationRequested();
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
-        if (_navMask != null && (!_navMask.IsWalkable(start, _atlas) || !_navMask.IsWalkable(goal, _atlas))) return [];
+        if (airborne && obstruction == null) return Clear(start, goal) ? [start, goal] : [];
+        if (!airborne && _navMask != null && (!_navMask.IsWalkable(start, _atlas) || !_navMask.IsWalkable(goal, _atlas))) return [];
         foreach (var fence in _fences)
             if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];
 
@@ -142,11 +143,11 @@ public sealed class GroundPlanner
         {
             if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
             if (_walls?.Touches(p, q) == true) return false;
-            return _navMask == null || _navMask.SegmentWalkable(p, q, _atlas);
+            return airborne || _navMask == null || _navMask.SegmentWalkable(p, q, _atlas);
         }
 
         double distance = start.DistanceTo(goal);
-        if ((_roads == null && _navMask == null || distance < 5) && Traversable(start, goal)) return [start, goal];
+        if ((_roads == null && (airborne || _navMask == null) || distance < 5) && Traversable(start, goal)) return [start, goal];
 
         double width = _atlas.Width * _atlas.MetersPerPixel;
         double height = _atlas.Height * _atlas.MetersPerPixel;

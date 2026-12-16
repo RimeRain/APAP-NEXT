@@ -17,6 +17,7 @@ public sealed record AppConfig(
     string ClientLocale = "zh-CN",
     string UiLocale = "zh-CN",
     string ActiveWorkshopPackId = "builtin.sprout-valley",
+    double YawPixelsPerDegree = 0.0,
     List<TaskQueueItem>? TaskQueue = null,
     Dictionary<string, Dictionary<string, string>>? PluginSettings = null);
 

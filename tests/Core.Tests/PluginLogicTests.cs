@@ -20,14 +20,30 @@ public sealed class PluginLogicTests
         Assert.Equal(AzurScreens.World, navIntent.TargetScreen);
         Assert.False(offWorld.MadeProgress);
 
-        // At first waypoint -> advances index with verified progress
+        // First World tick -> triggers TakeoffAscend
         var wp0 = SproutValleyPatrolPlugin.DefaultSproutValleyRoute[0];
-        var atWp = plugin.EvaluateStep(
+        var takeoffRes = plugin.EvaluateStep(
             new PluginTickContext(null, AzurScreens.World, PlayerX: wp0.X, PlayerY: wp0.Y),
-            out var reachIntent);
-        Assert.True(atWp.MadeProgress);
-        Assert.Equal("WaypointReached", reachIntent.Kind);
+            out var takeoffIntent);
+        Assert.True(takeoffRes.MadeProgress);
+        Assert.Equal("TakeoffAscend", takeoffIntent.Kind);
+
+        // After takeoff at start wp0 -> immediately steers toward wp1
+        var steerRes = plugin.EvaluateStep(
+            new PluginTickContext(null, AzurScreens.World, PlayerX: wp0.X, PlayerY: wp0.Y),
+            out var steerIntent);
+        Assert.True(steerRes.MadeProgress);
+        Assert.Equal("SteerMove", steerIntent.Kind);
         Assert.Equal(1, plugin.CurrentWaypointIndex);
+
+        // Arriving at wp1 -> emits WaypointReached and advances to wp2
+        var wp1 = SproutValleyPatrolPlugin.DefaultSproutValleyRoute[1];
+        var atWp1 = plugin.EvaluateStep(
+            new PluginTickContext(null, AzurScreens.World, PlayerX: wp1.X, PlayerY: wp1.Y),
+            out var reachIntent);
+        Assert.True(atWp1.MadeProgress);
+        Assert.Equal("WaypointReached", reachIntent.Kind);
+        Assert.Equal(2, plugin.CurrentWaypointIndex);
     }
 
     [Fact]

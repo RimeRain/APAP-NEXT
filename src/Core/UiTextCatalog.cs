@@ -66,6 +66,9 @@ public sealed class UiTextCatalog
         var cat = new UiTextCatalog();
         cat.Set(DefaultLocale, "plugin.patrol.name", "芽芽谷地面巡航");
         cat.Set(DefaultLocale, "plugin.patrol.desc", "基于小地图转向与页面导航的芽芽谷循环巡航");
+        cat.Set(DefaultLocale, "plugin.patrol.cfg.arrival_radius", "到达判定半径");
+        cat.Set(DefaultLocale, "plugin.patrol.cfg.max_laps", "最大循环圈数 (0=无限)");
+        cat.Set(DefaultLocale, "plugin.patrol.cfg.enable_sprint", "启用 Shift 冲刺");
         cat.Set(DefaultLocale, "plugin.daily.name", "日常与邮件领取");
         cat.Set(DefaultLocale, "plugin.daily.desc", "通过页面导航与排他文本匹配领取邮件及每日奖励");
         cat.Set(DefaultLocale, "status.daily.complete", "日常目标已全部领取");

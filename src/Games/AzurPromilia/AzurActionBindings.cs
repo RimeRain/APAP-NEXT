@@ -7,9 +7,16 @@ public sealed record GameActionSpec(ushort? VirtualKey = null, double? ClickNx =
 public static class AzurActionBindings
 {
     public const ushort KeyEscape = 0x1B;
+    public const ushort KeySpace = 0x20;
+    public const ushort KeyShift = 0x10;
+    public const ushort KeyCtrl = 0x11;
     public const ushort KeyW = 0x57;
+    public const ushort KeyA = 0x41;
+    public const ushort KeyS = 0x53;
+    public const ushort KeyD = 0x44;
     public const ushort KeyM = 0x4D;
     public const ushort KeyF = 0x46;
+    public const ushort KeyT = 0x54;
 
     private static readonly Dictionary<string, GameActionSpec> TransitionActions = new()
     {

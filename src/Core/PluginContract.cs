@@ -32,7 +32,9 @@ public sealed record PluginActionIntent(
     string? TransitionId = null,
     double? TurnDeltaRad = null,
     bool MoveForward = false,
-    string? Note = null);
+    string? Note = null,
+    bool Sprint = false,
+    double VerticalDeltaSec = 0.0);
 
 public interface IPluginTask
 {

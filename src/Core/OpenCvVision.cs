@@ -35,26 +35,49 @@ public static class OpenCvVision
         var y0 = Math.Clamp(roi.Y, 0, frame.Height);
         var w = Math.Clamp(roi.Width, 0, frame.Width - x0);
         var h = Math.Clamp(roi.Height, 0, frame.Height - y0);
-        if (w < template.Width || h < template.Height)
-            return new TemplateMatchResult(false, 0.0, new PixelPoint(0, 0), new PixelRect(0, 0, 0, 0));
 
         using var fullMat = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.BgraBuffer);
         using var roiMat = new Mat(fullMat, new Rect(x0, y0, w, h));
         using var tplMat = Mat.FromPixelData(template.Height, template.Width, MatType.CV_8UC4, template.BgraPixels);
         using var roiBgr = new Mat();
-        using var tplBgr = new Mat();
+        using var tplRawBgr = new Mat();
         Cv2.CvtColor(roiMat, roiBgr, ColorConversionCodes.BGRA2BGR);
-        Cv2.CvtColor(tplMat, tplBgr, ColorConversionCodes.BGRA2BGR);
+        Cv2.CvtColor(tplMat, tplRawBgr, ColorConversionCodes.BGRA2BGR);
 
-        using var result = new Mat();
-        Cv2.MatchTemplate(roiBgr, tplBgr, result, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(result, out _, out var maxVal, out _, out var maxLoc);
+        Mat tplBgr = tplRawBgr;
+        Mat? scaledTpl = null;
+        if (frame.Height >= 360 && Math.Abs(frame.Height - 1080) > 12)
+        {
+            var scale = frame.Height / 1080.0;
+            var sw = Math.Max(4, (int)Math.Round(template.Width * scale));
+            var sh = Math.Max(4, (int)Math.Round(template.Height * scale));
+            if (sw != template.Width || sh != template.Height)
+            {
+                scaledTpl = new Mat();
+                Cv2.Resize(tplRawBgr, scaledTpl, new Size(sw, sh), 0, 0, scale < 1.0 ? InterpolationFlags.Area : InterpolationFlags.Linear);
+                tplBgr = scaledTpl;
+            }
+        }
 
-        var bx = x0 + maxLoc.X;
-        var by = y0 + maxLoc.Y;
-        var bounds = new PixelRect(bx, by, template.Width, template.Height);
-        var center = new PixelPoint(bx + template.Width / 2, by + template.Height / 2);
-        return new TemplateMatchResult(maxVal >= threshold, maxVal, center, bounds);
+        try
+        {
+            if (w < tplBgr.Width || h < tplBgr.Height)
+                return new TemplateMatchResult(false, 0.0, new PixelPoint(0, 0), new PixelRect(0, 0, 0, 0));
+
+            using var result = new Mat();
+            Cv2.MatchTemplate(roiBgr, tplBgr, result, TemplateMatchModes.CCoeffNormed);
+            Cv2.MinMaxLoc(result, out _, out var maxVal, out _, out var maxLoc);
+
+            var bx = x0 + maxLoc.X;
+            var by = y0 + maxLoc.Y;
+            var bounds = new PixelRect(bx, by, tplBgr.Width, tplBgr.Height);
+            var center = new PixelPoint(bx + tplBgr.Width / 2, by + tplBgr.Height / 2);
+            return new TemplateMatchResult(maxVal >= threshold, maxVal, center, bounds);
+        }
+        finally
+        {
+            scaledTpl?.Dispose();
+        }
     }
 
     public static AmbiguousTemplateMatch MatchTemplateWithAmbiguityCheck(
@@ -169,6 +192,10 @@ public static class OpenCvVision
         var mapX = a * cx + b * cy + tx;
         var mapY = c * cx + d * cy + ty;
         var scale = double.Hypot(a, c);
+        var rotRad = Math.Abs(Math.Atan2(c, a));
+        if (!double.IsFinite(scale) || scale < 0.80 || scale > 1.25 || rotRad > 0.25 ||
+            mapX < 0 || mapX >= mapWidth || mapY < 0 || mapY >= mapHeight)
+            return new MapRegistrationResult(false, 0, 0, scale, inliers);
         return new MapRegistrationResult(true, mapX, mapY, scale, inliers);
     }
 }

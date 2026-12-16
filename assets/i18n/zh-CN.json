@@ -1,6 +1,6 @@
 {
-  "plugin.patrol.name": "芽芽谷地面巡航",
-  "plugin.patrol.desc": "基于小地图转向与页面导航的芽芽谷循环巡航",
+  "plugin.patrol.name": "新芽山谷地面巡航",
+  "plugin.patrol.desc": "基于小地图转向与页面导航的新芽山谷循环巡航",
   "plugin.patrol.cfg.arrival_radius": "路点到达半径 (米)",
   "plugin.patrol.cfg.max_laps": "最大循环圈数 (0为不限)",
   "plugin.daily.name": "日常与邮件领取",

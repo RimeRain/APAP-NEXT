@@ -1,6 +1,7 @@
-﻿{
+{
   "templates": [
-    { "id": "esc_menu_close_x", "file": "esc_menu_close_x.png", "threshold": 0.85, "screen": "MainMenu" },
+    { "id": "world_esc_icon_core", "file": "world_esc_icon_core.png", "roi": [0.015, 0.020, 0.025, 0.042], "threshold": 0.78, "screen": "World" },
+    { "id": "esc_menu_close_x", "file": "esc_menu_close_x.png", "roi": [0.85, 0.0, 0.15, 0.16], "threshold": 0.85, "screen": "MainMenu" },
     { "id": "char_button", "file": "char_button-1.png", "threshold": 0.85, "screen": "World" },
     { "id": "f_break_1080p", "file": "f_break_1080p.png", "threshold": 0.82, "screen": "World" },
     { "id": "lockon_star", "file": "lockon_star_tpl.png", "threshold": 0.80, "screen": "World" }

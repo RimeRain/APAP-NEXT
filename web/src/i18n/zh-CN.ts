@@ -77,7 +77,7 @@ export const zhCN = {
     colActions: '操作',
     overrideEnabled: '已启用本地覆盖副本',
     readOnlyBaseline: '只读基线',
-    builtinPackName: '芽芽谷基础巡航包',
+    builtinPackName: '新芽山谷基础巡航包',
     createOverride: '创建本地覆盖',
     revertOverride: '还原基线',
     activatePack: '启用路线',

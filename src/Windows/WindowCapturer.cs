@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -6,17 +6,18 @@ using ApapNext.Core;
 
 namespace ApapNext.Windows;
 
-public enum CaptureBackend { DxgiDuplication, PrintWindow, BitBlt }
+public enum CaptureBackend { Wgc, DxgiDuplication, PrintWindow, BitBlt }
 
 public sealed class WindowCapturer : IDisposable
 {
     private readonly WindowTarget _target;
     private readonly FrameSlot _slot;
+    private readonly WgcCapturer _wgc = new();
     private readonly DxgiDuplicator _dxgi = new();
     private CancellationTokenSource? _cts;
     private Thread? _thread;
 
-    public CaptureBackend ActiveBackend { get; private set; } = CaptureBackend.PrintWindow;
+    public CaptureBackend ActiveBackend { get; private set; } = CaptureBackend.Wgc;
 
     public WindowCapturer(WindowTarget target, FrameSlot slot)
     {
@@ -29,7 +30,17 @@ public sealed class WindowCapturer : IDisposable
         if (!_target.TryAttach() || !_target.TryGetClientScreenRect(out var rect))
             return false;
 
-        // Primary fast path: DXGI Desktop Duplication when target window is foreground/visible
+        // Primary path: Windows Graphics Capture (works for foreground and occluded windows)
+        if (_wgc.TryCapture(_target.Handle, rect.Width, rect.Height, out var wgcBuf, out var wgcW, out var wgcH) && wgcBuf is not null)
+        {
+            ActiveBackend = CaptureBackend.Wgc;
+            _slot.Publish(wgcW, wgcH, wgcBuf, Stopwatch.GetTimestamp());
+            return true;
+        }
+        if (ActiveBackend == CaptureBackend.Wgc && _slot.Latest is not null)
+            return true;
+
+        // Secondary fast path: DXGI Desktop Duplication when foreground
         if (_target.IsForeground)
         {
             if (_dxgi.TryCaptureClient(rect, out var dxgiBuf, out var cursorOnlyNoChange))
@@ -43,7 +54,6 @@ public sealed class WindowCapturer : IDisposable
             }
             else if (cursorOnlyNoChange && _slot.Latest is not null)
             {
-                // Cursor-only change or wait timeout with valid cached frame: keep latest frame intact
                 ActiveBackend = CaptureBackend.DxgiDuplication;
                 return true;
             }
@@ -143,6 +153,7 @@ public sealed class WindowCapturer : IDisposable
     public void Dispose()
     {
         StopLoop();
+        _wgc.Dispose();
         _dxgi.Dispose();
     }
 }

@@ -11,7 +11,13 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
     private readonly ScreenGraph _graph;
     private readonly double _arrivalRadius;
     private readonly int _maxLaps;
+    private readonly bool _enableSprint;
     private RouteTracker _tracker;
+    private bool _takeoffDone;
+    private double _lastProgressX;
+    private double _lastProgressY;
+    private long _lastProgressMs;
+    private bool _hasProgressAnchor;
 
     public int CurrentWaypointIndex => _tracker.CurrentGoalIndex;
     public int CompletedLaps { get; private set; }
@@ -28,16 +34,18 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
 
     public SproutValleyPatrolPlugin(
         IReadOnlyList<Waypoint>? route = null,
-        double arrivalRadius = 3.0,
+        double arrivalRadius = 12.0,
         int maxLaps = 0,
-        UiTextCatalog? texts = null)
+        UiTextCatalog? texts = null,
+        bool enableSprint = false)
     {
         _route = route ?? DefaultSproutValleyRoute;
-        _arrivalRadius = Math.Clamp(arrivalRadius, 0.5, 30.0);
+        _arrivalRadius = Math.Clamp(arrivalRadius, 0.5, 40.0);
         _maxLaps = Math.Max(0, maxLaps);
+        _enableSprint = enableSprint;
         _graph = AzurScreens.BuildDefaultGraph();
         _tracker = new RouteTracker(_route);
-        Validation = RouteValidator.Validate(_route);
+        Validation = RouteValidator.Validate(_route, maxSegmentDistance: 2500.0);
 
         var ui = texts ?? UiTextCatalog.Shared;
         Metadata = new PluginMetadata(
@@ -49,7 +57,8 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
             ConfigSchema: new[]
             {
                 new PluginConfigField("arrivalRadius", ui.Get("plugin.patrol.cfg.arrival_radius"), "number", "3.0"),
-                new PluginConfigField("maxLaps", ui.Get("plugin.patrol.cfg.max_laps"), "number", "0")
+                new PluginConfigField("maxLaps", ui.Get("plugin.patrol.cfg.max_laps"), "number", "0"),
+                new PluginConfigField("enableSprint", ui.Get("plugin.patrol.cfg.enable_sprint"), "boolean", "false")
             });
     }
 
@@ -57,6 +66,8 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
     {
         _tracker = new RouteTracker(_route);
         CompletedLaps = 0;
+        _takeoffDone = false;
+        _hasProgressAnchor = false;
         _graph.ResetAllFailures();
     }
 
@@ -83,15 +94,17 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
                 intent = new PluginActionIntent("NavigateScreen", TargetScreen: step.ToScreen, TransitionId: step.Id);
                 return new TaskStepResult(MadeProgress: false, StuckKey: $"patrol_return_world:{context.CurrentScreen}");
             }
-            intent = new PluginActionIntent("SoftDismiss", Note: UiTextCatalog.Shared.Get("status.patrol.unknown_screen"));
-            return new TaskStepResult(MadeProgress: false, StuckKey: $"patrol_unknown_screen:{context.CurrentScreen}");
+            intent = new PluginActionIntent("WaitScreen", Note: UiTextCatalog.Shared.Get("status.patrol.unknown_screen"));
+            return new TaskStepResult(MadeProgress: false);
         }
 
-        if (double.Hypot(_route[0].X - context.PlayerX, _route[0].Y - context.PlayerY) <= _arrivalRadius && _tracker.CurrentGoalIndex == 1 && CompletedLaps == 0)
+        if (!_takeoffDone)
         {
-            intent = new PluginActionIntent("WaypointReached", Note: "wp_0");
+            _takeoffDone = true;
+            intent = new PluginActionIntent("TakeoffAscend", Note: "takeoff+ascend 2.14s");
             return new TaskStepResult(MadeProgress: true);
         }
+
         var prevGoal = _tracker.CurrentGoalIndex;
         var proj = _tracker.Project(context.PlayerX, context.PlayerY, _arrivalRadius);
         if (proj.ReachedCurrentGoal)
@@ -112,7 +125,10 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
         }
 
         var target = _route[_tracker.CurrentGoalIndex];
-        var steer = MinimapSteering.Compute(context.PlayerX, context.PlayerY, context.PlayerHeadingRad, target.X, target.Y, _arrivalRadius);
+        var legStart = _tracker.CurrentGoalIndex > 0 ? _route[_tracker.CurrentGoalIndex - 1] : target;
+        var steer = MinimapSteering.ComputeAlongLeg(
+            context.PlayerX, context.PlayerY, context.PlayerHeadingRad,
+            legStart.X, legStart.Y, target.X, target.Y, _arrivalRadius);
         if (steer.Arrived)
         {
             _tracker.MarkActionCompleted(_tracker.CurrentGoalIndex);
@@ -120,7 +136,24 @@ public sealed class SproutValleyPatrolPlugin : IPluginTask
             return new TaskStepResult(MadeProgress: true);
         }
 
-        intent = new PluginActionIntent("SteerMove", TurnDeltaRad: steer.TurnDeltaRad, MoveForward: steer.MoveForward, Note: $"wp_{_tracker.CurrentGoalIndex} dist={steer.Distance:F1}m");
-        return new TaskStepResult(MadeProgress: _tracker.CurrentGoalIndex != prevGoal || proj.CrossTrackError < 15.0, StuckKey: $"patrol_wp_{_tracker.CurrentGoalIndex}");
+        var sprint = _enableSprint && steer.MoveForward && steer.Distance > 15.0 && Math.Abs(steer.TurnDeltaRad) < 0.25;
+        intent = new PluginActionIntent("SteerMove", TurnDeltaRad: steer.TurnDeltaRad, MoveForward: steer.MoveForward, Note: $"wp_{_tracker.CurrentGoalIndex} dist={steer.Distance:F1}m", Sprint: sprint);
+
+        var nowMs = Environment.TickCount64;
+        if (!_hasProgressAnchor || _tracker.CurrentGoalIndex != prevGoal ||
+            double.Hypot(context.PlayerX - _lastProgressX, context.PlayerY - _lastProgressY) >= 2.0)
+        {
+            _lastProgressX = context.PlayerX;
+            _lastProgressY = context.PlayerY;
+            _lastProgressMs = nowMs;
+            _hasProgressAnchor = true;
+            return new TaskStepResult(MadeProgress: true);
+        }
+
+        // Only escalate to recovery if position has genuinely stalled for 4+ seconds.
+        if (nowMs - _lastProgressMs < 4000)
+            return new TaskStepResult(MadeProgress: true);
+
+        return new TaskStepResult(MadeProgress: false, StuckKey: $"patrol_wp_{_tracker.CurrentGoalIndex}");
     }
 }

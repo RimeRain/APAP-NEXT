@@ -10,9 +10,13 @@ public static class SproutValleyMapProjection
     public const double XMin = -1100.0;
     public const double ZMin = -1100.0;
     public const double BigMapPxPerMeter = 3.900952;
-    public const double BigMapWorldOffsetX = 11.0;
-    public const double BigMapWorldOffsetZ = -44.0;
+    public const double BigMapWorldOffsetX = 0.0;
+    public const double BigMapWorldOffsetZ = 0.0;
     public const double BigMapSizePx = 8192.0;
+
+    public static bool IsInGridBounds(double worldX, double worldZ) =>
+        worldX >= XMin && worldX < XMin + GridWidth * CellMeters &&
+        worldZ >= ZMin && worldZ < ZMin + GridHeight * CellMeters;
 
     public static GridCell WorldToGrid(double worldX, double worldZ)
     {

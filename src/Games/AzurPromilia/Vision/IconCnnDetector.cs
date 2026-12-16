@@ -89,18 +89,30 @@ internal sealed class IconCnnDetector : IDisposable
             "APAP-Next", "data", "models");
         dirs.Add(localModels);
 
+        bool preferInt8 = string.Equals(
+            Environment.GetEnvironmentVariable("APAP_ICON_PRECISION"),
+            "int8", StringComparison.OrdinalIgnoreCase);
+
+        static string? PickModel(string dir, string stem, bool int8First)
+        {
+            string first = Path.Combine(dir, int8First ? $"{stem}_int8.onnx" : $"{stem}.onnx");
+            if (File.Exists(first)) return first;
+            string second = Path.Combine(dir, int8First ? $"{stem}.onnx" : $"{stem}_int8.onnx");
+            return File.Exists(second) ? second : null;
+        }
+
         foreach (string dir in dirs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            string miniPath = Path.Combine(dir, "special_kibo_cnn.onnx");
-            if (!File.Exists(miniPath)) continue;
-            string worldPath = Path.Combine(dir, "world_buoy_cnn.onnx");
+            string? miniPath = PickModel(dir, "special_kibo_cnn", preferInt8);
+            if (miniPath == null) continue;
+            string? worldPath = PickModel(dir, "world_buoy_cnn", preferInt8);
             Classifier? mini = null;
             Classifier? world = null;
             try
             {
                 mini = new Classifier(miniPath);
                 if (mini.IsWorld) { mini.Dispose(); continue; }
-                if (File.Exists(worldPath))
+                if (worldPath != null)
                 {
                     var w = new Classifier(worldPath);
                     if (w.IsWorld) world = w;

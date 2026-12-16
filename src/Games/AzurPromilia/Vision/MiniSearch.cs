@@ -125,12 +125,14 @@ internal sealed class MiniSearch : IDisposable
 
         token.ThrowIfCancellationRequested();
 
-        // Tier 2: SIFT annular translation voting.
-        bool forceGlobal = prior == null || wide || _missStreak >= 1;
-        WorldPoint? siftPrior = forceGlobal ? null : prior;
-        double siftRadiusM = outOfRadius ? 280.0 : 110.0;
-        var tier2 = TrySiftVote(gray, siftPrior, siftRadiusM, token);
-        if (tier2 == null && siftPrior != null && outOfRadius)
+        // Tier 2: SIFT annular translation voting (search around prior first even when wide/recovering; only go global if local misses or no prior).
+        MiniFix? tier2 = null;
+        if (prior is { } p2)
+        {
+            double siftRadiusM = (wide || outOfRadius || _missStreak >= 1) ? 280.0 : 110.0;
+            tier2 = TrySiftVote(gray, p2, siftRadiusM, token);
+        }
+        if (tier2 == null)
             tier2 = TrySiftVote(gray, null, 0, token);
         if (tier2 != null)
         {
@@ -431,7 +433,9 @@ internal sealed class MiniSearch : IDisposable
         Cv2.Dft(prod, inv, DftFlags.Inverse | DftFlags.RealOutput | DftFlags.Scale);
 
         double kNorm = Cv2.Norm(weightedKernel, NormTypes.L2);
-        double fNorm = Math.Sqrt(Cv2.Norm(fieldF, NormTypes.L2SQR) / Math.Max(1.0, (double)fieldF.Total()) * weightedKernel.Total());
+        Cv2.MeanStdDev(fieldF, out _, out var fStd);
+        int activePixels = Cv2.CountNonZero(weightedKernel);
+        double fNorm = fStd.Val0 * Math.Sqrt(Math.Max(1, activePixels));
         double denom = Math.Max(1e-3, kNorm * fNorm);
         var cropped = new Mat(inv, new Rect(0, 0, outW, outH)).Clone();
         cropped *= (1.0 / denom);

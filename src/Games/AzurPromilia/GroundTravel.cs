@@ -120,7 +120,7 @@ public sealed class GroundTravel
             run.Status("nav.interacted");
             return Arrival.Confirmed;
         }
-        if (scene.Page != "ap.world" && _wasControlling)
+        if (scene.Page != "ap.world" && _wasControlling && !_position.InMap)
         {
             _movement.Halt(run, false);
             Reobserve();

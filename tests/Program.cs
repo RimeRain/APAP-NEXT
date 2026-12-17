@@ -19,6 +19,16 @@ internal static partial class Program
     public static void Main()
     {
         TextAndPacks();
+        var sequence = new Workflow("plan", "test", "08:15", [
+            new(2, 10, [new("a", 2, 2, 3, true, 0, false), new("b", 0, 1, 2, false, 10, false)]),
+            new(1, 0, [new("c", 1, 1, 0, false, 0, false)])], 30);
+        Check(sequence.Validate(3) == 8, "count repeated steps plus shutdown");
+        Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");
+        Check(sequence.Passes().Select(p => p.Gap).SequenceEqual([3, 3, 12, 3, 3, 2, 0]), "gap between passes");
+        Check(sequence.NextStart(new(2026, 12, 31, 10, 0, 0)) == new DateTime(2027, 1, 1, 8, 15, 0), "schedule tomorrow");
+        Check(sequence.NextStart(new(2026, 12, 31, 8, 0, 0)) == new DateTime(2026, 12, 31, 8, 15, 0), "schedule today");
+        try { sequence.Validate(2); Check(false, "reject short queue"); }
+        catch (DataError error) { Check(error.Key == "error.queue", "reject short queue"); }
         Check(HomeSchedule.WaitForNest("ap.unknown", null, false, false), "wait through nest opening frame");
         Check(HomeSchedule.WaitForNest("ap.buildings", null, true, false), "do not interrupt nest loading");
         Check(!HomeSchedule.WaitForNest("ap.hatch", null, false, false), "resume when nest settles");

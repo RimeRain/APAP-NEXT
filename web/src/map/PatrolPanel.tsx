@@ -84,7 +84,7 @@ function Card({ row, index, visible, showing, live, flat }: {
           {t(row.previewOnly ? 'patrol.preview' : 'patrol.manual')}
         </small>}
         <div className="route-tools">
-          <IconButton icon={FolderInput} label={t('task.queue')} disabled={row.previewOnly || !validNumber(patrol.rounds, limits)}
+          <IconButton icon={FolderInput} label={t('wf.append')} disabled={row.previewOnly || !validNumber(patrol.rounds, limits)}
             onClick={() => enqueue(patrol.jobs([row]))} />
           <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
             onClick={() => visibility(row.id)} />
@@ -126,7 +126,7 @@ function GroupHeader({ name, rows, selected, folded, disabled, onFold }: {
 }
 
 export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; preview: Preview; routeId: string }) {
-  const { home, patrol, start, starting, today, selectMap, switchingMap, selected, edit, go, queue, enqueue } = useWorkspace()
+  const { home, patrol, start, starting, today, selectMap, switchingMap, selected, edit, go, enqueue } = useWorkspace()
   const { checked, toggle, rounds, setRounds, resume, setResume, query, search } = patrol
   const [group, setGroup] = useState('')
   const [checkedOnly, filterChecked] = useState(false)
@@ -245,7 +245,7 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
         {!!outside.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.deselectOther')}
           onClick={() => toggle(outside, false)}>{t('patrol.other', { n: outside.length })}<X size={12}/></button>}
         <button type="button" disabled={!checked.length || locked} onClick={() => toggle([...ids], false)}>{t('patrol.clear')}</button>
-        <button className="link" onClick={() => go('queue')}><ListOrdered size={14}/>{t('patrol.queue')} {queue.length}</button>
+        <button className="link" onClick={() => go('workflow')}><ListOrdered size={14}/>{t('nav.workflow')}</button>
       </div>
       <div className="job-buttons h-stack">
         <button className="button primary fill" disabled={disabled} onClick={() => run(() => start(patrol.jobs()))}>
@@ -254,7 +254,7 @@ export function PatrolPanel({ atlas, preview, routeId }: { atlas?: Atlas; previe
         <button className="button" title={t('patrol.retryInfo')} disabled={disabled || !today.ready || !pending.length}
           onClick={() => run(() => start(patrol.jobs(pending)))}>{t('common.retry')} {pending.length}</button>
         <button className="button" disabled={!checked.length || starting || !validNumber(rounds, limits)}
-          onClick={() => { enqueue(patrol.jobs()); go('queue') }}>{t('task.queue')}</button>
+          onClick={() => { if (enqueue(patrol.jobs())) go('workflow') }}>{t('wf.append')}</button>
       </div>
     </div>
   </aside>

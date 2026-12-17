@@ -26,7 +26,7 @@ public sealed record ProgressView(
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
-    int Round, int Rounds, Job[] Queue, ProgressView Live, WorldPoint[] Measured);
+    int Round, int Rounds, Job[] Queue, ProgressView Live, WorldPoint[] Measured, FlowProgress? Workflow);
 
 public sealed class RunContext
 {
@@ -108,7 +108,7 @@ public sealed class RunContext
     internal WorldPoint[] Track() { lock (_gate) return _track.ToArray(); }
 }
 
-public sealed class Engine : IAsyncDisposable
+public sealed partial class Engine : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly Func<Frame?> _acquire;
@@ -146,15 +146,16 @@ public sealed class Engine : IAsyncDisposable
 
     public bool UsesRoute(string id)
     {
-        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_index).Any(j => j.RouteId == id);
+        lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_flow == null ? _index : 0).Any(j => j.RouteId == id);
     }
 
     public RunView View()
     {
         lock (_gate)
         {
-            var job = _jobs.ElementAtOrDefault(_index);
-            var live = _run?.Live ?? new();
+            var job = _flow is { Phase.Length: > 0 } or { Step.Length: 0 } ? null : _jobs.ElementAtOrDefault(_index);
+            var live = job == null && _flow != null ? new ProgressView(_flow.Phase == "" ? "task.starting" : _flow.Phase) :
+                _run?.Live ?? new();
             if (_state != RunState.Running)
             {
                 string key = _state switch
@@ -162,21 +163,25 @@ public sealed class Engine : IAsyncDisposable
                     RunState.Paused => "task.paused",
                     RunState.Stopped => "task.stopped",
                     RunState.Failed => "task.failed",
+                    RunState.Done when _flow?.Skipped > 0 => "task.partial",
                     RunState.Done when live.Status != "task.partial" => "task.done",
                     _ => live.Status
                 };
                 live = live with { Status = key };
             }
-            return new(_run?.Id ?? 0, _state, job?.Plugin ?? "", job?.RouteId ?? "", _label, _count,
-                _round, job?.Rounds ?? 0, Active ? _jobs[(_index + 1)..] : [],
-                live, _run?.Track() ?? []);
+            return new(_run?.Id ?? 0, _state, job?.Plugin ?? (_flow == null ? "" : "wait"), job?.RouteId ?? "",
+                job == null ? "" : _label, job == null ? 0 : _count,
+                _round, job?.Rounds ?? 0, Active && _flow == null ? _jobs[(_index + 1)..] : [],
+                live, job == null ? [] : _run?.Track() ?? [], _flow);
         }
     }
 
     // Build and release activities off the UI thread. The next queue cannot overtake a retiring decision.
-    public void Start(Job[] jobs, Func<Job, IActivity> create)
+    public void Start(Job[] jobs, Func<Job, IActivity> create, Workflow? workflow = null, Action? shutdown = null)
     {
-        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
+        FlowProgress? progress = workflow == null ? null :
+            new(Guid.NewGuid(), workflow.Plan, workflow.Name, DateTimeOffset.Now, workflow.Validate(jobs.Length));
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
@@ -184,6 +189,7 @@ public sealed class Engine : IAsyncDisposable
             var previous = _worker;
             _jobs = jobs.Select(j => j with { Rounds = Math.Clamp(j.Rounds, 1, 999) }).ToArray();
             _index = 0;
+            _flow = progress;
             _round = 1;
             _label = "";
             _count = 0;
@@ -196,7 +202,11 @@ public sealed class Engine : IAsyncDisposable
             _worker = Task.Run(async () =>
             {
                 await previous.ConfigureAwait(false);
-                try { await ExecuteQueue(queue, life.Token, create).ConfigureAwait(false); }
+                try
+                {
+                    if (workflow == null) await ExecuteQueue(queue, life.Token, create);
+                    else await ExecuteWorkflow(workflow, queue, create, shutdown, progress!, life.Token);
+                }
                 catch (OperationCanceledException) when (life.IsCancellationRequested) { }
                 catch (Exception ex)
                 {
@@ -275,10 +285,11 @@ public sealed class Engine : IAsyncDisposable
         _log.Add(error is DataError e ? e.Key : "task.exception", error.GetType().Name);
     }
 
-    private async Task ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create)
+    private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
+        int first = 0, int? count = null)
     {
         bool partial = false, completed = false;
-        for (int index = 0; index < jobs.Length; index++)
+        for (int index = first; index < first + (count ?? jobs.Length); index++)
         {
             var job = jobs[index];
             int retry = 0;
@@ -351,6 +362,7 @@ public sealed class Engine : IAsyncDisposable
                     if (retry >= limit)
                     {
                         partial = true;
+                        if (count != null) return false;
                         if (limit > 0) _log.Add("task.exhausted", _label);
                         break;
                     }
@@ -360,16 +372,19 @@ public sealed class Engine : IAsyncDisposable
                     continue;
                 }
                 completed = true;
+                if (count != null && result == "task.partial") return false;
                 partial |= result == "task.partial";
                 retry = 0;
                 round++;
             }
         }
+        if (count != null) return true;
         lock (_gate)
         {
             lifetime.ThrowIfCancellationRequested();
             _state = completed ? RunState.Done : RunState.Failed;
             if (partial) _run?.Status("task.partial");
+            return completed;
         }
     }
 

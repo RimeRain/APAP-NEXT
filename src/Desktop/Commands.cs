@@ -60,7 +60,7 @@ internal sealed partial class Workbench
                 }
         }
 
-        if (file != null && command is "exportRoute" or "exportPack" or "exportPlaylist" or "diagnostics")
+        if (file != null && command is "exportRoute" or "exportPack" or "exportPlaylist" or "exportWorkflow" or "diagnostics")
         {
             string full = Path.GetFullPath(file);
             if (full.StartsWith(_root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
@@ -112,6 +112,12 @@ internal sealed partial class Workbench
                     return true;
                 case "importRoute":
                     return file == null ? null : _library.Save(JsonFile.Read<Route>(file), true);
+                case "exportWorkflow":
+                    if (file == null) return null;
+                    if (!string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase))
+                        throw new DataError("wf.badFile");
+                    JsonFile.Save(file, body);
+                    return file;
                 case "exportPlaylist":
                     if (file != null) _library.ExportPlaylist(Body<Job[]>(body.GetProperty("jobs")), file);
                     return file;
@@ -119,7 +125,9 @@ internal sealed partial class Workbench
                     if (file != null) _library.Export(Id(), file);
                     return file;
                 case "start":
-                    Start(Body<Job[]>(body.GetProperty("jobs")), intent);
+                    var workflow = body.TryGetProperty("workflow", out var flow) ? Body<Workflow>(flow) : null;
+                    if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
+                    Start(Body<Job[]>(body.GetProperty("jobs")), intent, workflow);
                     return Snapshot(false);
                 case "mark":
                     var position = Body<WorldPoint>(body.GetProperty("position"));

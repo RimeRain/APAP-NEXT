@@ -203,8 +203,18 @@ internal sealed partial class Shell
         }
     }
 
+    private static string ReadFileName(string? name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string((name ?? "").Where(c => !invalid.Contains(c)).Take(80).ToArray());
+    }
+
     private string? Dialog(string command, JsonElement body)
     {
+        if (command == "start" && body.TryGetProperty("workflow", out var flow) &&
+            flow.TryGetProperty("shutdown", out var seconds) && seconds.GetInt32() > 0)
+            return MessageBox.Show(this, T("wf.powerPrompt"), T("task.shutdown"), MessageBoxButton.YesNo,
+                MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes ? "confirmed" : null;
         if (command == "importPack" && body.GetProperty("folder").GetBoolean())
         {
             var picker = new OpenFolderDialog { Title = T("dialog.folder"), Multiselect = false };
@@ -214,6 +224,11 @@ internal sealed partial class Shell
         {
             "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
             "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "exportWorkflow" => new SaveFileDialog
+            {
+                Title = T("wf.export"), Filter = T("wf.filter"), DefaultExt = ".json",
+                FileName = "APAP-" + ReadFileName(body.GetProperty("plan").GetProperty("name").GetString()) + ".workflow.json"
+            },
             "importRoute" => new OpenFileDialog { Title = T("dialog.route"), Filter = T("filter.json") },
             "importPack" => new OpenFileDialog { Title = T("dialog.pack"), Filter = T("filter.zip") },
             "exportPack" or "exportRoute" or "exportPlaylist" => new SaveFileDialog

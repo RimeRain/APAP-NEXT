@@ -6,6 +6,15 @@ namespace Apap.Windows;
 /// <summary>One client binding, one replaceable BGRA slot and one independently scheduled input owner.</summary>
 public sealed partial class GameDevice : IDisposable
 {
+    public static void RequestShutdown()
+    {
+        using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/s /t 0")
+        {
+            UseShellExecute = false, CreateNoWindow = true
+        });
+        if (process == null) throw new DataError("wf.powerFailed");
+    }
+
     private static readonly Lock ClientLaunch = new();
     private static readonly CaptureMode[] Automatic =
         [CaptureMode.Wgc, CaptureMode.Dxgi, CaptureMode.Gdi, CaptureMode.PrintWindow];

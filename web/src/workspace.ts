@@ -4,9 +4,10 @@ import type { Atlas, Discovery, HistoryRow, Home, Job, Settings, Summary, TrackP
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
-import { readQueue, saveQueue } from './queueMemory'
+import { initialPlans, savePlans } from './workflowMemory'
+import { appendJobs, type Library } from './workflowPlan'
 
-export type Page = 'home' | 'map' | 'editor' | 'queue' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: HistoryRow; track: TrackPage[] }
@@ -29,8 +30,6 @@ export function useWorkspaceState() {
   const [discoveryTarget, setDiscoveryTarget] = useState<DiscoveryTarget>({})
   const [allDates, setAllDates] = useState(false)
   const [selected, setSelected] = useState('')
-  const [{ jobs: queue, issue: queueIssue }, showQueue] = useState(readQueue)
-  const pending = useRef(queue)
   const [starting, setStarting] = useState(false)
   const [highlight, setHighlight] = useState<Highlight>()
   const [editRequest, setEditRequest] = useState<{ id: string }>()
@@ -133,23 +132,33 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   // Save synchronously on edits only. Async workshop imports append to the latest plan.
-  function setQueue(jobs: Job[]) {
-    pending.current = jobs
-    const result = saveQueue(jobs)
-    showQueue(result)
-    if (result.issue) report(new Error(result.issue))
-    return !result.issue
+  const [workflowLibrary, saveLibrary] = useState(initialPlans)
+  const latestLibrary = useRef(workflowLibrary)
+  function storePlans(data: Library) {
+    let issue = latestLibrary.current.issue
+    if (issue !== 'queue.readError') {
+      try { savePlans(data); issue = '' }
+      catch { issue = 'queue.writeError' }
+    }
+    latestLibrary.current = { data, issue }
+    saveLibrary(latestLibrary.current)
+    return issue
   }
   function enqueue(jobs: Job[]) {
-    if (jobs.length && setQueue(pending.current.concat(jobs))) notify(t('queue.added', { n: jobs.length }))
+    if (!jobs.length) return false
+    const next = appendJobs(latestLibrary.current.data, jobs)
+    const issue = storePlans(next)
+    if (issue) report(new Error(issue))
+    else notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: jobs.length }))
+    return true
   }
-  async function start(jobs: Job[]) {
+  async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
     if (starting) return
     setStarting(true)
     try {
-      receive(await request('start', { jobs }))
+      receive(await request('start', { jobs, workflow }))
       setHighlight(undefined)
-      go('map')
+      if (!workflow) go('map')
     } finally {
       setStarting(false)
     }
@@ -168,7 +177,7 @@ export function useWorkspaceState() {
     page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
-    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, queue, queueIssue, setQueue, enqueue, start, starting, markRevision, deleteMark,
+    selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark,
     highlight, inspect, loadEarlier, clearHighlight: () => setHighlight(undefined), editRequest, edit,
     clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, draftChanged, setDraftChanged,
   }

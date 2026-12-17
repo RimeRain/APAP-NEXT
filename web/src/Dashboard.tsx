@@ -92,8 +92,8 @@ export default function Dashboard() {
             {today.results.get(row.id) === 'success' ? <CircleCheck size={15} /> : <ChevronRight size={14} />}
           </button>) : <button className="overview-empty" onClick={() => go('map')}>
             <Rocket size={23} />{t('home.selectHelp')}</button>}
-          <button className="overview-row feature" onClick={() => go('queue')}>
-            <Layers size={16}/><span className="fill">{t('nav.tasks')}</span><SquareArrowOutUpRight size={14}/>
+          <button className="overview-row feature" onClick={() => go('workflow')}>
+            <Layers size={16}/><span className="fill">{t('nav.workflow')}</span><SquareArrowOutUpRight size={14}/>
           </button>
         </section>
         <section className="overview-box">

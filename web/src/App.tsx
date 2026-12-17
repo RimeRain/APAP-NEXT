@@ -10,7 +10,7 @@ import { IconButton, Loading, Notices, report, ViewBoundary, type Icon } from '.
 import Dashboard from './Dashboard'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
-const Queue = lazy(() => import('./Queue'))
+const Workflow = lazy(() => import('./Workflow'))
 const History = lazy(() => import('./History'))
 const DiscoveryMap = lazy(() => import('./map/DiscoveryMap'))
 const Preferences = lazy(() => import('./Preferences'))
@@ -19,14 +19,13 @@ const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 
 function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
-  const { page, go, queue, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
+  const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
     return <button key={label} aria-label={name} title={folded ? name : undefined}
       aria-current={page === key && (!tab || tab === historyTab) ? 'page' : undefined}
       onClick={() => tab ? setHistory(tab) : go(key)}>
       <Glyph size={18} /><span>{name}</span>
-      {key === 'queue' && queue.length > 0 && <small>{queue.length}</small>}
       {key === 'editor' && draftChanged && <i aria-label={t('editor.unsaved')} />}
     </button>
   }
@@ -50,7 +49,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {item('map', 'patrol', Compass)}
-        {item('queue', 'tasks', ListOrdered)}
+        {item('workflow', 'workflow', ListOrdered)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
@@ -166,7 +165,7 @@ function Shell() {
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
             {page === 'home' && <Dashboard />}
             {page === 'history' && (historyTab === 'discoveries' ? <DiscoveryMap /> : <History />)}
-            {page === 'queue' && <Queue />}
+            {page === 'workflow' && <Workflow />}
             {page === 'workshop' && <Workshop />}
             {page === 'settings' && <Preferences />}
             {page === 'diagnostics' && <Diagnostics />}

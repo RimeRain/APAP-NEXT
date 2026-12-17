@@ -1,0 +1,131 @@
+import { ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
+import { DragHandle } from './DragHandle'
+import { mapName, t } from './text'
+import { useWorkspace } from './workspace'
+import { copy, insert, type Row } from './workflowPlan'
+
+export const icons = { patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
+type Props = {
+  list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
+  locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
+}
+function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void }) {
+  const { patrol, go, home, configure } = useWorkspace()
+  const loop = r.kind === 'loop'
+  function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity', min: number, max: number, key = 'wf.' + field) {
+    return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] || min}
+      onBlur={e => {
+        const value = Math.min(max, Math.max(min, Math.trunc(Number(e.target.value))))
+        e.target.value = String(value)
+        if (r[field] !== value) patch({ [field]: value })
+      }} /></label>
+  }
+  function check(field: 'skip' | 'confirm' | 'resume' | 'high' | 'rescan', key: string) {
+    return <label><input type="checkbox" checked={r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
+  }
+  if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
+  return <>
+    {r.kind === 'patrol' && <>
+      <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value, route: '' })}>
+        <option value="">{t('wf.anyMap')}</option>
+        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+      </select>
+      <select aria-label={t('task.route')} value={r.route} onChange={e => patch({ route: e.target.value })}>
+        <option value="">{t('wf.fromMap')}</option>
+        {r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly) && <option disabled value={r.route}>{t('queue.missing')}</option>}
+        {patrol.routes.filter(s => !s.previewOnly && (!r.map || r.map === s.mapId)).map(s => <option key={s.id} value={s.id}>{mapName(s.mapId)} · {s.name}</option>)}
+      </select>
+      <button onClick={() => go('map')}>{t('wf.configure')}</button>
+      <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
+      {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
+      {!r.route && <small className="wf-hint">{t('wf.patrolHint')}</small>}
+    </>}
+    {r.kind === 'hatch' && check('rescan', 'home.rescanOnce')}
+    {r.kind === 'mill' && <>
+      <div className="wf-recipes">{[0, 1, 2, 3, 4, 5, 6].map(n => {
+        const has = r.recipes.includes(n)
+        return <label key={n}><input type="checkbox" checked={has} disabled={has && r.recipes.length === 1}
+          onChange={() => patch({ recipes: has ? r.recipes.filter(v => v !== n) : [...r.recipes, n] })} />
+          {has && (r.recipes.indexOf(n) + 1) + '. '}{t('recipe.' + n)}</label>
+      })}</div>
+      {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
+    </>}
+    {['mill', 'hatch', 'daily', 'mail'].includes(r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {r.kind === 'wait' && number('seconds', 1, 86400)}
+    {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
+    {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
+    {!loop && check('skip', 'wf.skip')}
+  </>
+}
+export function WorkflowRows(props: Props) {
+  const { list, set, open, toggle, locked, current, pick, out } = props
+  const { home, patrol } = useWorkspace()
+  const count = list.filter(s => s.kind !== 'shutdown').length
+  function move(from: number, to: number) {
+    const next = list.slice()
+    next.splice(to, 0, ...next.splice(from, 1))
+    set(next)
+  }
+  function summary(r: Row) {
+    const route = patrol.routes.find(s => s.id === r.route)
+    const routes = patrol.checked.filter(s => !r.map || r.map === s.mapId)
+    const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || mapName(r.map || home?.atlas.id)
+    const detail = r.kind === 'loop' ? t('wf.children', { n: r.body.filter(s => s.enabled).length, total: r.body.length, rounds: r.repeats })
+      : r.kind === 'wait' || r.kind === 'shutdown' ? t('wf.duration', { n: r.seconds })
+      : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
+        !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
+        r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
+      : r.kind === 'hatch' && r.rescan ? t('home.rescanOnce') : ''
+    return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
+      r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip')].filter(Boolean).join(' · ')
+  }
+  return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
+    const Glyph = icons[r.kind]
+    const loop = r.kind === 'loop', power = r.kind === 'shutdown', shown = open.includes(r.id)
+    const title = t('task.' + r.kind)
+    const text = summary(r)
+    function patch(changes: Partial<Row>) { set(list.map(s => s === r ? { ...s, ...changes } : s)) }
+    return <article key={r.id} data-preview-route={r.route || undefined} data-sort-row={power ? undefined : i} id={'wf-' + r.id}
+      className={'wf-row' + (loop ? ' wf-loop' : '') + (current === r.id ? ' wf-current' : '')}>
+      <div className="wf-line">
+        {power ? <span className="wf-pin" title={t('wf.fixed')} /> :
+          <DragHandle index={i} count={count} label={title} disabled={locked} onMove={move}
+            onExit={out && ((position, nest) => out(r, position, nest))}
+            onNest={loop || out ? undefined : target => set(insert(list.filter(s => s !== r), r, list[target].id))} />}
+        <input type="checkbox" checked={r.enabled} disabled={locked} aria-label={t('wf.enable', { n: i + 1 })} onChange={() => patch({ enabled: !r.enabled })} />
+        <button className="wf-summary" aria-expanded={shown} style={{ opacity: r.enabled ? 1 : .5 }} onClick={() => toggle(r.id)}>
+          <Glyph /><b>{title}</b><small title={text}>{text}</small><ChevronDown />
+        </button>
+      </div>
+      {shown && <fieldset disabled={locked}>
+        <Settings r={r} patch={patch} />
+        <div className="wf-actions">
+          {out ? <button onClick={() => out(r)}>{t('wf.out')}</button>
+            : !loop && !power && list.some(s => s.kind === 'loop') && <select value="" aria-label={t('wf.in')}
+              onChange={e => set(insert(list.filter(s => s !== r), r, e.target.value))}>
+              <option disabled value="">{t('wf.in')}</option>
+              {list.map((s, j) => s.kind === 'loop' && <option key={s.id} value={s.id}>{j + 1} · {summary(s)}</option>)}
+            </select>}
+          {!power && <>
+            <button disabled={!i} title={t('wf.previous')} onClick={() => move(i, i - 1)}><ArrowUp /></button>
+            <button disabled={i === count - 1} title={t('wf.next')} onClick={() => move(i, i + 1)}><ArrowDown /></button>
+            <button title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
+          </>}
+          <button title={t(loop ? 'wf.dissolve' : 'common.delete')} onClick={() => set(list.flatMap(s => s === r ? r.body : [s]))}>
+            <Trash2 />{loop && t('wf.dissolve')}</button>
+        </div>
+      </fieldset>}
+      {loop && <div data-sort-inside="" className="wf-body"><WorkflowRows {...props} list={r.body} set={body => patch({ body })}
+        out={(item, position = i + 1, nest = -1) => {
+          const next = list.map(s => s === r ? { ...r, body: r.body.filter(c => c !== item) } : s)
+          if (nest >= 0) set(insert(next, item, next[nest].id))
+          else {
+            next.splice(position, 0, item)
+            set(next)
+          }
+        }} />
+        <button disabled={locked} onClick={() => pick(r.id)}>↳ {t('wf.inside')}</button></div>}
+    </article>
+  })}</div>
+}

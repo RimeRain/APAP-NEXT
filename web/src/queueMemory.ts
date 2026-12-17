@@ -36,19 +36,6 @@ function parseJob(value: unknown): Job | undefined {
   }
 }
 
-export function lastMill(): Job | undefined {
-  try {
-    const job = parseJob(JSON.parse(localStorage.getItem('task.mill.v1') ?? 'null'))
-    if (job?.plugin === 'mill' && job.recipes) return job
-  } catch { return }
-}
-
-export function rememberMill(job: Job) {
-  try { localStorage.setItem('task.mill.v1', JSON.stringify(job)) }
-  catch { return false }
-  return true
-}
-
 export function readQueue(): QueueMemory {
   try { return parseQueue(localStorage.getItem(key)) }
   catch { return { jobs: [], issue: 'queue.readError' } }
@@ -64,16 +51,6 @@ export function parseQueue(raw: string | null): QueueMemory {
     }
   } catch { /* A failed read must not replace the saved plan with an empty list. */ }
   return { jobs: [], issue: 'queue.damaged' }
-}
-
-export function saveQueue(jobs: Job[]): QueueMemory {
-  try {
-    if (jobs.length) localStorage.setItem(key, JSON.stringify(jobs))
-    else localStorage.removeItem(key)
-    return { jobs, issue: '' }
-  } catch {
-    return { jobs, issue: 'queue.writeError' }
-  }
 }
 
 // Do not mutate the plan when a map pack is offline, a route goes missing or a run starts.

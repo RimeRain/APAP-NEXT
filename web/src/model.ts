@@ -93,6 +93,7 @@ export type Job = {
 }
 export type Plugin = { id: string; nameKey: string; version: string }
 export type Snapshot = {
+  workflow?: import('./workflowPlan').FlowProgress | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   mapId?: string
   runId: number
@@ -222,8 +223,9 @@ export interface Commands {
   preview: [{ route: Route }, Plan]
   importRoute: [void, Route | null]
   exportRoute: [ById, string | null]
+  exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]
-  start: [{ jobs: Job[] }, Snapshot]
+  start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
   pause: [void, Snapshot]
   resume: [void, Snapshot]
   stop: [void, Snapshot]

@@ -1,3 +1,4 @@
+import { recordEnd } from './workflowMemory'
 import { useSyncExternalStore } from 'react'
 import type { Commands, Snapshot } from './model'
 
@@ -22,6 +23,7 @@ function subscribe(listener: () => void) {
 // 页面切换只改变订阅者。画面缩略图在后端省略时沿用本轮上一次推送。
 export function receive(snapshot: Snapshot) {
   if (!snapshot || (last && snapshot.runId > 0 && snapshot.runId < last.runId)) return
+  recordEnd(snapshot)
   last = snapshot.preview === undefined && last?.runId === snapshot.runId
     ? { ...snapshot, preview: last.preview }
     : snapshot

@@ -183,7 +183,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         return new
         {
             Nests = _homeSchedule.Index.Nests ?? [],
-            state.RunId, state.State, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
+            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             RouteName = state.Plugin is "rewards" or "mill" or "hatch" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
@@ -237,18 +237,20 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (!valid) throw new DataError("error.job");
     }
 
-    private void Start(Job[] jobs, int intent)
+    private void Start(Job[] jobs, int intent, Workflow? workflow)
     {
         var settings = _settings;
-        if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
         var blocked = new Dictionary<string, DataError>();
-        if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
+        if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
+        workflow?.Validate(jobs.Length);
         foreach (var job in jobs)
         {
             ValidateJob(job);
+            if (workflow != null && job.Loop) throw new DataError("error.job");
             if (job.Plugin != Patrol.Spec.Id) continue;
             try
             {
@@ -262,7 +264,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (DataError error) { blocked[job.RouteId] = error; }
         }
-        if (jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        if (workflow == null && jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
         IActivity Create(Job job)
         {
             bool patrol = job.Plugin == Patrol.Spec.Id;
@@ -282,13 +284,18 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
+            if (_engine.Active && (workflow != null || _engine.View().Workflow != null)) throw new DataError("settings.running");
             _engine.Stop();
-            _device.Configure(settings.Device);
-            _deviceBound = true;
+            if (jobs.Length > 0)
+            {
+                _device.Configure(settings.Device);
+                _deviceBound = true;
+            }
+            else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
-            _engine.Start(jobs, Create);
+            _engine.Start(jobs, Create, workflow, GameDevice.RequestShutdown);
         }
-        if (_device.FocusWindow()) _log.Add("device.focused");
+        if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
 
     private static Settings ReadSettings(Settings candidate)

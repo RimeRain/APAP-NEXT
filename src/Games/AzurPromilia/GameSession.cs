@@ -251,7 +251,7 @@ public sealed partial class GameSession : IDisposable
             return null;
         }
         // The teleport panel fades into artwork without a loading label. Do not send Escape into the transition.
-        if (inTransit && ((scene.Overlay == "ap.teleport" && !acceptTeleport) || scene is { Page: "ap.unknown", Overlay: null }))
+        if (inTransit && (scene.Overlay == "ap.teleport" || scene is { Page: "ap.unknown", Overlay: null }))
         {
             Interrupt(run, "nav.teleporting");
             _waitUntil = run.NowMs + 180;

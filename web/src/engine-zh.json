@@ -1,4 +1,12 @@
 {
+  "settings.cpuTargetFault": "无法打开游戏进程；检查窗口绑定和权限",
+  "settings.cpuAffinityApplied": "已应用游戏 CPU 亲和性",
+  "settings.cpuAffinityRestored": "已恢复游戏 CPU 亲和性",
+  "settings.cpuAffinityFault": "无法应用或恢复游戏 CPU 亲和性（Windows 错误码）",
+  "settings.cpuPriorityApplied": "已应用游戏进程优先级",
+  "settings.cpuPriorityRestored": "已恢复游戏进程优先级",
+  "settings.cpuPriorityFault": "无法应用或恢复游戏进程优先级（Windows 错误码）",
+  "settings.cpuExternal": "游戏进程设置已被外部修改，保留当前值",
   "farm.travel": "刷闪 · 前往目标",
   "farm.special": "发现特殊标记，已暂停刷闪",
   "farm.fighting": "刷闪 · 战斗中",

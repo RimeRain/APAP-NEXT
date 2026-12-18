@@ -19,6 +19,7 @@ internal static partial class Program
 
     public static void Main()
     {
+        CpuScheduling();
         ConvertRoutes();
         BossCamping();
         var partyEvidence = new PartyEvidence();

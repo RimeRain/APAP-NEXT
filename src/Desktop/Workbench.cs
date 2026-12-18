@@ -28,6 +28,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
     private readonly GameDevice _device;
+    private readonly GameProcessTuning _processTuning;
     private readonly Engine _engine;
     private volatile Exploration? _exploration;
     private readonly SemaphoreSlim _changes = new(1, 1);
@@ -122,7 +123,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         _diagnostics = new(root, _log);
         _journal = new(Path.Combine(_root, "records"), _log);
         _device = new GameDevice(Emergency);
+        _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
+        _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
     }
 
@@ -459,6 +462,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         JsonFile.Save(_settingsFile, next);
         _settings = next;
+        _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
         if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
         _log.Add("settings.saved");
@@ -479,6 +483,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             _tiles.Dispose();
             _device.Dispose();
+            _processTuning.Dispose();
             SaveHomeIndex();
             SaveTurn(flush: true);
             await _journal.DisposeAsync().ConfigureAwait(false);

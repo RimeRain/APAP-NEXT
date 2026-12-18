@@ -81,6 +81,8 @@ export type Settings = {
   moveMetersPerSecond: number
   showPreview: boolean
   autoElevate: boolean
+  excludeFirstCore: boolean
+  gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
   switchParty: boolean

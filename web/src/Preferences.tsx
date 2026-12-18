@@ -4,7 +4,7 @@ import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
-import { Blank, Caption, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
+import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
 import './preferences.css'
 
@@ -60,6 +60,17 @@ function Device({ settings, update }: SectionProps) {
       </div>
       <Switch label={t('settings.showPreview')} help={t('settings.previewHelp')} checked={settings.showPreview}
         onChange={showPreview => update({ showPreview })} />
+    </section>
+    <section className="panel panel-section stack">
+      <Caption>{t('settings.cpuTitle')}</Caption>
+      <Switch label={t('settings.cpuExclude')} help={t('settings.cpuExcludeHelp')} checked={settings.excludeFirstCore}
+        onChange={excludeFirstCore => update({ excludeFirstCore })} />
+      <Field label={t('settings.cpuPriority')} help={t('settings.cpuPriorityHelp')}>
+        <select value={settings.gamePriority} onChange={e => update({ gamePriority: e.target.value as Settings['gamePriority'] })}>
+          {(['original', 'idle', 'belowNormal', 'normal', 'aboveNormal', 'high'] as const).map(value =>
+            <option key={value} value={value}>{t('settings.cpuLevel.' + value)}</option>)}
+        </select>
+      </Field>
     </section>
     <section className="panel panel-section stack">
       <Switch label={t('settings.autoElevate')} help={t('settings.elevateHelp')} checked={settings.autoElevate}
@@ -354,8 +365,19 @@ export default function Preferences() {
   const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits } = useWorkspace()
   const draft = home && { ...home.settings, ...settingsEdits }
   const { run } = useAction()
+  const [cpuConsent, setCpuConsent] = useState(false)
   const active = useActive()
   const dirty = !!settingsEdits
+  const warnCore = !!(draft?.excludeFirstCore && !home?.settings.excludeFirstCore)
+  const warnHigh = draft?.gamePriority === 'high' && home?.settings.gamePriority !== 'high'
+  const persist = () => {
+    if (!draft || active || savingSettings || invalid) return
+    setCpuConsent(false)
+    run(async () => {
+      await saveSettings(draft, true)
+      notify(t('common.saved'))
+    })
+  }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
@@ -374,11 +396,16 @@ export default function Preferences() {
         <button className="button" disabled={savingSettings || !dirty} onClick={() => setSettingsEdits(undefined)}>
           <RotateCcw size={15} />{t('common.reset')}
         </button>
-        <button className="button primary" disabled={savingSettings || active || invalid || !dirty} onClick={() => run(async () => {
-          await saveSettings(draft, true)
-          notify(t('common.saved'))
-        })}><Check size={16} />{t('settings.save')}</button>
+        <button className="button primary" disabled={savingSettings || active || invalid || !dirty} onClick={() => { if (warnCore || warnHigh) setCpuConsent(true); else persist() }}><Check size={16} />{t('settings.save')}</button>
       </div>
+      {cpuConsent && <Dialog title={t('settings.cpuConfirm')} close={() => setCpuConsent(false)}
+        footer={<>
+          <button className="button" onClick={() => setCpuConsent(false)}>{t('common.cancel')}</button>
+          <button className="button primary" disabled={active || savingSettings} onClick={persist}>{t('settings.save')}</button>
+        </>}>
+        {warnCore && <p>{t('settings.cpuWarnCore')}</p>}
+        {warnHigh && <p>{t('settings.cpuWarnHigh')}</p>}
+      </Dialog>}
     </> : <div className="panel fill"><Blank icon={AppWindow}
       title={t('shell.desktopOnly')} text={t('shell.offline')} /></div>}
   </div>

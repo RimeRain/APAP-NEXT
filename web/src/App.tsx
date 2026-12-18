@@ -54,7 +54,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
         {!hidden.includes('farm') && item('farm', 'farm', Swords)}
-        {(!hidden.includes('convert') || utilityKinds.some(key => !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
+        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
         {item('plugins', 'plugins', Puzzle)}
       </div>

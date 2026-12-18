@@ -109,7 +109,16 @@ export type Job = {
 }
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
+export type OverlayOptions = {
+  miniLayers?: string[]; largeLayers?: string[]; speciesSlots?: string[]; showAllSpecies: boolean; hideCollected?: boolean
+  planned: boolean; trail: boolean; largeSpecial?: boolean; largeEgg?: boolean; trackedLayers?: string[]
+  enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean
+  size: number; range: number; opacity: number; icon: number
+}
 export type Snapshot = {
+  overlayOptions?: OverlayOptions
+  wiki?: { version: string; updated: string; count: number; done: number }
+  overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
   screenshotKeyReady?: boolean
   learnedTurn?: number
@@ -273,6 +282,9 @@ export interface Commands {
   exportPlaylist: [{ jobs: Job[] }, string | null]
   start: [{ jobs: Job[]; workflow?: import('./workflowPlan').Schedule }, Snapshot]
   explore: [{ mapId: string; mode: ExploreOptions }, Snapshot]
+  mapOverlay: [OverlayOptions & { reset?: boolean }, Snapshot]
+  updateWiki: [void, Snapshot]
+  wikiSpecies: [void, string[]]
   pause: [void, Snapshot]
   resume: [void, Snapshot]
   stop: [void, Snapshot]

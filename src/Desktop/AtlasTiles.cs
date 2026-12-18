@@ -100,6 +100,39 @@ internal sealed class AtlasTiles : IDisposable
         }
     }
 
+    public void TouchMiniMap(GameAssets assets)
+    {
+        lock (_gate)
+            if (_current?.Matches(assets.MapPath!, assets.Atlas.Revision) == true) _lastAccessMs = Environment.TickCount64;
+    }
+
+    public System.Windows.Media.Imaging.BitmapSource? MiniMap(GameAssets assets, WorldPoint center, double meters, int size)
+    {
+        var atlas = assets.Atlas;
+        var pyramid = Acquire(assets.MapPath!, atlas.Revision);
+        if (pyramid == null) return null;
+        try
+        {
+            double step = meters / (size * atlas.MetersPerPixel);
+            int level = Math.Clamp((int)Math.Floor(Math.Log2(step)), 0, pyramid.Levels.Length - 1);
+            var src = pyramid.Levels[level];
+            using var transform = new Mat(2, 3, MatType.CV_64FC1, Scalar.All(0));
+            double sx = src.Width / (double)pyramid.Width, sy = src.Height / (double)pyramid.Height;
+            transform.Set(0, 0, step * sx);
+            transform.Set(1, 1, step * sy);
+            transform.Set(0, 2, (center.X - meters / 2.0) / atlas.MetersPerPixel * sx);
+            transform.Set(1, 2, (center.Y - meters / 2.0) / atlas.MetersPerPixel * sy);
+            using var image = new Mat();
+            Cv2.WarpAffine(src, image, transform, new Size(size, size), InterpolationFlags.Linear | InterpolationFlags.WarpInverseMap);
+            var format = pyramid.HasAlpha ? System.Windows.Media.PixelFormats.Bgra32 : System.Windows.Media.PixelFormats.Bgr24;
+            int stride = (int)image.Step();
+            var result = System.Windows.Media.Imaging.BitmapSource.Create(size, size, 96, 96, format, null, image.Data, stride * size, stride);
+            result.Freeze();
+            return result;
+        }
+        finally { pyramid.Release(); }
+    }
+
     public (byte[] Bytes, string ContentType)? RenderOverview(string path, AtlasInfo atlas)
     {
         var pyramid = Acquire(path, atlas.Revision);
@@ -207,7 +240,8 @@ internal sealed class AtlasTiles : IDisposable
             Cv2.MinMaxLoc(alpha, out double minAlpha, out _);
             if (minAlpha < 255.0)
             {
-                baseLevel = decoded.Clone();
+                // Retain the native buffer instead of copying the entire 8192px atlas.
+                baseLevel = new Mat(decoded, new Rect(0, 0, decoded.Width, decoded.Height));
                 hasAlpha = true;
             }
             else
@@ -223,7 +257,7 @@ internal sealed class AtlasTiles : IDisposable
         }
         else if (decoded.Channels() == 3)
         {
-            baseLevel = decoded.Clone();
+            baseLevel = new Mat(decoded, new Rect(0, 0, decoded.Width, decoded.Height));
         }
         else
         {

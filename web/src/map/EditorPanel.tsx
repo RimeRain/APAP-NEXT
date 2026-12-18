@@ -1,4 +1,6 @@
 import { useRelief } from './TerrainMap'
+import { useSnapshot } from '../bridge'
+import { flightTime } from './flightTime'
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownRight, Crosshair, Download,
@@ -125,6 +127,41 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   </section>
 }
 
+function FlightFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
+  const measured = useSnapshot()?.flightSpeed
+  const [editing, setEditing] = useState<number>()
+  const speed = editing ?? measured ?? 900
+  const mode = wp.altitudeMode ?? 'stop'
+  const seconds = wp.altitudeSeconds ?? 0
+  const local = flightTime(seconds, mode, mode, speed)
+  const limit = (v: number) => Math.max(-30, Math.min(30, v))
+  const round = (v: number) => Number(v.toFixed(3))
+  return <div className="point-flight" title={t('editor.direction')}>
+    <Field label={t('editor.baseline')}>
+      <Numeric value={seconds} {...waypointLimits.altitudeSeconds}
+        onChange={altitudeSeconds => ed.patch({ altitudeSeconds }, 'altitudeSeconds')}/>
+    </Field>
+    <div onFocus={() => setEditing(speed)} onBlur={() => setEditing(undefined)}>
+      <Field label={measured ? t('editor.localSeconds', { n: Math.round(speed) }) : t('editor.unmeasured')}>
+        {measured ? <Numeric value={round(limit(local))}
+          min={round(limit(flightTime(-30, mode, mode, speed)))} max={round(limit(flightTime(30, mode, mode, speed)))}
+          onChange={v => ed.patch({ altitudeSeconds: round(flightTime(v, mode, mode, speed, true)) }, 'altitudeSeconds')}/>
+          : <input readOnly value="—"/>}
+      </Field>
+    </div>
+    <Field label={t('editor.altitudeMode')}>
+      <select value={mode} onChange={e => {
+        const next = e.target.value as 'smooth' | 'stop'
+        ed.patch({ altitudeMode: next, altitudeSeconds: round(flightTime(seconds, mode, next, 900)) })
+      }}>
+        <option value="stop">{t('editor.stopAltitude')}</option>
+        <option value="smooth">{t('editor.smoothAltitude')}</option>
+      </select>
+    </Field>
+    <small>{t('editor.direction')}{Math.abs(local) > 30 && t('editor.holdLimit')}</small>
+  </div>
+}
+
 function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const relief = useRelief()
   const { patch } = ed
@@ -160,19 +197,8 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
     {wp.kind === 'interact' && <Field label={t('editor.interaction')} help={t('editor.interactionHint')}>
       <input value={wp.interaction} onChange={e => patch({ interaction: e.target.value }, 'interaction')}/>
     </Field>}
-    {ed.route?.flight ? <div className="point-flight">
-      <Field label={t('editor.seconds')}>
-        <Numeric value={wp.altitudeSeconds ?? 0} {...waypointLimits.altitudeSeconds}
-          onChange={altitudeSeconds => patch({ altitudeSeconds }, 'altitudeSeconds')}/>
-      </Field>
-      <Field label={t('editor.altitudeMode')}>
-        <select value={wp.altitudeMode ?? 'stop'} onChange={e => patch({ altitudeMode: e.target.value as Waypoint['altitudeMode'] })}>
-          <option value="stop">{t('editor.stopAltitude')}</option>
-          <option value="smooth">{t('editor.smoothAltitude')}</option>
-        </select>
-      </Field>
-      <small>{t('editor.direction')}</small>
-    </div> : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
+    {ed.route?.flight ? <FlightFields ed={ed} wp={wp}/>
+      : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
     {canCamp && <StationFields ed={ed} wp={wp}/>}
     <div className="point-transfer">
       <span className="line fill copy" title={wp.teleport ? pointLabel(wp.teleport, relief) : t('editor.tpHint')}>

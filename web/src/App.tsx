@@ -1,5 +1,5 @@
 import { utilityKinds } from './workflowPlan'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
   LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
@@ -7,7 +7,7 @@ import {
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
-import { IconButton, Loading, Notices, report, ViewBoundary, type Icon } from './ui'
+import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
@@ -104,6 +104,14 @@ function MapPicker() {
 function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const { page, configure, home, starting, historyTab } = useWorkspace()
   const data = useSnapshot()
+  const shot = data?.screenshot
+  const seen = useRef(0)
+  useEffect(() => {
+    if (!shot || shot.sequence <= seen.current) return
+    seen.current = shot.sequence
+    if (shot.error) report(new Error(shot.error))
+    else if (shot.file) notify(t('shot.saved', { file: shot.file }))
+  }, [shot])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
   const status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'

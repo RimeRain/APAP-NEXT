@@ -76,7 +76,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         MiniFix? fix = null;
         if (mode.Locate || mode.Scan)
         {
-            _locator ??= new MapLocator(assets.MapPath!, assets.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);
+            _locator ??= assets.OpenLocator(settings);
             fix = _locator.LocateMini(frame, scene, _position.Position, _position.Wide, cancel);
         }
         cancel.ThrowIfCancellationRequested();
@@ -117,7 +117,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     private void Scan(Frame frame, Scene scene, WorldPoint point, RunContext run)
     {
         _scanner ??= new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter,
-            assets.ModelRoot, settings.ReviewMeters, exploring: true);
+            assets.ModelRoot, settings.ReviewMeters, exploring: true, read: readText, locale: settings.GameLocale);
         _scanner.Scan(frame, scene, point, run);
         if (_scanner.ScannedFrame != frame.Sequence || _lastScan is { } last && point.DistanceTo(last) < 6) return;
         lock (_coverage)

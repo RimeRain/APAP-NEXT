@@ -72,6 +72,7 @@ function MeasuredMark({ mark }: { mark: (point: Point) => void }) {
 
 type CanvasProps = {
   reviewing: boolean
+  reviewMap: (id: string) => void
   hovered: string
   atlas?: Atlas
   visible: boolean
@@ -81,7 +82,7 @@ type CanvasProps = {
   panelOpen?: boolean
   onTogglePanel?: () => void
 }
-export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
+export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
   const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today, page } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
@@ -96,7 +97,7 @@ export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, previ
   const [opened, setOpened] = useState(visible)
   useEffect(() => { if (visible) setOpened(true) }, [visible])
   const { map, box, click, coords, imageError, retry, follow, setFollow } = useAtlasMap(atlas, (opened || visible) && (reviewing || layers.image))
-  const focus = reviewing ? highlight : undefined
+  const focus = reviewing && (!highlight?.row.mapId || highlight.row.mapId === atlas?.id) ? highlight : undefined
   const active = visible && show
   const taskActive = useActive()
   const plugin = useRunningPlugin()
@@ -206,7 +207,18 @@ export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, previ
       <div ref={box} className="map-surface" aria-label={t('history.track')} />
       {map && atlas && active && hasTrack && <Drawing map={map} atlas={atlas} focus={focus} layers={{ ...layers, history: true }}/>}
       {atlas && <div className="atlas-controls">
-        <span className="atlas-title float"><MapPinned size={16}/><b>{mapName(atlas.id)}</b></span>
+        <div className="atlas-anchor">
+          <button className="atlas-title float" aria-expanded={menu === 'atlas'}
+            onClick={() => setMenu(menu === 'atlas' ? undefined : 'atlas')}>
+            <MapPinned size={16}/><b>{mapName(atlas.id)}</b><ChevronDown size={14}/>
+          </button>
+          {menu === 'atlas' && <div className="atlas-pop float">
+            {home?.atlases.filter(a => a.id !== atlas.id).map(a => <button key={a.id}
+              onClick={() => { setMenu(undefined); reviewMap(a.id) }}>
+              <MapPinned size={15}/>{t('atlas.switch', { name: mapName(a.id) })}
+            </button>)}
+          </div>}
+        </div>
         {!hasImage && <button className="grid-badge float" onClick={() => imageError ? retry(n => n + 1) : configure('map')}>
           {t(imageError ? 'map.imageRetry' : 'map.empty')}
         </button>}
@@ -218,7 +230,7 @@ export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, previ
         </button>
       </div>}
       {focus && !hasTrack && <span className="review-notice float" role="status">
-        {t(focus.loaded ? 'history.noTrack' : 'common.loading')}
+        {t(!focus.loaded ? 'common.loading' : focus.row.emptyMap ? 'history.emptyMap' : 'history.noTrack')}
       </span>}
       <div className="map-controls float">
         <IconButton icon={Expand} label={t('map.fit')} disabled={!map} onClick={() => { if (atlas && map) fitAtlas(map, atlas) }}/>
@@ -305,8 +317,8 @@ export function MapCanvas({ atlas, visible, reviewing, hovered, ed, route, previ
           onClick={() => { if (atlas && map) { setFollow(false); fitAtlas(map, atlas); setMenu(undefined) } }} />
         {liveVisible && <IconButton icon={LocateFixed} label={t('map.locate')} active={follow}
           onClick={() => { setFollow(!follow); setMenu(undefined) }} />}
-        {!ed && <ExploreControls menu={menu} change={setMenu} atlas={atHome ? atlas : undefined}
-          follow={() => setFollow(true)} />}
+        <ExploreControls menu={menu} change={setMenu} atlas={atHome ? atlas : undefined}
+          follow={() => setFollow(true)} />
       </div>
       {ed && <><EditTools ed={ed} /><EditHint ed={ed} /></>}
       {marking && <div className="edit-hint float">{t('map.markMode')}

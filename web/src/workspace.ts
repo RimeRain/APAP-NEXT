@@ -10,7 +10,7 @@ import { appendJobs, type Library } from './workflowPlan'
 export type Page = 'farm' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
-export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId">; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
+export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
 
 function preferred(routes: Home['routes'], mapId: string, ...ids: (string | undefined)[]) {

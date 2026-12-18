@@ -11,6 +11,8 @@ namespace Apap.Windows;
 internal sealed class InputLoop : IDisposable
 {
     private const int HotkeyId = 0x4150;
+    private const int ShotKeyId = HotkeyId + 1;
+    private const uint ShotKey = 0x77; // F8
     private const uint HotkeyMessage = 0x312;
     private const int MaxHoldMs = 2000;
     private readonly Lock _gate = new();
@@ -18,6 +20,9 @@ internal sealed class InputLoop : IDisposable
     private readonly Queue<InputAction> _queue = new();
     private readonly Thread _thread;
     private readonly Action _emergency;
+    private readonly Action? _screenshot;
+    private volatile bool _shotRegistered;
+    public bool ScreenshotKeyReady => _shotRegistered;
     private readonly NativeInput _native = new();
     private bool _closing;
     private long _owner, _revision, _captureId;
@@ -42,10 +47,12 @@ internal sealed class InputLoop : IDisposable
     public bool HotkeyReady => _registered;
     public long Errors => _native.Errors;
     public long LastActionMs => Interlocked.Read(ref _lastActionMs);
+    internal static bool ShiftDown() => GetAsyncKeyState(0x10) < 0;
 
-    public InputLoop(Action onEmergency, string stopKey)
+    public InputLoop(Action onEmergency, string stopKey, Action? screenshot)
     {
         _emergency = onEmergency;
+        _screenshot = screenshot;
         _configuredStop = NativeInput.Key(stopKey);
         _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "APAP input" };
         _thread.Start();
@@ -207,7 +214,8 @@ internal sealed class InputLoop : IDisposable
         {
             ReleaseAll();
             if (_registered) UnregisterHotKey(0, HotkeyId);
-            _registered = false;
+            if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
+            _shotRegistered = _registered = false;
             _signal.Dispose();
         }
     }
@@ -227,27 +235,31 @@ internal sealed class InputLoop : IDisposable
     private void SetHotkey(int key)
     {
         if (_registered) UnregisterHotKey(0, HotkeyId);
+        if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
         _stopKey = key;
         _down = false;
         // VK_F12 is reserved by Windows for the debugger.
         _registered = key is not (0 or 0x7B) && RegisterHotKey(0, HotkeyId, 0x4000 /* no repeat */, (uint)key);
+        _shotRegistered = _screenshot != null && key != ShotKey &&
+            RegisterHotKey(0, ShotKeyId, 0x4000 | 0x0002 | 0x0004, ShotKey); // Ctrl+Shift+F8
     }
 
     private bool StopPressed()
     {
-        if (_stopKey == 0) return false;
-        if (!_registered)
+        bool stop = false;
+        if (_stopKey != 0 && !_registered)
         {
             // If another application registered the shortcut, sample only the selected stop key.
             bool previous = _down;
             _down = GetAsyncKeyState(_stopKey) < 0;
-            return _down && !previous;
+            stop = _down && !previous;
         }
         while (PeekMessageW(out var message, -1, HotkeyMessage, HotkeyMessage, 1))
         {
-            if (message.WParam == HotkeyId && ((long)message.LParam >> 16) == _stopKey) return true;
+            if (message.WParam == HotkeyId && ((long)message.LParam >> 16) == _stopKey) stop = true;
+            if (message.WParam == ShotKeyId && _shotRegistered && !stop) _screenshot?.Invoke();
         }
-        return false;
+        return stop;
     }
 
     private void Dispatch(InputAction action)

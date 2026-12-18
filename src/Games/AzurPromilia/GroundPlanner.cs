@@ -17,14 +17,14 @@ public sealed class GroundPlanner
     public GroundPlanner(AtlasInfo atlas, Route route, NavMeshPack? navMesh = null)
     {
         _atlas = atlas;
-        _navMesh = navMesh;
         _flight = route.Flight;
+        _navMesh = _flight ? null : navMesh;
         _fences = route.Fences ?? [];
         _groundLayer = route.Points.FirstOrDefault()?.Layer ?? 0;
         List<(WorldPoint A,WorldPoint B)> walls = [], roads = [];
         foreach (var polygon in _fences)
             for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
-        foreach (var line in route.Roads ?? [])
+        foreach (var line in _flight ? [] : route.Roads ?? [])
             for (int i = 1; i < line.Length; i++) roads.Add((line[i - 1], line[i]));
         if (walls.Count > 0) _walls = new(walls.ToArray());
         if (roads.Count > 0) _roads = new(roads.ToArray());
@@ -50,9 +50,7 @@ public sealed class GroundPlanner
 
     public WorldPoint[] Connect(Waypoint a, Waypoint b, CancellationToken token = default)
     {
-        if (_flight && Route.LevelFlightLeg(a, b, _groundLayer))
-            return Clear(a.Position, b.Position) ? [a.Position, b.Position] : [];
-        if (!Route.GroundLeg(a, b, _groundLayer)) return [];
+        if (!(_flight ? Route.LevelFlightLeg(a, b, _groundLayer) : Route.GroundLeg(a, b, _groundLayer))) return [];
         return Find(a.Position, b.Position, token);
     }
 
@@ -136,6 +134,8 @@ public sealed class GroundPlanner
         WorldPoint? obstruction = null)
     {
         token.ThrowIfCancellationRequested();
+        // Live steering and rejoining call Find directly. Ground snapping and A* cannot describe flight.
+        if (_flight) return Clear(start, goal) ? [start, goal] : [];
         if (!_atlas.Contains(start) || !_atlas.Contains(goal)) return [];
         foreach (var fence in _fences)
             if (Geometry.Inside(start, fence) || Geometry.Inside(goal, fence)) return [];

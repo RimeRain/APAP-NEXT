@@ -27,6 +27,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     private readonly Dictionary<string, (DateOnly Day, int Count, long LastMs)> _completed = new();
 
     public string DirectoryPath { get; }
+    public Func<long, bool>? IsNewDiscovery { get; init; }
 
     public RunJournal(string directory, RecentLog log)
     {
@@ -284,7 +285,8 @@ public sealed partial class RunJournal : IAsyncDisposable
             evidence.ExecuteNonQuery();
             tx.Commit();
             Interlocked.Increment(ref _revision);
-            if (prior < 0 && proof?.Unlocated != true) _log.Add(kind, $"{point.X:F1}, {point.Y:F1}");
+            if (prior < 0 && proof?.Unlocated != true && (IsNewDiscovery?.Invoke(id!.Value) ?? true))
+                _log.Add(kind, $"{point.X:F1}, {point.Y:F1}");
         });
     }
 

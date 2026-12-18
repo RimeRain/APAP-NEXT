@@ -80,7 +80,8 @@
 .station-notes details[open] { flex-basis: 100%; }
 .station-notes summary { min-height: 22px; }
 .point-flight { grid-template-columns: 1fr 1.14fr 1.22fr; }
-.point-flight small { align-self: end; line-height: 28px; }
+.point-flight > small { grid-column: 1 / -1; line-height: 15px; }
+.point-flight > div { min-width: 0; }
 .point-transfer { border-top: 1px solid var(--stroke); padding-top: 4px; font-size: 12px; color: var(--sub); }
 .point-transfer .link { font-size: 12px; }
 .station-controls { display: grid; gap: 7px; min-width: 0; }
@@ -115,7 +116,7 @@
 @container (max-width: 322px) {
   .point-position { grid-template-columns: 1.1fr 1.1fr 1fr; }
   .point-travel { grid-template-columns: 1fr 1.1fr 1fr .78fr; }
-  .point-flight { grid-template-columns: 1fr 1.12fr .7fr; }
+  .point-flight { grid-template-columns: 1fr 1fr 1.12fr; }
   .station-values:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .station-mode { flex-wrap: wrap; }
   .station-mode .segments { flex-basis: 100%; }

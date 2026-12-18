@@ -214,15 +214,14 @@ function Evidence({ data, locate }: { data: KiboEvidence[]; locate: Locate }) {
 }
 
 function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery; locate: Locate }) {
-  const nearbyEgg = item.kind === 'discovery.egg' && data.sites.some(site => site.kind === 'special')
   return <>
     <Evidence data={data.evidence} locate={locate}/>
-    <div className="related-sites">
+    {item.kind !== 'discovery.egg' && <div className="related-sites">
       {data.sites.length ? <>
         <h3>{t(item.habitat ? 'kibo.habitatSpecies' : 'kibo.reference')}</h3>
-        <small>{t(nearbyEgg ? 'find.nearHelp' : 'kibo.note')}</small>
+        <small>{t('kibo.note')}</small>
         {data.sites.map((site, i) =>
-          <details key={site.id} open={i === 0 || nearbyEgg && site.kind === 'special'}>
+          <details key={site.id} open={i === 0}>
             <summary>{site.label || site.category}
               <small>{item.habitat?.id === site.id ? t('kibo.linked') :
                 t('kibo.near', { distance: metric(Math.hypot(item.position.x - site.x, item.position.y - site.y)) })}</small>
@@ -232,7 +231,7 @@ function Observation({ data, item, locate }: { data: KiboDetail; item: Discovery
             <SiteInfo site={site}/>
           </details>)}
       </> : <small>{t('kibo.none')}</small>}
-    </div>
+    </div>}
     <div className="kibo-source">
       <h3>{t('kibo.journal')}</h3>
       <dl className="kibo-facts">

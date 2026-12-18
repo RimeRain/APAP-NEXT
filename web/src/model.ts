@@ -110,7 +110,10 @@ export type Job = {
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type Snapshot = {
+  screenshot?: { sequence: number; file?: string; error?: string }
+  screenshotKeyReady?: boolean
   learnedTurn?: number
+  flightSpeed?: number | null
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
@@ -295,4 +298,8 @@ export interface Commands {
   exportPack: [Version, string | null]
   diagnostics: [{ images: number }, string | null]
   openData: [void, boolean]
+  watchPreview: [{ visible: boolean }, boolean]
+  screenshot: [void, boolean]
+  copyScreenshot: [void, boolean]
+  openScreenshots: [void, boolean]
 }

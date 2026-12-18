@@ -20,6 +20,7 @@ internal static partial class Program
     public static void Main()
     {
         CpuScheduling();
+        InteractionMatching();
         ConvertRoutes();
         BossCamping();
         var partyEvidence = new PartyEvidence();
@@ -305,6 +306,7 @@ internal static partial class Program
         Routing();
         NavMesh();
         DiscoveryGroups();
+        FlightSpeeds();
         BossStart();
         KiboAssociations(new());
         PartyRotation();
@@ -369,7 +371,19 @@ internal static partial class Program
     private static void MapMath()
     {
         // The map transform is a similarity in physical pixels, independent of a visible player marker.
+        Check(Geometry.Settled(new(600, 500), new(598, 504), 1080), "small registration jitter");
+        Check(!Geometry.Settled(new(600, 500), new(598, 511), 1080), "map still panning vertically");
+        Check(!Geometry.Settled(new(600, 500), new(605, 500), 1080), "map still panning horizontally");
+        Check(Geometry.Settled(new(600, 500), new(605, 500), 2160), "projection tolerance follows UI scale");
         var view = new PixelRect(70, 90, 1420, 870);
+        foreach (var pin in new[] { view.Center, new Pixel(view.X, view.Y), new Pixel(view.Right - 1, view.Bottom - 1) })
+        {
+            var clicks = Enumerable.Range(0, 3).Select(i => Geometry.MapSelection(pin, view, 1080, i)).ToArray();
+            Check(clicks[0] == pin && clicks.Distinct().Count() == 3 &&
+                clicks.All(p => p is { } hit && view.Contains(hit)), "reselect near the pin without clicking outside the map");
+            Check(Geometry.MapSelection(pin, view, 1080, 3) == null, "selection retries stop");
+        }
+        Check(Geometry.MapSelection(new(view.Right, view.Y), view, 1080, 0) == null, "pan before selecting outside the map");
         foreach (var dest in new Pixel[] { new(-490, 4817), new(1550, 250), new(1340, -4700), new(7000, 7000) })
         {
             var (start, end) = Geometry.MapPan(view, dest);

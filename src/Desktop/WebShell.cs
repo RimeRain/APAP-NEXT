@@ -15,12 +15,13 @@ internal sealed partial class Shell
     private bool _ready;
     private bool _visible = true;
     private bool _publisher;
+    private bool _previewPage;
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
     private async Task OpenWeb()
     {
-        _ready = false;
+        _ready = _previewPage = false;
         _web?.Dispose();
         try
         {
@@ -186,9 +187,10 @@ internal sealed partial class Shell
             try
             {
                 bool paint = _visible && _ready;
+                bool preview = paint && _previewPage;
                 string? payload = await Task.Run(() =>
                 {
-                    _workspace.Maintain();
+                    _workspace.Maintain(preview);
                     if (!paint) return null;
                     var snapshot = _workspace.Snapshot(true);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
@@ -267,6 +269,7 @@ internal sealed partial class Shell
             if (!Guid.TryParse(id, out _)) return;
             var command = message.GetProperty("command").GetString() ?? "";
             var body = message.GetProperty("body");
+            if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
             int intent = _workspace.ReceiveControl(command);
             // A native file dialog must run after the WebView callback has returned.
             string? file = await Dispatcher.InvokeAsync(() => Dialog(command, body), DispatcherPriority.Normal);

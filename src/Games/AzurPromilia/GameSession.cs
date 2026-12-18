@@ -30,7 +30,14 @@ public sealed partial class GameSession : IDisposable
 
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
+    internal FlightSpeed Speed { get; }
+    internal FlightHud Hud { get; }
     public string TargetMap { get; }
+    private readonly KiboSite[] _teleports;
+    private readonly double _metersPerPixel;
+
+    internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
+        point.DistanceTo(new(n.X * _metersPerPixel, n.Y * _metersPerPixel)) <= 1);
     public PageNavigation Navigation { get; }
     public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
@@ -43,12 +50,17 @@ public sealed partial class GameSession : IDisposable
 
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
-        Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null)
+        Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
+        FlightSpeed? speed = null, Func<bool>? sprint = null)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
+        Speed = speed ?? new();
+        Hud = new(text, settings.GameLocale, Speed, sprint);
         TargetMap = assets.Atlas.Id;
+        _teleports = assets.Teleports;
+        _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
         _startClient = startClient;
         _combat = combat;
@@ -57,8 +69,9 @@ public sealed partial class GameSession : IDisposable
         _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages, settings.OcrEngine);
         if (needMap && assets.MapPath != null)
         {
-            Locator = new MapLocator(assets.MapPath, assets.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);
-            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters);
+            Locator = assets.OpenLocator(settings);
+            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
+                read: text, locale: settings.GameLocale);
         }
     }
 
@@ -153,7 +166,7 @@ public sealed partial class GameSession : IDisposable
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false)
+        bool identifyingBuilding = false, Positioning? position = null)
     {
         BlockedReason = null;
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
@@ -181,8 +194,11 @@ public sealed partial class GameSession : IDisposable
         if (now < _waitUntil) return null;
         // A static window is a valid observation. It cannot confirm a change caused by a later command.
         if (frame.Sequence == _afterFrame && now - _waitUntil < 800) return null;
+        seekMap |= position?.InMap == true;
+        acceptTeleport |= position?.AwaitingDetail == true;
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
-        var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel, bossDetail,
+        var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
+            position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
             _wipeUntil > now || _reviveClicks > 0).ConfigureAwait(false);
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
@@ -242,6 +258,13 @@ public sealed partial class GameSession : IDisposable
                 run.Log.Add("hatch.view", $"{scene.Page} / {scene.Overlay ?? "-"} / {string.Join(',', scene.Hits.Keys.Take(12))}");
             run.Status("hatch.recheck");
             _waitUntil = run.NowMs + 350;
+            return null;
+        }
+        if (position?.WaitingForWorld(scene) == true)
+        {
+            Interrupt(run, "nav.teleporting");
+            if (position.LandingExpired(run.NowMs)) BlockedReason = "nav.locationFailed";
+            _waitUntil = run.NowMs + 180;
             return null;
         }
         if (scene.Transition && scene.Overlay == null && !hatchResult)

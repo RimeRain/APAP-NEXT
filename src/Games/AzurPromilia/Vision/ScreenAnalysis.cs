@@ -25,7 +25,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool probeRevive)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
-        isHomeTarget = target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
+        scanSmelt = target is "ap.smelt" or "ap.buildings";
+        isHomeTarget = scanSmelt || target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
 
         var mini = DetectCompass();
         if (mini is { } area)
@@ -235,7 +236,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         foreach (var line in words)
         {
             string text = TextMatch.Compact(line.Text);
-            if (scope is "all" or "amount" or "queue" or "recipes" or "product") HomeLine(text, line.Bounds, scope);
+            if (scope is "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
             if (Area("panelHeader").Contains(line.Bounds.Center)) panelLabels.Add(text);
             foreach (var (name, condition) in rules.Words)

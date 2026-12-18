@@ -1,10 +1,13 @@
 namespace Apap.Core;
 
+public sealed record ProductionOrder(int Recipe, int Quantity);
+
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
     bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
     int Cooldown = 5, int Dwell = 0,
-    bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0)
+    bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
+    ProductionOrder[]? Orders = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }

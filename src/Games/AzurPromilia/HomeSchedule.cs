@@ -3,8 +3,12 @@ namespace Apap.Games.AzurPromilia;
 public sealed record NestPlan(int Number, int[] Seconds, int Scroll, DateTimeOffset Checked,
     DateTimeOffset? Ends, DateTimeOffset Visit);
 
+public sealed record BuildingPosition(string Kind, int Number, int Scroll);
+
 public sealed record HomeIndex(int Mill = 0, DateTimeOffset Scanned = default, NestPlan[]? Nests = null,
-    int MillScroll = 0, DateTimeOffset MillChecked = default);
+    int MillScroll = 0, DateTimeOffset MillChecked = default,
+    BuildingPosition[]? Buildings = null, DateTimeOffset BuildingsChecked = default,
+    string? SmeltCandidates = null, DateTimeOffset SmeltVerified = default);
 
 public sealed class HomeSchedule
 {

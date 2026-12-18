@@ -5,6 +5,22 @@ import { appendJobs, compile, copy, flatten, insert, readWorkflow, row, valid, w
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
 
+test('smelting keeps independent priorities, repeated products and per-order MAX', () => {
+  const r = row('smelt')
+  assert.equal(r.orders.length, 12)
+  assert.ok(r.orders.every(o => o.quantity === 0 && o.recipe === -1))
+  r.orders[0].recipe = 2
+  r.orders[1] = {recipe: 2, quantity: 500}
+  r.orders[8].recipe = 6
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(r), '')), []).plan
+  assert.deepEqual(compile(saved, [], '').jobs[0].orders, r.orders)
+  const other = copy(r)
+  other.orders[1].quantity = 501
+  assert.ok(check(r) && !check(other))
+  r.orders[7].recipe = 4
+  assert.ok(!check(r))
+})
+
 test('home harvest stays a single step before production after export and import', () => {
   const saved = workflowFile(plan(row('harvest'), row('mill'), row('hatch')), '')
   const { jobs, workflow } = compile(readWorkflow(JSON.stringify(saved), []).plan, [], '')

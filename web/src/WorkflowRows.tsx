@@ -6,7 +6,7 @@ import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { copy, insert, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -53,6 +53,34 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       {number('seconds', 1, 600, 'farm.limit')}{number('rounds', 1, 999, 'task.rounds')}
       <small>{t('farm.help')}</small>
     </>}
+    {r.kind === 'smelt' && r.orders && <div className="smelt-plans">
+      {['smelt.first', 'smelt.second', 'smelt.shop'].map((key, unit) => {
+        const group = r.orders!.slice(unit * 4, unit * 4 + 4)
+        return <details key={key}>
+          <summary>{t(key)} · {group.filter(o => o.recipe >= 0).length}/4</summary>
+          {group.map(({ recipe, quantity }, i) => {
+            const name = `${t(key)} ${i + 1}`
+            function update(product: number, amount: number) {
+              patch({ orders: r.orders!.map((o, j) => j === unit * 4 + i ? { recipe: product, quantity: amount } : o) })
+            }
+            return <div key={i} className="smelt-order">
+              <span>{i + 1}</span>
+              <select aria-label={name} value={recipe} onChange={e => update(Number(e.target.value), quantity)}>
+                <option value={-1}>{t('smelt.skip')}</option>
+                {Array.from({ length: unit === 2 ? 7 : 4 }, (_, n) => <option key={n} value={n}>{t('smelt.product.' + n)}</option>)}
+              </select>
+              <input type="number" min={0} max={500} disabled={recipe < 0} defaultValue={quantity} aria-label={name + ' ' + t('smelt.quantity')}
+                  onBlur={e => {
+                    const n = Math.min(500, Math.max(0, Math.trunc(Number(e.target.value))))
+                    e.target.value = String(n)
+                    if (quantity !== n) update(recipe, n)
+                  }} />
+            </div>
+          })}
+        </details>
+      })}
+      <small>{t('smelt.help')}</small>
+    </div>}
     {r.kind === 'hatch' && check('rescan', 'home.rescanOnce')}
     {r.kind === 'mill' && <>
       <div className="wf-recipes">{[0, 1, 2, 3, 4, 5, 6].map(n => {
@@ -91,6 +119,7 @@ export function WorkflowRows(props: Props) {
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
+      : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
       : r.kind === 'hatch' && r.rescan ? t('home.rescanOnce') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip')].filter(Boolean).join(' · ')

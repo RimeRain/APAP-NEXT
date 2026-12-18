@@ -1,14 +1,15 @@
 import type { Job, Snapshot, Summary } from './model'
 
-export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'mill', 'hatch', 'shutdown'] as const
+export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['harvest', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export const utilityKinds = ['harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
+  orders?: Job['orders']
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
   binding?: Rule; target?: string; when?: Rule
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; farmRoutes?: string[]; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
@@ -30,6 +31,7 @@ export type RecordLine = Pick<Snapshot, 'state' | 'status'> & FlowProgress
 export function row(kind: Kind): Row {
   return { id: crypto.randomUUID(), kind, ...(kind === 'farm' ? {smart:true, collect:false} : {}), enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
     gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : kind === 'farm' ? 90 : 10, route: '', rounds: kind === 'farm' || utilityKinds.some(k => k === kind) ? 1 : 0, confirm: false,
+    ...(kind === 'smelt' && { orders: Array.from({length: 12}, () => ({ recipe: -1, quantity: 0 })) }),
     resume: false, body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
 }
 export function copy(r: Row): Row {
@@ -44,6 +46,7 @@ export function copyRows(rows: Row[]) {
   const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
+      ...(r.orders && { orders: r.orders.map(order => ({ ...order })) }),
       ...(r.alternate && { alternate: r.alternate.map(clone) }),
       ...(r.rules && { rules: r.rules.map(remap) }),
       ...(r.bindings && { bindings: Object.fromEntries(Object.entries(r.bindings).map(([k,v]) => [k,remap(v)])) }),
@@ -72,6 +75,8 @@ export function valid(data: Library): boolean {
   }
   function rows(list: Row[], depth: number, root = false): boolean {
     return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
+      (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
+        o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
       (r.kind !== 'farm' || (
         (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
         range(r.soft ?? 0,0,500) && range(r.hard ?? 0,0,500) && range(r.deathRetryCount ?? 0,0,2) &&
@@ -143,6 +148,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'mill': jobs.push({ ...base, plugin: 'mill', recipe: r.recipes[0], recipes: r.recipes,
         quantity: r.quantity, preferHighQuality: r.high }); break
+      case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan }); break
       case 'wait': break
@@ -180,6 +186,7 @@ export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? job.category : job.plugin
   const item = row(kind)
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
@@ -206,7 +213,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

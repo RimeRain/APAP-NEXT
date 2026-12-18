@@ -90,9 +90,9 @@ internal sealed partial class Workbench
                     try
                     {
                         var input = Body<Route>(body.GetProperty("route"));
-                        var atlas = _library.AssetsFor(input.MapId).Atlas;
-                        var route = input.Checked(atlas, editing: true);
-                        return new GroundPlanner(atlas, route).Plan(route, local.Token);
+                        var assets = _library.AssetsFor(input.MapId);
+                        var route = input.Checked(assets.Atlas, editing: true);
+                        return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, local.Token);
                     }
                     finally
                     {

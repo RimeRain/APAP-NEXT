@@ -30,6 +30,7 @@ public sealed class GameSession : IDisposable
     public Settings Settings { get; }
     public string TargetMap { get; }
     public PageNavigation Navigation { get; }
+    public NavMeshPack? NavMesh { get; }
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
@@ -46,6 +47,7 @@ public sealed class GameSession : IDisposable
         _device = device;
         _startClient = startClient;
         _combat = combat;
+        NavMesh = assets.NavMesh;
         Navigation = new(assets.Pages, settings);
         _vision = new GameVision(assets.VisualRoot, settings.GameLocale, text, assets.ModelRoot, assets.Pages, settings.OcrEngine);
         if (needMap && assets.MapPath != null)

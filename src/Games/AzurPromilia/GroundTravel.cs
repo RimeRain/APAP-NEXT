@@ -38,7 +38,7 @@ public sealed class GroundTravel
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
-        _movement = new Movement(game.Settings, new GroundPlanner(atlas, route));
+        _movement = new Movement(game.Settings, new GroundPlanner(atlas, route, game.NavMesh));
         _anchors = route.Points.Where(p => p.Teleport.HasValue).Select(p => p.Teleport!.Value).Distinct().ToArray();
     }
 

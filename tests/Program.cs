@@ -98,6 +98,7 @@ internal static partial class Program
         Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
         TimedFlight(takeoff, air);
         Routing();
+        NavMesh();
         DiscoveryGroups();
         BossStart();
         KiboAssociations(new());

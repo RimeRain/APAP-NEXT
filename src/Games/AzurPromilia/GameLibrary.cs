@@ -23,6 +23,7 @@ public sealed class GameLibrary
     private readonly string _locale;
     private readonly Version _version;
     private readonly Dictionary<string, (Route Route, RouteSource Source, string Path, string Hash)> _library = [];
+    private readonly Dictionary<string, NavMeshPack?> _navMeshes = [];
     private string AtlasConfig => Path.Combine(_atlasDirectory, "active.json");
     private sealed record LocalAtlas(AtlasInfo Data, string Image, string? PreferredRoute = null);
 
@@ -63,7 +64,7 @@ public sealed class GameLibrary
         Reload();
     }
 
-    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath);
+    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMeshFor(Atlas.Id));
 
     // Read-only lookup for queued jobs. Switching the editor never changes a running job's imagery.
     public GameAssets AssetsFor(string id)
@@ -72,12 +73,26 @@ public sealed class GameLibrary
         if (id == Atlas.Id) return Assets();
         var dir = Path.Combine(_home, "maps", id);
         var path = Path.Combine(dir, "active.json");
-        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null };
+        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMesh = NavMeshFor(id) };
         var local = JsonFile.Read<LocalAtlas>(path);
         if (local.Data?.Id != id) throw new DataError("atlas.invalid");
         var image = PackFiles.ValidName(local.Image) ? Path.Combine(dir, local.Image) : null;
         if (!File.Exists(image)) image = null;
-        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image };
+        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image, NavMesh = NavMeshFor(id) };
+    }
+
+    public NavMeshPack? NavMeshFor(string id)
+    {
+        if (!Supported(id)) return null;
+        if (_navMeshes.TryGetValue(id, out var cached)) return cached;
+        NavMeshPack? loaded = null;
+        try { loaded = NavMeshPack.TryLoadForMap(_home, id); }
+        catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException)
+        {
+            _log.Add("nav.meshInvalid", id);
+        }
+        _navMeshes[id] = loaded;
+        return loaded;
     }
 
     public AtlasInfo[] Atlases() => new[] { "sprout-valley", "felis" }.Select(id =>
@@ -178,6 +193,7 @@ public sealed class GameLibrary
 
     public void Reload()
     {
+        _navMeshes.Clear();
         PreferredRoute = null;
         Atlas = new(Id: _localMap);
         MapPath = null;

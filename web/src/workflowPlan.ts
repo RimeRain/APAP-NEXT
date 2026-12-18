@@ -1,13 +1,13 @@
 import type { Job, Snapshot, Summary } from './model'
 
-export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'mill', 'hatch', 'shutdown'] as const
+export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'mill', 'hatch', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export const utilityKinds = ['harvest', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
   binding?: Rule; target?: string; when?: Rule
@@ -143,6 +143,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'mill': jobs.push({ ...base, plugin: 'mill', recipe: r.recipes[0], recipes: r.recipes,
         quantity: r.quantity, preferHighQuality: r.high }); break
+      case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan }); break
       case 'wait': break
       default: throw new Error('error.job')

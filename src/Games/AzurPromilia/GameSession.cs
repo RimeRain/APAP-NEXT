@@ -152,7 +152,7 @@ public sealed partial class GameSession : IDisposable
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
-        bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false)
+        bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false)
     {
         BlockedReason = null;
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
@@ -265,7 +265,9 @@ public sealed partial class GameSession : IDisposable
             _waitUntil = run.NowMs + 350;
             return null;
         }
-        bool accepted = (pendingCard && scene.Overlay == "ap.cost" && scene.Hits.ContainsKey("confirmCard")) ||
+        // Harvest backs out one layer at a time instead of clicking a popup's close or dismiss hit.
+        bool accepted = (returningFromHarvest && scene.Overlay is null or "ap.settlement" or "ap.blocker" && !scene.Hits.ContainsKey("danger")) ||
+                        (pendingCard && scene.Overlay == "ap.cost" && scene.Hits.ContainsKey("confirmCard")) ||
                         (hatchResult && scene.Overlay is null or "ap.blocker" or "ap.settlement") ||
                         (scene.Overlay == "ap.teleport" && acceptTeleport) ||
                         (scene.Overlay == "ap.settlement" && awaitingReward);

@@ -168,6 +168,13 @@ internal static partial class Program
         Check(HomeSchedule.RowStart([(22, 1), (28, 3)]) == 0, "reject conflicting row labels");
         var now = DateTimeOffset.UnixEpoch;
         var plan = HomeSchedule.Plan(10, [4200, 5400, 5400], 2, now);
+        var client = new PixelRect(1, 31, 1920, 1080);
+        Check(HomeHarvest.Basket(client, false) == new Pixel(382, 762) &&
+            HomeHarvest.Basket(client, true) == new Pixel(1666, 906), "basket centres exclude the window border");
+        Check(HomeHarvest.ReturnStep("ap.menu", "ap.settlement", 1) == HomeHarvest.ReturnAction.Escape &&
+            HomeHarvest.ReturnStep("ap.world", null, 2) == HomeHarvest.ReturnAction.Escape, "only stop at unobstructed menu");
+        Check(HomeHarvest.ReturnStep("ap.home", null, 6) == HomeHarvest.ReturnAction.Stop &&
+            HomeHarvest.ReturnStep("ap.menu", null, 6) == HomeHarvest.ReturnAction.Arrived, "check last escape before timeout");
         Check(plan.Ends == now.AddMinutes(250) && plan.Visit == now.AddMinutes(220), "queue end and advance visit");
         Check(HomeSchedule.Matches(plan, 3, 2, 1800, plan.Visit), "match queue after two completions");
         Check(HomeSchedule.Matches(plan, 3, 2, 0, plan.Visit), "allow detail reading when clock is missing");

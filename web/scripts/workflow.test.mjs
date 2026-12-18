@@ -5,6 +5,14 @@ import { appendJobs, compile, copy, flatten, insert, readWorkflow, row, valid, w
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
 
+test('home harvest stays a single step before production after export and import', () => {
+  const saved = workflowFile(plan(row('harvest'), row('mill'), row('hatch')), '')
+  const { jobs, workflow } = compile(readWorkflow(JSON.stringify(saved), []).plan, [], '')
+  assert.deepEqual(jobs.map(j => j.plugin), ['harvest', 'mill', 'hatch'])
+  assert.equal(jobs[0].rounds, 1)
+  assert.equal(workflow.groups[0].steps[0].count, 1)
+})
+
 test('power stays last, cannot be nested or duplicated, and copies are disarmed', () => {
   const power = row('shutdown')
   assert.equal(power.enabled, false)

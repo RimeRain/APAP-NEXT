@@ -201,7 +201,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             Nests = _homeSchedule.Index.Nests ?? [],
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "explore" ? _text(state.RouteName) : state.RouteName,
+            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "explore" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
@@ -265,7 +265,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
-    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch];
+    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, HomeTask.Mill, HomeTask.Hatch];
 
     private static void ValidateJob(Job job)
     {
@@ -273,6 +273,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
+            job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
@@ -359,6 +360,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
                                   levelFlight: routes[job.RouteId].Flight)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
+                              : job.Plugin == Harvest.Spec.Id ? new Harvest(session)
                               : new HomeTask(session, job, _homeSchedule);
             }
             catch { session.Dispose(); throw; }

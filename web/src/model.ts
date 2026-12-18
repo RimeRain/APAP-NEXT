@@ -90,7 +90,7 @@ export type Settings = {
 export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch'
+  plugin: 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest'
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean

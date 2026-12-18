@@ -18,6 +18,7 @@ function parseJob(value: unknown): Job | undefined {
     return { plugin, routeId: '', rounds, resume, category }
   }
   if (routeId || resume) return
+  if (plugin === 'harvest' && !loop) return { plugin, routeId: '', rounds, resume, category: 'daily' }
   if (plugin === 'hatch') {
     const { rescan } = value as Record<string, unknown>
     if ((loop != null && typeof loop !== 'boolean') || (loop && rounds !== 1) ||

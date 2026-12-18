@@ -25,7 +25,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool probeRevive)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
-        isHomeTarget = target is "ap.buildings" or "ap.mill" or "ap.hatch";
+        isHomeTarget = target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
 
         var mini = DetectCompass();
         if (mini is { } area)
@@ -141,7 +141,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         else if (!hits.ContainsKey("teleportTitle") && !hits.ContainsKey("teleport"))
             hits.Remove("transportCost");
 
-        if (mini is null && target is "ap.buildings" or "ap.hatch" or "ap.mill")
+        if (mini is null && isHomeTarget)
             await HomeControls(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";

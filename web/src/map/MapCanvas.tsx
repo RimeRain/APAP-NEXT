@@ -231,7 +231,11 @@ export function MapCanvas({ atlas, visible, ed, route, preview, panelOpen = true
               switching.run(async () => { await selectMap(otherMap); setMenu(undefined) })}>
               <MapPinned size={15} />{t('atlas.switch', { name: t('atlas.' + otherMap) })}
             </button>}
-            <button disabled={!atlas || !atHome || taskActive} onClick={() => { setMenu(undefined); showMapDialog('import') }}>
+            <button disabled={!atlas || !atHome || taskActive} onClick={() => {
+              setMenu(undefined)
+              if (atlas?.hasImage) showMapDialog('import')
+              else configure('atlas')
+            }}>
               <ImagePlus size={15} />{t(atlas?.hasImage ? 'atlas.replace' : 'atlas.import')}
             </button>
             <button onClick={() => { setMenu(undefined); configure('map') }}>
@@ -241,7 +245,7 @@ export function MapCanvas({ atlas, visible, ed, route, preview, panelOpen = true
         </div>
         {atlas && !hasImage && !empty && <button className="float grid-badge" onClick={() => {
           if (imageError) retry(n => n + 1)
-          else showMapDialog('import')
+          else configure('atlas')
         }}><ImagePlus size={14} />{t(imageError ? 'map.imageRetry' : 'map.import')}</button>}
         {atlas && !ed && !empty && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
       </div>
@@ -272,7 +276,8 @@ export function MapCanvas({ atlas, visible, ed, route, preview, panelOpen = true
         <h2>{t(imageError ? 'map.imageError' : 'map.empty')}</h2>
         <p>{t(atlas ? 'map.emptyHelp' : 'map.browserHelp')}</p>
         {atlas && <div className="h-stack">
-          <button className="button primary" disabled={!atHome || taskActive} onClick={() => showMapDialog('import')}>
+          <button className="button primary" disabled={!atHome || taskActive} onClick={() => showMapDialog('download')}>{t('atlas.download')}</button>
+          <button className="button" disabled={!atHome || taskActive} onClick={() => showMapDialog('import')}>
             <ImagePlus size={16} />{t('map.import')}
           </button>
           {imageError ? <button className="button" onClick={() => retry(n => n + 1)}>{t('map.imageRetry')}</button>

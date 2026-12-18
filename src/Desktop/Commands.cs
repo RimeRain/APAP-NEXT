@@ -10,6 +10,42 @@ internal sealed partial class Workbench
 {
     private string? _chosenExe;
     private CancellationTokenSource? _preview;
+    private CancellationTokenSource? _mapDownload;
+    private volatile AtlasProgress? _mapProgress;
+
+    private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
+    {
+        using var local = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        lock (_control)
+        {
+            if (_mapDownload != null) throw new DataError("atlas.busy");
+            _mapDownload = local;
+        }
+        try
+        {
+            if (_engine.Active) throw new DataError("settings.running");
+            if (_library.Workshop.Active("map").Any()) throw new DataError("atlas.workshop");
+            var png = await AtlasDownload.FetchAsync(_root, id, source, value => _mapProgress = value, local.Token);
+            await _changes.WaitAsync(local.Token);
+            try
+            {
+                local.Token.ThrowIfCancellationRequested();
+                if (_engine.Active) throw new DataError("settings.running");
+                _library.InstallDownload(id, png);
+                return true;
+            }
+            finally { _changes.Release(); }
+        }
+        catch (OperationCanceledException) when (local.IsCancellationRequested) { return false; }
+        finally
+        {
+            lock (_control)
+            {
+                _mapProgress = null;
+                _mapDownload = null;
+            }
+        }
+    }
 
     private static T Body<T>(JsonElement value) => value.Deserialize<T>(JsonFile.Options) ?? throw new DataError("error.json");
     private static string ReadString(JsonElement obj, string field) => obj.GetProperty(field).GetString() ?? "";
@@ -18,6 +54,11 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "downloadMap": return await DownloadMap(ReadString(body, "id"), ReadString(body, "source"), cancel);
+            case "mapProgress": return _mapProgress;
+            case "cancelMap":
+                lock (_control) _mapDownload?.Cancel();
+                return true;
             case "pause":
             case "stop":
             case "resume":

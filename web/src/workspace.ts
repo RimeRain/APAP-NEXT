@@ -33,7 +33,7 @@ export function useWorkspaceState() {
   const [starting, setStarting] = useState(false)
   const [highlight, setHighlight] = useState<Highlight>()
   const [editRequest, setEditRequest] = useState<{ id: string }>()
-  const [mapDialog, showMapDialog] = useState<'import' | 'calibrate'>()
+  const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
   const switchBusy = useRef(false)
   const [switchingMap, setSwitchingMap] = useState(false)
@@ -56,7 +56,12 @@ export function useWorkspaceState() {
     return () => { live = false }
   }, [attempt])
 
-  const configure = (view: Preferences) => { setTab(view); go('settings') }
+  const scrollToAtlas = useRef(false)
+  const configure = (view: Preferences | 'atlas') => {
+    scrollToAtlas.current = view === 'atlas'
+    setTab(view === 'atlas' ? 'map' : view)
+    go('settings')
+  }
   function showDiscoveries(mapId?: string, mark?: Discovery) {
     setDiscoveryTarget({ mapId, mark })
     setAllDates(false)
@@ -174,7 +179,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    page, go, tab, setTab, configure, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
+    page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
     selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark,

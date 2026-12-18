@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { request, useActive } from './bridge'
 import { ThirdParty } from './Diagnostics'
@@ -249,12 +249,18 @@ function PatrolOptions({ settings, update }: SectionProps) {
 }
 
 function Calibration({ settings, update }: SectionProps) {
-  const { home, showMapDialog } = useWorkspace()
+  const { home, showMapDialog, scrollToAtlas } = useWorkspace()
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!scrollToAtlas.current || !panel.current) return
+    panel.current.scrollIntoView({ block: 'start' })
+    scrollToAtlas.current = false
+  }, [home, scrollToAtlas])
   if (!home) return null
   const { atlas } = home
   return <>
     <PatrolOptions settings={settings} update={update} />
-    <section className="panel panel-section stack">
+    <section ref={panel} className="panel panel-section stack">
       <Caption side={<span className="tag">{t(atlas.hasImage ? 'atlas.loaded' : 'atlas.empty')}</span>}>
         {t('atlas.title')}
       </Caption>
@@ -268,6 +274,7 @@ function Calibration({ settings, update }: SectionProps) {
         })}</Fact>
       </div>
       <div className="h-stack">
+        <button className="button primary" onClick={() => showMapDialog('download')}>{t('atlas.download')}</button>
         <button className="button" onClick={() => showMapDialog('import')}>{t(atlas.hasImage ? 'atlas.replace' : 'atlas.import')}</button>
         <button className="button" onClick={() => showMapDialog('calibrate')}>{t('atlas.calibrate')}</button>
       </div>

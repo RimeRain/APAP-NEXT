@@ -6,8 +6,12 @@ namespace Apap.Games.AzurPromilia;
 public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     IReadOnlyDictionary<long, DiscoveryMeasurement> Measurements)
 {
-    public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special) => Rows.Where(d =>
+    // Journal timestamps are local. The game day changes at 04:00, not midnight.
+    public static DateTime ScanDay(DateTimeOffset local) => local.DateTime.AddHours(-4).Date;
+
+    public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special, DateTime scanDay) => Rows.Where(d =>
         d.MapId == atlas.Id && string.IsNullOrEmpty(d.Review) && atlas.Contains(d.Position) &&
+        (d.Source == "manual" || ScanDay(d.Time) == scanDay) &&
         (eggs && d.Kind == "discovery.egg" || special && d.Kind == "discovery.special") &&
         !d.Detail.EndsWith("|unknown", StringComparison.Ordinal)).ToArray();
 
@@ -123,13 +127,14 @@ public sealed partial class KiboResources
                 first.Add(d.Id);
                 continue;
             }
+            var day = DiscoverySnapshot.ScanDay(d.Time);
             if (obs.Proof is { Image: { Length: > 0 } image, Origin: { } origin })
             {
-                var view = (d.Time.Date, d.MapId, image, FarmSource(d));
+                var view = (day, d.MapId, image, FarmSource(d));
                 if (views.TryGetValue(view, out var actual) && actual.DistanceTo(origin) > 4) continue;
                 views.TryAdd(view, origin);
             }
-            var key = (d.Time.Date, d.MapId, d.Kind, FarmSource(d));
+            var key = (day, d.MapId, d.Kind, FarmSource(d));
             if (!days.TryGetValue(key, out var groups)) days[key] = groups = [];
             var options = groups.Where(g => Compatible(obs, g, site)).Take(2).ToArray();
             // A clipped bearing compatible with two measured sites cannot identify either.

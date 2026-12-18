@@ -1,10 +1,11 @@
+import { useWorkspace } from './workspace'
 import { useState } from 'react'
-import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout, Swords, Egg } from 'lucide-react'
+import { CheckCheck, ChevronDown, ChevronsDown, GitBranch, GripHorizontal, Mic, Plus, Route, Search, Sprout, Egg } from 'lucide-react'
 import { t } from './text'
 import { icons } from './WorkflowRows'
-import type { Kind, Row } from './workflowPlan'
+import { utilityKinds, type Kind, type Row } from './workflowPlan'
 
-const upcoming = { farm: Swords, egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
+const upcoming = { egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
   breakLoop: GitBranch, nextLoop: GitBranch }
 type Item = Kind | keyof typeof upcoming
 const groups: { key: string; items: Item[] }[] = [
@@ -12,13 +13,14 @@ const groups: { key: string; items: Item[] }[] = [
   { key: 'routes', items: ['check', 'record', 'follow'] },
   { key: 'control', items: ['loop', 'wait', 'condition', 'breakLoop', 'nextLoop'] },
   { key: 'finish', items: ['gather', 'shutdown'] },
-  { key: 'home', items: ['daily', 'mail', 'mill', 'hatch'] },
+  { key: 'home', items: [...utilityKinds] },
 ]
 const available = (item: Item): item is Kind => Object.hasOwn(icons, item)
 
 export function WorkflowPicker({ depth, rows, inside, add, pick }: {
   depth: number; rows: Row[]; inside: string; add: (kind: Kind) => void; pick: (target?: string) => void
 }) {
+  const { disabledPlugins } = useWorkspace()
   const [query, search] = useState('')
   const [closed, fold] = useState<string[]>([])
   const [height, resize] = useState(48)
@@ -26,7 +28,7 @@ export function WorkflowPicker({ depth, rows, inside, add, pick }: {
   const filter = query.trim().toLowerCase()
   const visible = groups.map(({ key, items }) => {
     const title = t('wf.group.' + key)
-    return { key, title, items: items.filter(item => [title, t('task.' + item), item].some(v => v.toLowerCase().includes(filter))) }
+    return { key, title, items: items.filter(item => !disabledPlugins.includes(item) && [title, t('task.' + item), item].some(v => v.toLowerCase().includes(filter))) }
   }).filter(group => group.items.length)
   function tile(item: Item) {
     const title = t('task.' + item)

@@ -6,7 +6,7 @@ namespace Apap.Plugins.Home;
 
 public sealed partial class HomeTask
 {
-    private bool _started, _scanComplete, _aborted;
+    private bool _started, _scanComplete;
     private DateTimeOffset _wake, _measured;
     private int[]? _targets;
     private int _number, _slot;
@@ -151,6 +151,6 @@ public sealed partial class HomeTask
         schedule.Index = schedule.Index with { Nests = Plans.Where(p => p.Number != _number).Append(plan).OrderBy(p => p.Number).ToArray() };
         run.Log.Add(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");
-        return Finish(run, _idle > 0);
+        return Finish(run, _idle > 0 ? "home.partial" : null);
     }
 }

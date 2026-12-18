@@ -1,15 +1,18 @@
 import type { Job, Snapshot, Summary } from './model'
 
-export const kinds = ['patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'mill', 'hatch', 'shutdown'] as const
+export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'mill', 'hatch', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
+export const utilityKinds = ['mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
   binding?: Rule; target?: string; when?: Rule
+  smart?: boolean; soft?: number; hard?: number; collect?: boolean; farmRoutes?: string[]; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
+  deathRetryCount?: number
   id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
   recipes: number[]; high: boolean; quantity: number; rescan: boolean
@@ -25,15 +28,16 @@ export type FlowProgress = {
 }
 export type RecordLine = Pick<Snapshot, 'state' | 'status'> & FlowProgress
 export function row(kind: Kind): Row {
-  return { id: crypto.randomUUID(), kind, enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
-    gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : 10, route: '', rounds: ['mill', 'hatch', 'daily', 'mail'].includes(kind) ? 1 : 0, confirm: false,
+  return { id: crypto.randomUUID(), kind, ...(kind === 'farm' ? {smart:true, collect:false} : {}), enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
+    gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : kind === 'farm' ? 90 : 10, route: '', rounds: kind === 'farm' || utilityKinds.some(k => k === kind) ? 1 : 0, confirm: false,
     resume: false, body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
 }
 export function copy(r: Row): Row {
   return copyRows([r])[0]
 }
-export function flatten(rows: Row[]): Row[] {
-  return rows.flatMap(r => [r, ...flatten(r.body), ...flatten(r.alternate ?? [])])
+export function flatten(rows: Row[], enabledOnly = false): Row[] {
+  return rows.flatMap(r => enabledOnly && !r.enabled ? [] :
+    [r, ...flatten(r.body, enabledOnly), ...flatten(r.alternate ?? [], enabledOnly)])
 }
 export function copyRows(rows: Row[]) {
   const ids = new Map(flatten(rows).map(r => [r.id, crypto.randomUUID()]))
@@ -68,11 +72,19 @@ export function valid(data: Library): boolean {
   }
   function rows(list: Row[], depth: number, root = false): boolean {
     return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
+      (r.kind !== 'farm' || (
+        (r.smart === undefined || typeof r.smart === 'boolean') && (r.collect === undefined || typeof r.collect === 'boolean') &&
+        range(r.soft ?? 0,0,500) && range(r.hard ?? 0,0,500) && range(r.deathRetryCount ?? 0,0,2) &&
+        (r.axis === undefined || Array.isArray(r.axis) && r.axis.length > 0 && r.axis.length <= 32 &&
+          r.axis.every(k => ['attack','E','Q','R','1','2','3','4'].includes(k))) &&
+        (r.farmRoutes === undefined || Array.isArray(r.farmRoutes) && r.farmRoutes.length <= 256 &&
+          new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())) &&
+        range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
       Array.isArray(r.recipes) && r.recipes.length > 0 && r.recipes.every(n => range(n, 0, 6)) &&
-      new Set(r.recipes).size === r.recipes.length && range(r.seconds, 1, 86400) &&
+      new Set(r.recipes).size === r.recipes.length && range(r.seconds, 1, r.kind === 'farm' ? 600 : 86400) &&
       (r.kind !== 'shutdown' || (root && i === list.length - 1 && range(r.seconds, 15, 300))) &&
       (r.kind === 'condition' ? depth < 8 && rows(r.body, depth+1) && rows(r.alternate ?? [], depth+1)
         : r.alternate === undefined && (r.kind === 'loop' ? root && rows(r.body, 0) : Array.isArray(r.body) && !r.body.length)))
@@ -112,6 +124,15 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
     const first = jobs.length
     const base: Job = { plugin: 'rewards', routeId: '', category: 'daily', rounds: r.rounds || 1, resume: false }
     switch (r.kind) {
+      case 'farm': {
+        if (r.hard && (r.soft ?? 0) >= r.hard) throw new Error('farm.zoneError')
+        const selected = r.farmRoutes?.length ? r.farmRoutes : r.route ? [r.route] : patrol.map(job => job.routeId)
+        if (!selected.length) throw new Error('wf.noRoute')
+        jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
+          deathRetryCount:r.deathRetryCount,
+          smart:r.smart, soft:r.soft, hard:r.hard, collect:r.collect ?? (r.smart === undefined), axis: r.axis, delay: r.delay, cooldown: r.cooldown, dwell: r.dwell })))
+        break
+      }
       case 'patrol': {
         const list: Job[] = r.route ? [{ ...base, plugin: 'patrol', routeId: r.route, resume: r.resume }]
           : patrol.filter(j => !r.map || routes.some(s => s.id === j.routeId && s.mapId === r.map))
@@ -157,7 +178,9 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? job.category : job.plugin
   const item = row(kind)
-  return { ...item, enabled: !job.loop, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
+  return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    deathRetryCount:job.deathRetryCount,
+    smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
     high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan }
 }
@@ -182,7 +205,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'map', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

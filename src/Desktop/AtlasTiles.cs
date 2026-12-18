@@ -7,6 +7,9 @@ internal sealed class AtlasTiles : IDisposable
 {
     public const int CssTileSize = 256;
     public const int TilePixels = 512;
+    // One source pixel of real adjacent imagery on each edge, displayed at half a CSS pixel.
+    private const int Bleed = 1;
+    private const int OutputPixels = TilePixels + 2 * Bleed;
     public const int MinZoom = -8;
     public const int MaxZoom = 6;
     private const int OverviewMaxEdge = 2048;
@@ -50,8 +53,8 @@ internal sealed class AtlasTiles : IDisposable
             double ky = src.Height / (double)pyramid.Height;
             double ax = step * kx;
             double ay = step * ky;
-            double bx = (sx0 + 0.5 * step) * kx - 0.5;
-            double by = (sy0 + 0.5 * step) * ky - 0.5;
+            double bx = (sx0 + (0.5 - Bleed) * step) * kx - 0.5;
+            double by = (sy0 + (0.5 - Bleed) * step) * ky - 0.5;
 
             using var transform = new Mat(2, 3, MatType.CV_64FC1);
             transform.Set(0, 0, ax);
@@ -63,7 +66,7 @@ internal sealed class AtlasTiles : IDisposable
 
             var interp = ax < 0.999 || ay < 0.999 ? InterpolationFlags.Cubic : InterpolationFlags.Linear;
             using var tile = new Mat();
-            Cv2.WarpAffine(src, tile, transform, new Size(TilePixels, TilePixels),
+            Cv2.WarpAffine(src, tile, transform, new Size(OutputPixels, OutputPixels),
                 interp | InterpolationFlags.WarpInverseMap, BorderTypes.Replicate);
 
             bool partial = sx0 < 0 || sy0 < 0 || sx1 > pyramid.Width || sy1 > pyramid.Height;
@@ -79,15 +82,15 @@ internal sealed class AtlasTiles : IDisposable
             }
             if (partial)
             {
-                int u0 = Math.Clamp((int)Math.Ceiling(-sx0 / step - 0.5), 0, TilePixels);
-                int u1 = Math.Clamp((int)Math.Floor((pyramid.Width - sx0) / step - 0.5) + 1, 0, TilePixels);
-                int v0 = Math.Clamp((int)Math.Ceiling(-sy0 / step - 0.5), 0, TilePixels);
-                int v1 = Math.Clamp((int)Math.Floor((pyramid.Height - sy0) / step - 0.5) + 1, 0, TilePixels);
+                int u0 = Math.Clamp((int)Math.Ceiling(-sx0 / step - 0.5) + Bleed, 0, OutputPixels);
+                int u1 = Math.Clamp((int)Math.Floor((pyramid.Width - sx0) / step - 0.5) + 1 + Bleed, 0, OutputPixels);
+                int v0 = Math.Clamp((int)Math.Ceiling(-sy0 / step - 0.5) + Bleed, 0, OutputPixels);
+                int v1 = Math.Clamp((int)Math.Floor((pyramid.Height - sy0) / step - 0.5) + 1 + Bleed, 0, OutputPixels);
                 if (u0 >= u1 || v0 >= v1) return (BlankPng, "image/png");
-                if (v0 > 0) output[new Rect(0, 0, TilePixels, v0)].SetTo(Scalar.All(0));
-                if (v1 < TilePixels) output[new Rect(0, v1, TilePixels, TilePixels - v1)].SetTo(Scalar.All(0));
+                if (v0 > 0) output[new Rect(0, 0, OutputPixels, v0)].SetTo(Scalar.All(0));
+                if (v1 < OutputPixels) output[new Rect(0, v1, OutputPixels, OutputPixels - v1)].SetTo(Scalar.All(0));
                 if (u0 > 0) output[new Rect(0, v0, u0, v1 - v0)].SetTo(Scalar.All(0));
-                if (u1 < TilePixels) output[new Rect(u1, v0, TilePixels - u1, v1 - v0)].SetTo(Scalar.All(0));
+                if (u1 < OutputPixels) output[new Rect(u1, v0, OutputPixels - u1, v1 - v0)].SetTo(Scalar.All(0));
             }
             return (output.ToBytes(".png", TilePngParams), "image/png");
         }

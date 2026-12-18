@@ -3,7 +3,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum Arrival { Approaching, Confirmed, Skip }
+public enum Arrival { Approaching, Confirmed, Skip, Unavailable }
 
 /// <summary>One destination at a time. A transport request never advances the waypoint itself.</summary>
 public sealed class GroundTravel
@@ -11,6 +11,9 @@ public sealed class GroundTravel
     private readonly GameSession _game;
     private readonly Positioning _position;
     private readonly Movement _movement;
+    private readonly GroundPlanner _planner;
+    private readonly Route _route;
+    private int _index;
     private readonly WorldPoint[] _anchors;
     private readonly HashSet<WorldPoint> _used = [];
     private Waypoint? _target;
@@ -32,18 +35,24 @@ public sealed class GroundTravel
     private bool _wasControlling;
     private bool _atDestination;
     private bool _canContinue;
+    private bool _localStop;
 
     public GroundTravel(GameSession game, AtlasInfo atlas, Route route)
     {
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
-        _movement = new Movement(game.Settings, new GroundPlanner(atlas, route, game.NavMesh));
+        _route = route;
+        _planner = new GroundPlanner(atlas, route, game.NavMesh);
+        _movement = new Movement(game.Settings, _planner, game.Calibration);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).Select(p => p.Teleport!.Value).Distinct().ToArray();
     }
 
-    public void Target(Waypoint point, WorldPoint? lastMeasured, bool continuous, bool canContinue, bool lastPoint = false)
+    public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null)
     {
+        _index = index;
+        _localStop = localStop != null;
+        var point = localStop ?? _route.Points[index];
         _target = point;
         _lastPoint = lastPoint;
         _arrived = _finishAfterVertical = false;
@@ -51,7 +60,7 @@ public sealed class GroundTravel
         _reanchors = 0;
         _best = double.PositiveInfinity;
         bool carry = continuous && _canContinue && _wasControlling;
-        _canContinue = canContinue;
+        _canContinue = localStop == null && _route.CanContinueMoving(index);
         _movement.Reset(newTarget: true, keepMotion: carry);
         _interactions = 0;
         _atOriginSince = null;
@@ -76,6 +85,7 @@ public sealed class GroundTravel
         _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
         _atOriginSince = null;
+        _missingFlightAt = 0;
         _vertical.Interrupt();
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
@@ -97,6 +107,11 @@ public sealed class GroundTravel
         }
         if (scene == null || frame == null || (!scene.Flying && !_rotation.FlightGrace(frame.CapturedMs)) || scene.Page != "ap.world")
             _vertical.Interrupt();
+        if (_game.BlockedReason is { } blocked)
+        {
+            run.Fail(blocked);
+            return Arrival.Unavailable;
+        }
         if (scene == null || frame == null) return Arrival.Approaching;
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
@@ -216,11 +231,10 @@ public sealed class GroundTravel
                 if (target.Kind != WaypointKind.Interact) return Arrival.Confirmed;
                 return Interact(scene, run);
             case DriveResult.NoPath:
-                _movement.Halt(run, true);
-                return Recovery(run, "nav.gap");
+                return Recovery(run, "nav.gap", scene.Flying);
             case DriveResult.Blocked:
             case DriveResult.Reanchor:
-                return Recovery(run, "nav.reanchor");
+                return Recovery(run, "nav.reanchor", scene.Flying);
             default:
                 _atDestination = false;
                 return Arrival.Approaching;
@@ -262,20 +276,38 @@ public sealed class GroundTravel
         return Skip(run, "nav.noInteraction");
     }
 
-    private static Arrival Skip(RunContext run, string reason)
+    private Arrival Skip(RunContext run, string reason)
     {
         run.Fail(reason);
-        return Arrival.Skip;
+        return _route.Flight ? Arrival.Unavailable : Arrival.Skip;
     }
 
-    private Arrival Recovery(RunContext run, string reason)
+    private Arrival Recovery(RunContext run, string reason, bool flying = false)
     {
-        _movement.Halt(run, false);
-        if (_target is { Kind: WaypointKind.Takeoff } or { Travel: Travel.Air } || _reanchors >= 2)
-            return Skip(run, reason == "nav.reanchor" ? "nav.stalled" : reason);
+        _movement.Halt(run, flying || reason == "nav.gap", releaseAll: true);
+        string failure = reason == "nav.reanchor" ? "nav.stalled" : reason;
+        if (_target is { Travel: Travel.Air })
+        {
+            // Movement has already tried local avoidance. Re-register here without teleporting to the start.
+            if (_reanchors == 0)
+            {
+                _reanchors++;
+                Reobserve();
+                run.Status("nav.relocate");
+                return Arrival.Approaching;
+            }
+            if (flying && !_vertical.Pending && _planner.CanRejoinFlight(_route, _index, _position.Position))
+            {
+                _movement.Reset();
+                run.Fail(failure);
+                return Arrival.Skip;
+            }
+            return Skip(run, failure);
+        }
+        if (_target is { Kind: WaypointKind.Takeoff } || _reanchors >= 2) return Skip(run, failure);
         run.Log.Add(reason);
         _reanchors++;
-        var nearest = _anchors.Where(p => !_used.Contains(p))
+        var nearest = _localStop ? null : _anchors.Where(p => !_used.Contains(p))
             .OrderBy(p => p.DistanceTo(_target!.Position)).Select(p => (WorldPoint?)p).FirstOrDefault();
         if (nearest is { } anchor) _used.Add(anchor);
         _position.Reset(nearest);

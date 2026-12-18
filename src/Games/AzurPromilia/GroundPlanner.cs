@@ -64,6 +64,18 @@ public sealed class GroundPlanner
             Clear(prior, here) && Clear(here, target.Position);
     }
 
+    // A measured position can rejoin only the adjacent leg. Never search ahead across a bend or an action.
+    public bool CanRejoinFlight(Route route, int index, WorldPoint here)
+    {
+        if (!_flight || index >= route.Points.Length - 1 || !route.CanContinueMoving(index)) return false;
+        var point = route.Points[index];
+        if (point.Travel != Travel.Air || point.AltitudeSeconds != 0 ||
+            !Route.LevelFlightLeg(route.Points[index - 1], point, _groundLayer)) return false;
+        var next = route.Points[index + 1].Position;
+        return Geometry.Distance(here, route.Points[index - 1].Position, point.Position) <= point.Radius
+            && Clear(here, next) && Geometry.Distance(point.Position, here, next) <= point.Radius;
+    }
+
     public bool Clear(WorldPoint a, WorldPoint b)
     {
         if (!_atlas.Contains(a) || !_atlas.Contains(b)) return false;

@@ -50,6 +50,18 @@ internal sealed partial class Workbench
     private static T Body<T>(JsonElement value) => value.Deserialize<T>(JsonFile.Options) ?? throw new DataError("error.json");
     private static string ReadString(JsonElement obj, string field) => obj.GetProperty(field).GetString() ?? "";
 
+    private async Task<RoutePlan> PlanPreviewAsync(Route input, CancellationToken cancel)
+    {
+        // Capture a consistent atlas and navigation mesh, then let edits proceed during planning.
+        GameAssets assets;
+        await _changes.WaitAsync(cancel).ConfigureAwait(false);
+        try { assets = _library.AssetsFor(input.MapId); }
+        finally { _changes.Release(); }
+        cancel.ThrowIfCancellationRequested();
+        var route = input.Checked(assets.Atlas, editing: true);
+        return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, cancel);
+    }
+
     public async Task<object?> InvokeAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
         switch (command)
@@ -71,16 +83,48 @@ internal sealed partial class Workbench
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
+            case "batches":
+                await _journal.FlushAsync(cancel).ConfigureAwait(false);
+                return _journal.Batches(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32(),
+                    ReadString(body, "plugin"));
+            case "batchPlan":
+            {
+                var json = _journal.PlanSnapshot(body.GetProperty("id").GetInt64(), body.GetProperty("slot").GetInt32());
+                if (json == null) return null;
+                var route = JsonSerializer.Deserialize<Route>(json, JsonFile.Options) ?? throw new DataError("error.json");
+                return new { route, plan = await PlanPreviewAsync(route, cancel).ConfigureAwait(false) };
+            }
             case "history":
-                return _journal.History(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32());
+            {
+                int page = body.GetProperty("page").GetInt32(), size = body.GetProperty("size").GetInt32();
+                string? plugin = body.TryGetProperty("plugin", out var filter) ? filter.GetString() : null;
+                return plugin == "other"
+                    ? _journal.OtherHistory(page, size, Patrol.Spec.Id, Apap.Plugins.Farm.Farm.Spec.Id)
+                    : _journal.History(page, size, plugin);
+            }
+            case "relief":
+            {
+                string mapId = ReadString(body, "mapId");
+                if (!GameLibrary.Supported(mapId)) return null;
+                string filePath = Path.Combine(BundledGameContent, "kibo", "v1", $"relief-{mapId}.json");
+                if (!File.Exists(filePath)) return null;
+                return JsonFile.Read<Dictionary<string, JsonElement>>(filePath);
+            }
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));
+            case "cursorCatalog":
+                return await _kiboResources.CursorCatalog(_root, BundledGameContent, body.GetProperty("refresh").GetBoolean(), cancel);
             case "kiboDetail": return KiboDetail(ReadString(body, "mapId"), body.GetProperty("id").GetInt64());
             case "discoveries":
                 return MappedDiscoveries(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32());
             case "track":
                 return _journal.Track(body.GetProperty("id").GetInt64(),
-                    body.TryGetProperty("before", out var before) ? before.GetInt64() : null);
+                    body.TryGetProperty("before", out var before) ? before.GetInt64() : null,
+                    body.TryGetProperty("through", out var through) ? through.GetInt64() : null);
             case "preview":
+                // Saved routes share the planner, but only successive draft edits supersede each other.
+                var input = Body<Route>(body.GetProperty("route"));
+                if (body.TryGetProperty("background", out var background) && background.GetBoolean())
+                    return await PlanPreviewAsync(input, cancel).ConfigureAwait(false);
                 using (var local = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                 {
                     lock (_control)
@@ -90,10 +134,7 @@ internal sealed partial class Workbench
                     }
                     try
                     {
-                        var input = Body<Route>(body.GetProperty("route"));
-                        var assets = _library.AssetsFor(input.MapId);
-                        var route = input.Checked(assets.Atlas, editing: true);
-                        return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, local.Token);
+                        return await PlanPreviewAsync(input, local.Token).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -119,7 +160,7 @@ internal sealed partial class Workbench
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
-                or "unsubscribe" or "importPack" or "settings") throw new DataError("settings.running");
+                or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
             switch (command)
             {
@@ -131,6 +172,9 @@ internal sealed partial class Workbench
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
+                case "resetTurn":
+                    ResetTurn();
+                    return Snapshot(false);
                 case "settings":
                     var next = Body<Settings>(body.GetProperty("settings"));
                     if (!string.IsNullOrWhiteSpace(next.GameExe) && next.GameExe != _settings.GameExe && next.GameExe != _chosenExe)
@@ -152,6 +196,8 @@ internal sealed partial class Workbench
                     if (_engine.UsesRoute(Id())) throw new DataError("route.running");
                     _library.Delete(Id(), body.TryGetProperty("baseHash", out var hash) ? hash.GetString() : null);
                     return true;
+                case "convertRoutes":
+                    return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel);
                 case "importRoute":
                     return file == null ? null : _library.Save(JsonFile.Read<Route>(file), true);
                 case "exportWorkflow":
@@ -166,6 +212,9 @@ internal sealed partial class Workbench
                 case "exportRoute":
                     if (file != null) _library.Export(Id(), file);
                     return file;
+                case "explore":
+                    Explore(ReadString(body, "mapId"), Body<ExploreOptions>(body.GetProperty("mode")), intent);
+                    return Snapshot(false);
                 case "start":
                     var workflow = body.TryGetProperty("workflow", out var flow) ? Body<Workflow>(flow) : null;
                     if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
@@ -179,6 +228,9 @@ internal sealed partial class Workbench
                     string note = ReadString(body, "detail").Trim();
                     return _journal.Mark("discovery.manual", position, markAtlas.Id, "local",
                         note[..Math.Min(note.Length, 512)]);
+                case "reviewDiscovery":
+                    return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
+                        ReadString(body, "state"));
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
                 case "diagnostics":

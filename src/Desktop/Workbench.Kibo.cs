@@ -34,4 +34,10 @@ internal sealed partial class Workbench
     }
 
     public byte[]? KiboImage(string urlPath) => _kiboResources.Image(_root, urlPath, BundledGameContent);
+
+    public async Task<(byte[] Bytes, string ContentType)?> CursorImage(string id, CancellationToken cancel)
+    {
+        var bytes = await _kiboResources.CursorSprite(_root, BundledGameContent, id, cancel);
+        return bytes == null ? null : (bytes, "image/png");
+    }
 }

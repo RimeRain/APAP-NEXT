@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { appendJobs, compile, copy, flatten, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
@@ -49,6 +49,16 @@ test('patrol keeps original route order and does not expand repeats into the job
   assert.equal(workflow.groups[0].steps[0].gap, 20)
   assert.throws(() => compile(plan(row('patrol')), [], ''), /wf.noRoute/)
 })
+test('selected patrols isolate failures per row and a linked selection shares one skip decision', () => {
+  const jobs = ['a', 'b', 'c'].map(routeId => ({ plugin: 'patrol', routeId, rounds: 1, resume: false, category: 'daily' }))
+  const target = plan()
+  const separate = appendJobs({ plans: [target], selected: target.id }, jobs).plans[0]
+  separate.rows[1].skip = true
+  const steps = p => compile(p, jobs, '').workflow.groups.flatMap(g => g.steps.map(s => [s.count, s.skip]))
+  assert.deepEqual(steps(separate), [[1, false], [1, true], [1, false]])
+  assert.deepEqual(steps(plan({ ...row('patrol'), skip: true }, row('mail'))), [[3, true], [1, false]])
+})
+
 test('home tasks preserve recipe order and hatch scan', () => {
   const { jobs } = compile(plan({ ...row('mill'), recipes: [5, 1], high: true }, { ...row('hatch'), rescan: true }), [], '')
   assert.deepEqual(jobs[0].recipes, [5, 1])
@@ -138,4 +148,50 @@ test('v3 nested branches keep both paths, loop and multiple targets across impor
   assert.throws(() => compile(plan(a, { ...outer, rules: undefined }), [], ''), /wf.invalidVariable/)
   assert.throws(() => compile(plan(a, { ...outer, body: [mill], alternate: [{ ...row('wait'),
     rules: [{ ...rules[0], source: mill.id }] }] }), [], ''), /wf.invalidVariable/)
+})
+
+
+test('farm preserves route order, independent timeout and failure policy', () => {
+  const item = { ...row('farm'), seconds: 75, skip: true }
+  const result = compile(plan(item), ['a','b'].map(routeId => ({ routeId, resume: true })), '')
+  assert.deepEqual(result.jobs.map(j => [j.plugin,j.routeId,j.fightSeconds,j.resume]), [['farm','a',75,false],['farm','b',75,false]])
+  assert.equal(result.workflow.groups[0].steps[0].skip,true)
+  assert.throws(() => compile(plan(item), [], ''), /wf.noRoute/)
+  assert.equal(check({ ...item, seconds: 601 }), false)
+})
+
+test('farm order and action settings survive sharing and override live selection', () => {
+  const task = { ...row('farm'), farmRoutes: ['b','a'], axis: ['2','Q','attack'], dwell: 16, delay: 450, cooldown: 12, deathRetryCount:2 }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(task),'12:00')), [])
+  const jobs = compile(saved.plan,[{ routeId: 'c' }],'').jobs
+  assert.deepEqual(jobs.map(j => j.routeId), ['b','a'])
+  assert.deepEqual(jobs[1].axis,task.axis)
+  assert.equal(jobs[0].dwell,16)
+  assert.equal(jobs[1].deathRetryCount,2)
+  assert.equal(check({ ...task, deathRetryCount:3 }),false)
+  assert.equal(check({ ...task, deathRetryCount:1.5 }),false)
+  assert.equal(check({ ...task, axis: ['F10'] }),false)
+  assert.equal(check({ ...task, delay: -1 }),false)
+})
+
+test('v3 preserves farm options and variable links in a nested alternative, ignoring disabled parents', () => {
+  const source = row('daily')
+  const rules = [{ source: source.id, field: 'completed', op: 'eq', value: 'true' }]
+  const farm = { ...row('farm'), farmRoutes: ['a','b'], deathRetryCount: 2, seconds: 120 }
+  const inner = { ...row('condition'), rules, alternate: [farm] }
+  const branch = { ...row('condition'), rules, body: [inner] }
+  const loop = { ...row('loop'), body: [branch] }
+  const file = workflowFile(plan(source, loop), '')
+  assert.equal(file.version, 3)
+  const loaded = readWorkflow(JSON.stringify(file), []).plan
+  assert.deepEqual(flatten(loaded.rows, true).map(r => r.kind), ['daily','loop','condition','condition','farm'])
+  const { jobs, workflow } = compile(loaded, [], '')
+  assert.deepEqual(jobs.slice(1).map(j => [j.plugin, j.routeId, j.fightSeconds, j.deathRetryCount]),
+    [['farm','a',120,2],['farm','b',120,2]])
+  const path = workflow.groups[1].steps[0].path
+  assert.deepEqual(path.map(b => b.else), [false,true])
+  assert.equal(path[1].rules[0].source, loaded.rows[0].id)
+  loaded.rows[1].body[0].enabled = false
+  assert.equal(flatten(loaded.rows, true).some(r => r.kind === 'farm'), false)
+  assert.equal(compile(loaded, [], '').jobs.length, 1)
 })

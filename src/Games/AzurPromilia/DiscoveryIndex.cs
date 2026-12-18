@@ -26,12 +26,19 @@ public sealed partial class KiboResources
         }
     }
 
-    public static string Origin(long run) => $"patrol:{run}";
+    internal static bool FarmSource(Discovery item) => item.Plugin == "farm" && RunId(item).HasValue;
+    internal static bool Encounter(Discovery item) => FarmSource(item) && item.Detail.StartsWith("encounter|", StringComparison.Ordinal);
+    internal const string ScanPrefix = "explore:";
+    public static string Origin(long run, bool exploring = false) =>
+        (exploring ? ScanPrefix : "patrol:") + run.ToString(CultureInfo.InvariantCulture);
 
-    private static long? RunId(Discovery d) =>
-        d.Source.StartsWith("patrol:", StringComparison.Ordinal) &&
-        long.TryParse(d.Source.AsSpan(7), NumberStyles.None, CultureInfo.InvariantCulture, out long run) && run > 0
+    internal static long? RunId(Discovery d)
+    {
+        int prefix = d.Source.StartsWith(ScanPrefix, StringComparison.Ordinal) ? ScanPrefix.Length :
+            d.Source.StartsWith("patrol:", StringComparison.Ordinal) ? "patrol:".Length : 0;
+        return prefix > 0 && long.TryParse(d.Source.AsSpan(prefix), NumberStyles.None, CultureInfo.InvariantCulture, out long run) && run > 0
             ? run : null;
+    }
 
     public static DiscoveryContext? Lookup(RunJournal journal, DiscoverySnapshot snapshot, long id, string mapId)
     {
@@ -59,21 +66,24 @@ public sealed partial class KiboResources
             item.Quality < 200 || anchor.Quality < 200 ||
             item.Proof is not { } one || anchor.Proof is not { } two) return false;
         var (before, after) = one.FirstMs < two.FirstMs ? (one, two) : (two, one);
-        return after.FirstMs - before.LastMs is >= 0 and <= 3500 &&
-            before.LastPoint is { } p && after.FirstPoint is { } q && p.DistanceTo(q) <= 2.5;
+        if (after.FirstMs - before.LastMs is not (>= 0 and <= 3500) ||
+            before.LastPoint is not { } p || after.FirstPoint is not { } q) return false;
+        // Nearby tracks can move several metres while the player brakes for a second look.
+        // Keep the stricter continuity requirement for more distant centres.
+        return p.DistanceTo(q) <= (meters <= 6 ? 6 : 2.5);
     }
 
     // Input is ordered by measurement quality descending, then by stable record id.
     internal static DiscoverySnapshot Group(IEnumerable<DiscoveryMeasurement> ranked)
     {
-        var days = new Dictionary<(DateTime, string, string), List<List<DiscoveryMeasurement>>>();
+        var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
         var locations = new Dictionary<long, DiscoveryMeasurement>();
-        var views = new Dictionary<(DateTime, string, string), WorldPoint>();
+        var views = new Dictionary<(DateTime, string, string, bool), WorldPoint>();
         foreach (var obs in ranked)
         {
             var d = obs.Item;
-            if (RunId(d) == null ||
+            if (Encounter(d) || RunId(d) == null ||
                 d.Kind is not ("discovery.egg" or "discovery.special"))
             {
                 visible.Add(d);
@@ -81,11 +91,11 @@ public sealed partial class KiboResources
             }
             if (obs.Proof is { Image: { Length: > 0 } image, Origin: { } origin })
             {
-                var view = (d.Time.Date, d.MapId, image);
+                var view = (d.Time.Date, d.MapId, image, FarmSource(d));
                 if (views.TryGetValue(view, out var actual) && actual.DistanceTo(origin) > 4) continue;
                 views.TryAdd(view, origin);
             }
-            var key = (d.Time.Date, d.MapId, d.Kind);
+            var key = (d.Time.Date, d.MapId, d.Kind, FarmSource(d));
             if (!days.TryGetValue(key, out var groups)) days[key] = groups = [];
             var options = groups.Where(g => Compatible(obs, g)).Take(2).ToArray();
             // A clipped bearing compatible with two measured sites cannot identify either.

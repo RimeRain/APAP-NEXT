@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronsUpDown, Clock, Copy, FileArchive, FileDown, FileUp, ListOrdered, PanelRight, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
-import { desktop, receive, request, useActive, useSnapshot } from './bridge'
+import { desktop, receive, request, useTaskActive, useSnapshot } from './bridge'
 import { emergencyStop, useWorkspace } from './workspace'
 import { RoutePreview } from './RoutePreview'
 import { Dialog, notify, report, useAction } from './ui'
@@ -14,19 +14,25 @@ import './workflow.css'
 
 const fresh = (): Plan => ({ id: crypto.randomUUID(), name: t('wf.mine'), rows: [] })
 export default function Workflow() {
-  const { home, patrol, start, starting, workflowLibrary, storePlans } = useWorkspace()
+  const { disabledPlugins, pluginFocus, setPluginFocus, go, home, patrol, start, starting, workflowLibrary, storePlans } = useWorkspace()
   const data = useSnapshot()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [exporting, setExport] = useState<Job[]>()
   const { busy, run } = useAction()
-  const active = useActive()
+  const active = useTaskActive()
   const locked = active || starting || busy
   const { data: { plans, selected }, issue } = workflowLibrary
   const plan = plans.find(p => p.id === selected) ?? plans[0]
   const [dismissed, dismiss] = useState('')
   const flow = data?.workflow?.id !== dismissed && data?.workflow?.plan === plan.id ? data.workflow : undefined
-  const [open, expand] = useState<string[]>([])
+  const [open, expand] = useState<string[]>(pluginFocus ? [pluginFocus] : [])
+  useEffect(() => {
+    if (pluginFocus) {
+      document.getElementById('wf-' + pluginFocus)?.scrollIntoView({ block: 'nearest' })
+      setPluginFocus('')
+    }
+  }, [pluginFocus, setPluginFocus])
   const [picker, pick] = useState<string>()
   const [edit, setEdit] = useState<'rename' | 'new' | 'remove'>()
   const [name, rename] = useState('')
@@ -39,6 +45,7 @@ export default function Workflow() {
   const showing = picker !== undefined && !locked
   const selectable = all.filter(r => r.kind !== 'shutdown')
   const enabled = plan.rows.filter(runnable)
+  const blocked = flatten(enabled, true).find(r => disabledPlugins.includes(r.kind))
   const expanded = all.length > 0 && all.every(r => open.includes(r.id))
   const power = flow?.phase === 'task.shutdown'
   const current = active && flow ? all.find(r => power ? r.kind === 'shutdown' : r.id === flow.step) : undefined
@@ -71,7 +78,7 @@ export default function Workflow() {
   function add(kind: Kind) {
     const item = row(kind)
     update(insert(plan.rows, item, kind === 'shutdown' ? '' : target))
-    if (kind === 'loop' || kind === 'condition' || kind === 'shutdown') expand([...open, item.id])
+    if (kind !== 'patrol') expand([...open, item.id])
     if (kind === 'loop' || kind === 'condition') pick(item.id)
     if (kind === 'shutdown') pick('')
     requestAnimationFrame(() => document.getElementById('wf-' + item.id)?.scrollIntoView({ block: 'nearest' }))
@@ -171,6 +178,7 @@ export default function Workflow() {
             <button className="wf-start" disabled={locked} onClick={() => pick('')}><Plus />{t('wf.add')}</button>
           </>}</div>}
         </div>
+        {blocked && <button className="warning" onClick={() => go('plugins')}>{t('plugins.blocked', { name: t('task.' + blocked.kind) })}</button>}
         {showing && <WorkflowPicker depth={branchDepth(plan.rows,target)} rows={all} inside={target} pick={pick} add={add} />}
         {active && flow && (review || flow.left > 0) && <div className="wf-notice" role="status">
           {review ? <>{t('wf.reviewHint')} · {idleRoutes.map(s => s.name).join('、')}
@@ -191,8 +199,8 @@ export default function Workflow() {
             onClick={() => pick(showing ? undefined : '')}><Plus />{t('wf.add')}</button>
           <span className="fill" />
           <button disabled={locked} aria-pressed={timer} onClick={() => setTimer(!timer)}><Clock />{t('wf.timer')}</button>
-          {active && flow ? <button className="wf-stop" onClick={emergencyStop}><Square />{t(power ? 'wf.cancelPower' : 'wf.stop')}</button>
-            : <button className="wf-start" disabled={locked || !enabled.some(r => r.kind !== 'shutdown') || (timer && !clock)} onClick={execute}><Play />{t(timer ? 'wf.confirmTimer' : 'wf.start')}</button>}
+          {active && flow ? <button className="wf-stop" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t(power ? 'wf.cancelPower' : 'wf.stop')}</button>
+            : <button className="wf-start" disabled={!!blocked || locked || !enabled.some(r => r.kind !== 'shutdown') || (timer && !clock)} onClick={execute}><Play size={15} fill="currentColor"/>{t(timer ? 'wf.confirmTimer' : 'wf.start')}</button>}
         </footer>
       </div>
       <aside className={info ? 'visible' : ''}>

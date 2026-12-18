@@ -1,5 +1,6 @@
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
+using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
 using Apap.Windows;
@@ -15,6 +16,11 @@ internal sealed partial class Workbench : IAsyncDisposable
     private HomeIndex? _savedIndex;
     private string IndexFile => Path.Combine(_root, "home-index.json");
     private readonly string _settingsFile;
+    private string TurnFile => Path.Combine(_root, "turn-calibration.json");
+    private volatile TurnCalibration _turn;
+    private TurnEstimate? _savedTurn;
+    private long _nextTurnSave;
+    private readonly Lock _turnSave = new();
     private readonly string _content;
     private readonly RecentLog _log;
     private readonly Diagnostics _diagnostics;
@@ -22,6 +28,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly RunJournal _journal;
     private readonly GameDevice _device;
     private readonly Engine _engine;
+    private volatile Exploration? _exploration;
     private readonly SemaphoreSlim _changes = new(1, 1);
     private readonly Lock _control = new();
     private readonly Func<string, string> _text;
@@ -100,6 +107,16 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _log.Add("storage.settings");
             }
         }
+        if (File.Exists(TurnFile))
+        {
+            try { _savedTurn = JsonFile.Read<TurnEstimate>(TurnFile); }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        _turn = new(_settings.TurnProfile(), _savedTurn);
+        _savedTurn = _turn.Estimate;
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
         _journal = new(Path.Combine(_root, "records"), _log);
@@ -134,12 +151,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             _intent++;
-            if (_engine.View().Plugin == "hatch")
-            {
-                _engine.Stop();
-                UnbindIdle();
-            }
-            else _engine.Pause();
+            _engine.Pause();
         }
     }
 
@@ -155,9 +167,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             else if (command == "resume")
             {
                 _engine.Resume();
-                shouldFocus = true;
+                shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
-            else if (command == "start") _intent++;
+            else if (command is "start" or "explore") _intent++;
             current = _intent;
         }
         if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
@@ -167,6 +179,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void UnbindIdle()
     {
         if (!_deviceBound || _engine.Active) return;
+        _exploration = null;
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
         _deviceBound = false;
     }
@@ -174,6 +187,8 @@ internal sealed partial class Workbench : IAsyncDisposable
     public object Snapshot(bool withPreview)
     {
         var state = _engine.View();
+        var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
+            ? _exploration : null;
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -182,12 +197,15 @@ internal sealed partial class Workbench : IAsyncDisposable
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
         return new
         {
+            LearnedTurn = _turn.Estimate.Learned,
             Nests = _homeSchedule.Index.Nests ?? [],
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" ? _text(state.RouteName) : state.RouteName,
+            Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
+            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "explore" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
-            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.HeadingDeg, live.CameraDeg,
-            live.Confidence, state.Measured, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
+            RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
+            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
+            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview ? preview : ""
         };
@@ -216,8 +234,27 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_control) UnbindIdle();
         SaveHomeIndex();
+        SaveTurn();
         _diagnostics.TraceIfEnabled(_settings.Developer);
         _tiles.TrimIdle();
+    }
+
+    private void SaveTurn(bool flush = false)
+    {
+        lock (_turnSave)
+        {
+            var current = _turn.Estimate;
+            if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
+            _nextTurnSave = Environment.TickCount64 + 10_000;
+            try { JsonFile.Save(TurnFile, current); _savedTurn = current; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+        }
+    }
+
+    private void ResetTurn()
+    {
+        _turn = new(_settings.TurnProfile());
+        SaveTurn(flush: true);
     }
 
     private void SaveHomeIndex()
@@ -228,15 +265,53 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
-    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch];
+    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch];
 
     private static void ValidateJob(Job job)
     {
         if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
-        bool valid = job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
+        bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
+            job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
+    }
+
+    private void Explore(string mapId, ExploreOptions mode, int intent)
+    {
+        var assets = _library.Assets();
+        var settings = _settings;
+        if (mapId != assets.Atlas.Id) throw new DataError("error.cancelled");
+        if ((mode.Locate || mode.Scan) && assets.MapPath == null) throw new DataError("atlas.required");
+        if (mode.Rotate)
+        {
+            var keys = settings.PartyKeys.Split(',');
+            GameDevice.CheckBindings(settings.Device.StopKey, keys);
+            if (keys.Intersect(settings.Bindings.Values).Any()) throw new DataError("settings.partyConflict");
+            if (GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
+        }
+        lock (_control)
+        {
+            if (_closed || intent != _intent) throw new DataError("error.cancelled");
+            if (_engine.Active && _exploration == null) throw new DataError("settings.running");
+            if (!mode.Locate && !mode.Scan && !mode.Rotate)
+            {
+                if (_exploration != null) Stop();
+                return;
+            }
+            if (_engine.Active && _exploration is { } current)
+            {
+                current.Options = mode;
+                _engine.RefreshControls();
+                return;
+            }
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            _exploration = activity;
+            _device.Configure(settings.Device);
+            _deviceBound = true;
+            _runMaps = new() { [""] = mapId };
+            _engine.Start([new Job(Exploration.Spec.Id)], _ => activity);
+        }
     }
 
     private void Start(Job[] jobs, int intent, Workflow? workflow)
@@ -253,7 +328,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             ValidateJob(job);
             if (workflow != null && job.Loop) throw new DataError("error.job");
-            if (job.Plugin != Patrol.Spec.Id) continue;
+            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id) continue;
             try
             {
                 var stored = _library.Get(job.RouteId);
@@ -267,16 +342,20 @@ internal sealed partial class Workbench : IAsyncDisposable
             catch (DataError error) { blocked[job.RouteId] = error; }
         }
         workflow?.ValidateRules(jobs, Plugins);
-        if (workflow == null && jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        if (workflow == null && jobs.All(j => (j.Plugin == Patrol.Spec.Id || j.Plugin == Farm.Spec.Id) && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        var calibration = _turn;
         IActivity Create(Job job)
         {
-            bool patrol = job.Plugin == Patrol.Spec.Id;
+            bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
             if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
             var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol);
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol,
+                calibration: calibration);
             try
             {
+                if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
+                    KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
                                   levelFlight: routes[job.RouteId].Flight)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
@@ -287,8 +366,10 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
-            if (_engine.Active && (workflow != null || _engine.View().Workflow != null)) throw new DataError("settings.running");
+            if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
+                throw new DataError("settings.running");
             _engine.Stop();
+            _exploration = null;
             if (jobs.Length > 0)
             {
                 _device.Configure(settings.Device);
@@ -296,7 +377,11 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
-            _engine.Start(jobs, Create, workflow, GameDevice.RequestShutdown);
+            var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
+                && routes.TryGetValue(job.RouteId, out var route)
+                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options)) }
+                : job).ToArray();
+            _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -323,6 +408,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         JsonFile.Save(_settingsFile, next);
         _settings = next;
+        if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
         _log.Add("settings.saved");
         return next;
@@ -343,6 +429,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _tiles.Dispose();
             _device.Dispose();
             SaveHomeIndex();
+            SaveTurn(flush: true);
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();
         }

@@ -1,0 +1,31 @@
+.cursor-frame {
+  display: inline-grid; position: relative; place-items: center; overflow: hidden; line-height: 0; flex: none;
+  width: var(--cursor-size, 32px); height: var(--cursor-size, 32px);
+}
+.cursor-frame img {
+  position: absolute; top: 0; left: 0; height: 100%; width: auto; max-width: none !important; image-rendering: pixelated;
+  animation: cursor-frames 1s steps(8) infinite;
+}
+.cursor-frame img:not([data-ready]) { visibility: hidden; }
+.cursor-unavailable { display: grid; place-items: center; color: var(--dim); }
+.map-symbol .map-player { display: grid; place-items: center; position: relative; width: 44px; height: 44px; }
+@keyframes cursor-frames { to { transform: translateX(-100%); } }
+.map-symbol .animated-player {
+  --cursor-size: 40px; width: 44px; height: 44px; display: grid; place-items: center;
+  position: relative; background: transparent; box-shadow: none; isolation: isolate;
+}
+.animated-player .cursor-frame {
+  filter: drop-shadow(1px 0 #fde047) drop-shadow(-1px 0 #fde047) drop-shadow(0 1px #fde047) drop-shadow(0 -1px #fde047);
+}
+.animated-player::before, .animated-player::after {
+  content: ''; position: absolute; top: 2px; left: -2px; width: 11px; height: 11px; background: #fef08a;
+  clip-path: polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);
+  animation: cursor-twinkle 1.8s ease-in-out infinite alternate;
+}
+.animated-player::after { inset: auto 0 3px auto; animation-delay: -.9s; }
+@keyframes cursor-twinkle { 0% { opacity: .2; transform: scale(.6); } to { opacity: 1; transform: rotate(20deg); } }
+.cursor-bearing { position: absolute; inset: -4px; filter: drop-shadow(0 1px 1px #142130); }
+.cursor-bearing::before {
+  position: absolute; content: ''; inset: 0; background: white;
+  clip-path: polygon(50% 0,61% 16%,39% 16%);
+}

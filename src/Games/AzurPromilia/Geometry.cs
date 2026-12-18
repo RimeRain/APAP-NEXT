@@ -13,6 +13,9 @@ public static class Geometry
 
     public static double Turn(double from, double to) => Math.IEEERemainder(to - from, 360);
 
+    public static int TurnPixels(double yaw, double pixelsPerDegree) =>
+        (int)Math.CopySign(Math.Clamp(Math.Abs(yaw * pixelsPerDegree), 1, 460), yaw);
+
     // Half of the arrival radius is reserved for position quantization and motion after key-up.
     public static bool InCorridor(double distance, double yawDeg, double radius) =>
         Math.Abs(yawDeg) < 25 && Math.Abs(Math.Sin(yawDeg * Math.PI / 180)) * distance <= radius * .5;

@@ -260,7 +260,7 @@ internal sealed class InputLoop : IDisposable
             InputKind.Turn => _channels.Turn,
             _ => _channels.Keyboard
         };
-        if (channel != InputChannel.PostMessage && !_foreground && action.Kind != InputKind.Release) return;
+        if ((action.ForegroundOnly || channel != InputChannel.PostMessage) && !_foreground && action.Kind != InputKind.Release) return;
         var start = _client.Clamp(action.From);
         Interlocked.Exchange(ref _lastActionMs, Environment.TickCount64);
         switch (action.Kind)
@@ -284,14 +284,19 @@ internal sealed class InputLoop : IDisposable
             case InputKind.Drag:
                 ReleasePointer();
                 var end = action.Kind == InputKind.Drag ? _client.Clamp(action.To) : start;
-                bool right = string.Equals(action.Key, "right", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(action.Key, "rbutton", StringComparison.OrdinalIgnoreCase);
+                var button = action.Key?.ToLowerInvariant() switch
+                {
+                    "middle" or "mbutton" => PointerButton.Middle,
+                    "right" or "rbutton" => PointerButton.Right,
+                    _ => PointerButton.Left
+                };
                 var ms = Duration(action, action.Kind == InputKind.Click ? 80 : 280);
                 // Move cursor first and let game UI process hover before pressing mouse down,
                 // preventing clicks from firing at the previous/stale cursor coordinate or mid-hover.
                 int hoverMs = action.Kind == InputKind.Click ? 90 : 45;
-                _native.Move(_client, channel, start);
-                _mouse = new MouseHold(channel, right, start, end, Now + hoverMs, ms);
+                if (button == PointerButton.Middle) hoverMs = 0;
+                else _native.Move(_client, channel, start);
+                _mouse = new MouseHold(channel, button, start, end, Now + hoverMs, ms);
                 break;
             case InputKind.Scroll:
                 _native.Scroll(_client, channel, start, action.Value);
@@ -316,8 +321,8 @@ internal sealed class InputLoop : IDisposable
         {
             if (now < button.PressAt) return;
             button.Pressed = true;
-            _native.Move(_client, button.Channel, button.Start);
-            _native.Button(_client, button.Channel, button.Start, button.Right, false);
+            if (button.Button != PointerButton.Middle) _native.Move(_client, button.Channel, button.Start);
+            _native.Button(_client, button.Channel, button.Start, button.Button, false);
             return;
         }
         double t = Math.Clamp((double)(now - button.PressAt) / button.Duration, 0, 1);
@@ -326,7 +331,7 @@ internal sealed class InputLoop : IDisposable
             button.Start.Y + (int)Math.Round((button.End.Y - button.Start.Y) * t));
         if (button.Position != position)
         {
-            _native.Move(_client, button.Channel, position, button.Right ? 2u : 1u);
+            _native.Move(_client, button.Channel, position, (uint)button.Button);
             button.Position = position;
         }
         if (t >= 1) ReleasePointer();
@@ -344,7 +349,7 @@ internal sealed class InputLoop : IDisposable
         if (_mouse is not { } button) return;
         _mouse = null;
         if (!button.Pressed) return;
-        try { _native.Button(_client, button.Channel, button.Position, button.Right, true); }
+        try { _native.Button(_client, button.Channel, button.Position, button.Button, true); }
         catch (Exception) { _native.Fault(); }
     }
 
@@ -367,10 +372,10 @@ internal sealed class InputLoop : IDisposable
         if (Thread.CurrentThread != _thread) _thread.Join();
     }
 
-    private sealed class MouseHold(InputChannel channel, bool right, Pixel start, Pixel end, long pressAt, int duration)
+    private sealed class MouseHold(InputChannel channel, PointerButton button, Pixel start, Pixel end, long pressAt, int duration)
     {
         public readonly InputChannel Channel = channel;
-        public readonly bool Right = right;
+        public readonly PointerButton Button = button;
         public readonly Pixel Start = start;
         public readonly Pixel End = end;
         public readonly long PressAt = pressAt;

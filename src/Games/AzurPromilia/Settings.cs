@@ -11,6 +11,9 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
     string OcrEngine = "windows")
 {
+    public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
+        Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
+
     public static Settings Defaults() => new(
         new(ProcessName: "AzurPromilia", Input: new()),
         new()

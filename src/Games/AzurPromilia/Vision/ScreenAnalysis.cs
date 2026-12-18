@@ -21,7 +21,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private readonly HashSet<string> panelLabels = [];
     private bool isHomeTarget;
 
-    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, bool bossDetail)
+    public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, bool bossDetail,
+        bool probeRevive)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         isHomeTarget = target is "ap.buildings" or "ap.mill" or "ap.hatch";
@@ -87,6 +88,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 await RecognizeText("interactArea", token).ConfigureAwait(false);
         }
 
+        if (probeRevive && (!hits.ContainsKey("revive") || !hits.ContainsKey("defeatTitle")) && !hits.ContainsKey("danger"))
+            await RecognizeText("revivePanel", token, ["reviveAction", "dialog", "dialogButton"]).ConfigureAwait(false);
         if (mini is null)
         {
             if (hits.ContainsKey("subscriptionDays") != hits.ContainsKey("subscriptionDelivery"))
@@ -190,7 +193,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private PixelRect? Shape(string id)
     {
         if (shapes.TryGetValue(id, out var found)) return found;
-        if (rules.Templates.TryGetValue(id, out var item))
+        if (rules.Templates.TryGetValue(id, out var item) && !item.Rule.Alpha)
             found = Raster.Template(pixels, Area(item.Rule.Area), item.Pattern, item.Rule, scale);
         return shapes[id] = found;
     }
@@ -238,6 +241,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             foreach (var (name, condition) in rules.Words)
             {
                 if (scope != "all" && condition.Area != scope && name != "danger" &&
+                    !(scope == "revivePanel" && name == "purchaseOffer") &&
                     (extraAreas is null || !extraAreas.Contains(condition.Area))) continue;
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);

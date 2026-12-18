@@ -81,6 +81,19 @@ static async Task<int> Inspect(string[] args)
         {
             using var frame = Photograph(path);
             var start = Stopwatch.GetTimestamp();
+            if (!cropped && args.Contains("--lock-crop"))
+            {
+                Emit(new { file, locked = sensor!.ReadLockCrop(frame) });
+                continue;
+            }
+            if (!cropped && args.Contains("--combat-only"))
+            {
+                var marks = sensor!.ReadCombat(frame);
+                Emit(new { file, frame.Width, frame.Height, locked = marks?.Locked, combo = marks?.Combo,
+                    bar = BossBar.Read(frame), hud = BossBar.SkillHudVisible(frame),
+                    elapsedMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds });
+                continue;
+            }
             Scene? scene = null;
             MiniFix? mini = null;
             MapFix? fix = null;

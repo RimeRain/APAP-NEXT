@@ -38,15 +38,20 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     {
         game.Reset();
         if (_phase == Phase.Sleep) return;
-        _aborted = _hatch;
-        if (_phase == Phase.Wait)
+        Recheck();
+        if (_phase != Phase.Wait) _deadline = 0;
+    }
+
+    private void Recheck()
+    {
+        _lastObservation = _lastFree = -1;
+        if (_phase == Phase.Card) _phase = Phase.Verify;
+        // Re-read the slots before selecting again. Never replay a pending submission or card confirmation.
+        if (_phase is Phase.Select or Phase.Quality or Phase.Quantity or Phase.Inspect or Phase.Measure)
         {
-            _monitoring = false;
-            _phase = Phase.Search;
+            _egg = 0;
+            _phase = Phase.Enter;
         }
-        if (_phase is not (Phase.Search or Phase.Return)) _partial = true;
-        _phase = _partial ? Phase.Return : _phase;
-        _deadline = 0;
     }
 
     private void Next(Phase phase, RunContext run, int timeout = 9000)
@@ -73,10 +78,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (run.NowMs > _deadline)
         {
             if (_phase == Phase.RefreshQuality)
-            {
-                run.Log.Add("mill.refreshFailed");
-                return StepResult.Unavailable;
-            }
+                return run.Unavailable("mill.refreshFailed");
             if (_phase == Phase.Measure) return SavePlan(run);
             if (!_hatch && _phase is Phase.Inspect or Phase.Select or Phase.Quality or Phase.Quantity)
                 return StopMill(run, _phase switch
@@ -93,22 +95,22 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 Next(Phase.Enter, run);
                 return StepResult.Continue;
             }
-            run.Log.Add("home.timeout", $"NO.{_number} / {_phase} / {run.Live.Page} / {run.Live.Overlay} / {run.Live.Status}");
-            return StepResult.Unavailable;
+            return run.Unavailable("home.timeout", $"NO.{_number} / {_phase} / {run.Live.Page} / {run.Live.Overlay} / {run.Live.Status}");
         }
         var scene = await game.ObserveAsync(frame, run, cancel, awaitingReward: !_hatch && _phase == Phase.Result,
             homeTarget: Label, pendingCard: _phase == Phase.Card, pendingHatchResult: _hatch && _phase == Phase.Result,
             insideMill: !_hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave),
             insideHatch: _hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave))
             .ConfigureAwait(false);
+        if (game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (scene == null && run.Live.Status is "mill.recheck" or "hatch.recheck") _lastFree = -1;
         if (_continuity != game.Discontinuity)
         {
             _continuity = game.Discontinuity;
             if (_phase is not (Phase.Search or Phase.Return))
             {
-                run.Log.Add("home.interrupted", $"{_phase} / {run.Live.Page} / {run.Live.Overlay} / {run.Live.Status}");
-                return StepResult.Unavailable;
+                Recheck();
+                if (scene != null) _deadline = run.NowMs + 9000;
             }
         }
         if (scene == null) return StepResult.Continue;
@@ -118,8 +120,9 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         {
             var back = game.Navigation.Go(game, scene, "ap.world", run);
             if (back == NavigationState.Waiting) return StepResult.Continue;
-            if (_buildings == 0) return StepResult.Unavailable;
-            if (_hatch && !_aborted && back == NavigationState.Ready && _visited.All(key => Plans.Any(p => key == "hatch." + p.Number)))
+            if (_buildings == 0) return run.Unavailable("home.missing");
+            if (back == NavigationState.Unavailable && !_partial) run.Fail("nav.unavailable");
+            if (_hatch && back == NavigationState.Ready && _visited.All(key => Plans.Any(p => key == "hatch." + p.Number)))
             {
                 if (_targets == null && _scanComplete)
                     schedule.Index = schedule.Index with { Scanned = DateTimeOffset.UtcNow,
@@ -144,14 +147,14 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (_phase is Phase.Search or Phase.Leave)
         {
             var state = game.Navigation.Go(game, scene, "ap.buildings", run);
-            if (state == NavigationState.Unavailable) return StepResult.Unavailable;
+            if (state == NavigationState.Unavailable) return run.Unavailable("nav.unavailable");
             if (state != NavigationState.Ready) return StepResult.Continue;
             if (_phase == Phase.Leave) Next(Phase.Search, run, 90000);
             return Search(scene, run);
         }
         if (_phase == Phase.Card && scene.Overlay == "ap.cost")
         {
-            if (!game.Click(run, scene, "confirmCard", 1100)) return StepResult.Unavailable;
+            if (!game.Click(run, scene, "confirmCard", 1100)) return run.Unavailable("hatch.cardMissing");
             Next(Phase.Verify, run);
             return StepResult.Continue;
         }
@@ -242,7 +245,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             _idle = free;
             if (Has("readySlot"))
             {
-                if (_claims >= 4 || _claimAttempts >= 2) return Finish(run, true);
+                if (_claims >= 4 || _claimAttempts >= 2) return Finish(run, "home.claimPending");
                 for (int i = 0; i < 4; i++)
                 {
                     if (!Has("readySlot" + i)) continue;
@@ -255,10 +258,10 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 }
             }
             if (!_hatch && _order.Current == null)
-                return job.Loop && free < 4 ? WaitForProduction(run) : Finish(run, false);
+                return job.Loop && free < 4 ? WaitForProduction(run) : Finish(run);
             if (!_hatch && CheckGray(scene, run)) return StepResult.Continue;
             if (!_hatch && job.Loop && (free == 0 || _submits >= 4)) return WaitForProduction(run);
-            if (free == 0 || _submits >= 4) return _hatch ? SettleQueue(run) : Finish(run, false);
+            if (free == 0 || _submits >= 4) return _hatch ? SettleQueue(run) : Finish(run);
             if (_hatch)
             {
                 while (_egg < 25 && !Has("egg" + _egg)) _egg++;
@@ -348,8 +351,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private StepResult StopMill(RunContext run, string reason)
     {
         if (_order.Current is int recipe) run.Log.Add("recipe." + recipe);
-        run.Log.Add(reason);
-        return Finish(run, true);
+        return Finish(run, reason);
     }
 
     private StepResult WaitForProduction(RunContext run)
@@ -368,10 +370,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (_scrolls == 0 && !scene.Hits.ContainsKey("buildingTop"))
         {
             if (_topAttempts >= 4)
-            {
-                run.Log.Add("home.topMissing", list);
-                return StepResult.Unavailable;
-            }
+                return run.Unavailable("home.topMissing", list);
             game.Act(run, scene, new(InputKind.Scroll, From: scene.Hits["buildingList"].Center, Value: 2400), 1100);
             _topAttempts++;
             return StepResult.Continue;
@@ -407,8 +406,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         _lastList = list;
         if (_stationary >= 2 || _scrolls >= 36)
         {
-            if (_buildings == 0) run.Log.Add("home.missing");
-            if (_scrolls >= 36) _partial = true;
+            if (_scrolls >= 36 && _buildings > 0)
+            {
+                run.Fail("home.incompleteScan");
+                _partial = true;
+            }
             _scanComplete = _scrolls < 36 && list.Length > 0;
             Next(Phase.Return, run, 30000);
             return StepResult.Continue;
@@ -418,11 +420,15 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         return StepResult.Continue;
     }
 
-    private StepResult Finish(RunContext run, bool partial)
+    private StepResult Finish(RunContext run, string? reason = null)
     {
-        _partial |= partial;
+        if (reason != null)
+        {
+            run.Fail(reason);
+            _partial = true;
+        }
         _claims = _submits = _egg = 0;
-        run.Update(run.Live with { GoalIndex = ++_buildings, Status = partial ? "home.partial" : "home.checked" });
+        run.Update(run.Live with { GoalIndex = ++_buildings, Status = reason ?? "home.checked" });
         if (_targets != null) _scrolls = 0;
         if (_buildings == Count) _scanComplete = true;
         Next(_buildings >= (_targets?.Length ?? Count) ? Phase.Return : Phase.Leave, run, 30000);

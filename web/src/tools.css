@@ -1,0 +1,75 @@
+.tools-page { container-type: inline-size; }
+.tool-order .dialog { width: min(420px, 100%); }
+.tool-order-list > div { padding: 7px 5px; gap: 10px; border-bottom: 1px solid var(--edge); }
+.tool-order-list > div:last-child { border-bottom: none; }
+.tool-order-list .drag-handle { width: 32px; }
+.tool-order-list small { color: var(--green-text); font-variant-numeric: tabular-nums; }
+.tool-order-list b { font-size: 14px; }
+.tool-grid .converter { grid-column: 1 / -1; }
+.tool-plan { max-width: max(160px, 100% - 275px); padding: 6px 0; }
+.tool-plan svg, .tool-plan:hover { color: var(--green-text); }
+.tool-plan small { flex: none; }
+.tool-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: var(--space); align-items: start;
+}
+.tool-card { padding: 16px; display: grid; gap: 16px; }
+.tool-card header { gap: 11px; }
+.tool-icon {
+  display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: var(--control);
+  color: var(--green-text); background: var(--active);
+}
+.tool-card h2 { font-size: 16px; }
+.tool-card p { margin-top: 3px; font-size: 12px; line-height: 1.5; }
+.tool-card .plugin-options { align-content: start; gap: 12px; background: var(--muted); padding: 13px; }
+.tool-card .plugin-options input[type=number] { width: 72px; min-height: 32px; padding: 5px 8px; margin-left: auto; }
+.tool-card .wf-recipes { padding-bottom: 12px; border-bottom: 1px solid var(--edge); }
+.tool-card .wf-recipes label { font-size: 12px; gap: 5px; }
+.tool-card summary { font-size: 12px; line-height: 1.5; }
+.tool-card details { padding: 9px 11px; }
+.tool-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tool-actions .button { padding-inline: 6px; gap: 4px; height: 37px; }
+.tool-progress { display: flex; gap: 14px; align-items: center; padding: 12px 16px; }
+.tool-progress .run-progress { flex: 1; min-width: 0; }
+@container (min-width: 1100px) {
+  .tool-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 700px) and (max-width: 1099px) {
+  .tool-grid:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tool-card { animation: arrive .2s ease-out backwards; }
+  .tool-card:nth-child(2) { animation-delay: 35ms; }
+  .tool-card:nth-child(3) { animation-delay: 70ms; }
+  .tool-card:nth-child(4) { animation-delay: 105ms; }
+}
+
+.converter {
+  display: flex; align-items: center; gap: 12px; padding: 15px 17px; flex-wrap: wrap;
+}
+.converter h2 { font-size: 16px; }
+.converter p, .conversion p { font-size: 12px; color: var(--sub); line-height: 1.6; }
+.converter label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); }
+.converter > div { min-width: min(240px, 100%); }
+.converter select, .convert-filter select { width: auto; }
+.conversion .shade { position: fixed; }
+.conversion .dialog { width: min(750px, 100%); display: flex; flex-direction: column; max-height: min(86vh, 780px); }
+.conversion .dialog-body { min-height: 0; padding-bottom: 0; gap: 12px; }
+.convert-filter { display: flex; gap: 8px; flex-wrap: wrap; }
+.conversion :is(.button, input[type=search], select) { border-radius: var(--control); }
+.conversion footer span, .conversion label.check { color: var(--sub); font-size: 13px; }
+.convert-list { min-height: 0; overflow: auto; padding-bottom: 10px; scrollbar-gutter: stable; }
+.convert-line { padding: 12px; border-radius: var(--control); overflow-wrap: anywhere; }
+.convert-line:nth-child(odd) { background: var(--muted); }
+.convert-line:has(input:checked) { background: var(--wash); }
+.convert-line + .convert-line { margin-top: 3px; }
+.convert-line label { cursor: pointer; }
+.convert-line svg, .convert-line summary { color: var(--green-text); }
+.convert-line small { display: block; margin-top: 4px; line-height: 1.5; }
+.convert-line details { margin-top: 5px; font-size: 12px; }
+.convert-line summary { cursor: pointer; }
+.convert-line > :is(small, details) { margin-left: 25px; }
+@container (max-width: 760px) {
+  .converter > div { flex-basis: calc(100% - 60px); }
+  .converter label { flex: 1; }
+}

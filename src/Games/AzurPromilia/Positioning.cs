@@ -44,11 +44,12 @@ public sealed class Positioning(GameSession game)
     public bool InTransit(long now) => _waitingForLanding && now < _landingUntil;
     public int Failures => _continuity.Failures;
 
-    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null)
+    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false)
     {
         _needMap = true;
         _closing = _waitingForLanding = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
-        _checkedOrigin = _openedRegions = _pickedRegion = false;
+        _checkedOrigin = requireTeleport;
+        _openedRegions = _pickedRegion = false;
         _selectorAttempts = _stalledPans = _zoomAttempts = _teleportClickTries = 0;
         _teleportClickedAt = _detailSeenAt = 0;
         _priorTarget = null;

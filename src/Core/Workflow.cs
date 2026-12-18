@@ -249,12 +249,19 @@ public sealed partial class Engine
                 _log.Add("wf.skipped");
             }
             Publish(progress with { Done = progress.Done + 1 });
-            if (progress.Done < progress.Total) await Wait("wf.gap", pass.Gap);
+            if (progress.Done < progress.Total - (progress.Skipped > 0 && workflow.Shutdown > 0 ? 1 : 0))
+                await Wait("wf.gap", pass.Gap);
         }
 
-        if (workflow.Shutdown > 0)
+        bool power = workflow.Shutdown > 0 && progress.Skipped == 0;
+        if (workflow.Shutdown > 0 && !power)
         {
-            if (progress.Skipped > 0 || shutdown == null) throw new DataError("wf.cancelledPower");
+            _log.Add("wf.cancelledPower");
+            Publish(progress with { Done = progress.Done + 1, Skipped = progress.Skipped + 1 });
+        }
+        if (power)
+        {
+            if (shutdown == null) throw new DataError("wf.cancelledPower");
             await Wait("task.shutdown", workflow.Shutdown);
         }
         while (true)
@@ -264,7 +271,7 @@ public sealed partial class Engine
                 token.ThrowIfCancellationRequested();
                 if (_state == RunState.Running)
                 {
-                    if (workflow.Shutdown > 0)
+                    if (power)
                     {
                         shutdown!();
                         Publish(progress with { Done = progress.Total });

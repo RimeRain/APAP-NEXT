@@ -1,16 +1,17 @@
-import { GitBranch, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
+import { FarmOptions } from './FarmOptions'
+import { GitBranch, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
-import { copy, insert, type Row } from './workflowPlan'
+import { copy, insert, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
 }
-function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void }) {
+export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
   const loop = r.kind === 'loop'
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity', min: number, max: number, key = 'wf.' + field) {
@@ -25,6 +26,11 @@ function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void })
     return <label><input type="checkbox" checked={r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
   }
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
+  const schedule = <>
+    {!direct && number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
+    {!direct && number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
+    {!loop && check('skip', 'wf.skip')}
+  </>
   return <>
     {r.kind === 'patrol' && <>
       <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value, route: '' })}>
@@ -39,7 +45,13 @@ function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void })
       <button onClick={() => go('map')}>{t('wf.configure')}</button>
       <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
       {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
-      {!r.route && <small className="wf-hint">{t('wf.patrolHint')}</small>}
+      {!r.route && <small className="wf-hint">{t('wf.patrolHint')} {t(r.skip ? 'wf.skipRange' : 'wf.stopRange',
+        { n: patrol.checked.filter(s => !r.map || r.map === s.mapId).length })}</small>}
+    </>}
+    {r.kind === 'farm' && <>
+      <FarmOptions direct={direct} r={r} patch={patch} />
+      {number('seconds', 1, 600, 'farm.limit')}{number('rounds', 1, 999, 'task.rounds')}
+      <small>{t('farm.help')}</small>
     </>}
     {r.kind === 'hatch' && check('rescan', 'home.rescanOnce')}
     {r.kind === 'mill' && <>
@@ -51,11 +63,13 @@ function Settings({ r, patch }: { r: Row; patch: (edit: Partial<Row>) => void })
       })}</div>
       {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
     </>}
-    {['mill', 'hatch', 'daily', 'mail'].includes(r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
-    {number('repeats', 1, loop ? 999 : 99, loop ? 'wf.loopRounds' : 'wf.repeats')}
-    {number('gap', 0, 3600, loop ? 'wf.loopGap' : 'wf.gap')}
-    {!loop && check('skip', 'wf.skip')}
+    {compact ? <details>
+      <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
+        [t('wf.times', { n: r.repeats }), r.gap ? t('wf.interval', { n: r.gap }) : '', r.skip ? t('wf.skip') : ''].filter(Boolean).join(' · ')}</summary>
+      {schedule}
+    </details> : schedule}
   </>
 }
 export function WorkflowRows(props: Props) {

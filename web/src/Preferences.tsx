@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
-import { request, useActive } from './bridge'
+import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
@@ -248,6 +248,19 @@ function PatrolOptions({ settings, update }: SectionProps) {
   </section>
 }
 
+function TurnStatus() {
+  const value = useSnapshot()?.learnedTurn
+  const active = useActive()
+  const { run, busy } = useAction()
+  return <div className="h-stack">
+    <small className="fill">{value == null ? t('settings.turnLearning') : t('settings.turnLearned', { n: value.toFixed(2) })}</small>
+    {value != null && <button className="link" disabled={active || busy}
+      onClick={() => run(async () => { receive(await request('resetTurn')) })}>
+      <RotateCcw size={14}/>{t('settings.turnReset')}
+    </button>}
+  </div>
+}
+
 function Calibration({ settings, update }: SectionProps) {
   const { home, showMapDialog, scrollToAtlas } = useWorkspace()
   const panel = useRef<HTMLElement>(null)
@@ -292,6 +305,7 @@ function Calibration({ settings, update }: SectionProps) {
           <Numeric value={settings.miniPixelsPerMeter} {...limits.miniPixelsPerMeter} onChange={miniPixelsPerMeter => update({ miniPixelsPerMeter })} />
         </Field>
       </div>
+      <TurnStatus/>
     </section>
   </>
 }

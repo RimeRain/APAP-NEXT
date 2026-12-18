@@ -82,14 +82,23 @@ internal sealed partial class Shell
         if (uri.Scheme is "blob" or "data") return;
         if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
-        bool icon = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
+        bool webp = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
+        bool icon = webp || uri.AbsolutePath is "/icons/cursor-500185.png" or "/icons/cursor-500360.png";
+        bool cursor = uri.AbsolutePath.StartsWith("/cursors/", StringComparison.Ordinal)
+            && uri.AbsolutePath.EndsWith(".png", StringComparison.Ordinal);
         bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
         bool tile = uri.AbsolutePath == "/tile";
         bool overview = uri.AbsolutePath == "/overview.jpg";
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+            (!icon && !cursor && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+            return;
+        }
+        if (cursor)
+        {
+            var cancel = _closing.Token;
+            ServeGenerated(core, args, () => _workspace.CursorImage(uri.AbsolutePath[9..^4], cancel), "private, max-age=3600");
             return;
         }
         if (kibo)
@@ -112,12 +121,12 @@ internal sealed partial class Shell
                 args.Response = core.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "");
                 return;
             }
-            ServeGenerated(core, args, () => _workspace.AtlasTile(map, z, x, y));
+            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasTile(map, z, x, y)));
             return;
         }
         if (overview)
         {
-            ServeGenerated(core, args, () => _workspace.AtlasOverview(map));
+            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasOverview(map)));
             return;
         }
         string? path = icon ? _workspace.IconPath(Path.GetFileName(uri.AbsolutePath))
@@ -130,7 +139,7 @@ internal sealed partial class Shell
                 string cache = !icon && !string.IsNullOrEmpty(query["v"])
                     ? "private, max-age=31536000, immutable" : "no-store";
                 args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
-                    $"Content-Type: {(icon ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {(webp ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
                 return;
             }
             catch (IOException) { }
@@ -139,7 +148,7 @@ internal sealed partial class Shell
     }
 
     private async void ServeGenerated(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args,
-        Func<(byte[] Bytes, string ContentType)?> render)
+        Func<Task<(byte[] Bytes, string ContentType)?>> render, string cache = "private, max-age=31536000, immutable")
     {
         var deferral = args.GetDeferral();
         try
@@ -150,7 +159,7 @@ internal sealed partial class Shell
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(result.Value.Bytes, writable: false),
                     200, "OK",
-                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: private, max-age=31536000, immutable\r\nX-Content-Type-Options: nosniff");
+                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
         }
         catch (Exception error)
         {

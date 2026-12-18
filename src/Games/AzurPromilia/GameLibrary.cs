@@ -292,6 +292,21 @@ public sealed class GameLibrary
         }
     }
 
+    private sealed record ReliefNodes(KiboSite[] Teleports);
+
+    public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
+        RouteConversion.Read(source, fallbackMap, id =>
+        {
+            var atlas = AssetsFor(id).Atlas;
+            var origins = _library.Values.Where(v => v.Source == RouteSource.Builtin && v.Route.MapId == id &&
+                    v.Route.MapVersion == atlas.Version && v.Route.ClientLocale == _locale)
+                .Select(v => v.Route.Points[0]).Where(p => p.BossName != null && p.Teleport.HasValue).ToArray();
+            string path = Path.Combine(_content, "kibo", "v1", $"relief-{id}.json");
+            var nodes = File.Exists(path) ? JsonFile.Read<ReliefNodes>(path).Teleports : [];
+            return new(atlas, origins, nodes.Where(n => n.Teleportable)
+                .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
+        }, cancel);
+
     public RouteSummary[] Routes() => _library.Values.OrderBy(x => x.Route.Name)
         .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
             x.Route.MapVersion, x.Route.MapId, x.Route.Flight, x.Route.PreviewOnly,

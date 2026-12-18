@@ -34,12 +34,15 @@ public sealed class GameVision : IDisposable
     }
 
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
-        CancellationToken token, bool bossDetail = false)
+        CancellationToken token, bool bossDetail = false, bool probeRevive = false)
     {
         token.ThrowIfCancellationRequested();
         using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph);
-        return await analysis.RecognizeAsync(previousPage, targetPage, token, bossDetail).ConfigureAwait(false);
+        return await analysis.RecognizeAsync(previousPage, targetPage, token, bossDetail, probeRevive).ConfigureAwait(false);
     }
+
+    public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);
+    public bool? ReadLockCrop(Frame frame) => CombatMarks.ReadLockCrop(frame, rules);
 
     public void Dispose()
     {

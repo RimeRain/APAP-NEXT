@@ -48,10 +48,12 @@ internal static partial class Program
             Pin(6, "discovery.egg") with { MapId = "sprout-valley" }, Pin(7, "discovery.egg") with { Position = new(-1, 25) }
         ], new Dictionary<long, DiscoveryMeasurement>());
         var atlas = new AtlasInfo("felis");
-        Check(found.OverlayPins(atlas, true, true).Select(d => d.Id).SequenceEqual([1L, 2L]), "overlay filters reviews and locations");
-        Check(found.OverlayPins(atlas, true, false).Single().Id == 1, "only eggs");
-        Check(found.OverlayPins(atlas, false, true).Single().Id == 2, "only specials");
-        Check(found.OverlayPins(new(), true, true).Single().Id == 6, "overlay switches atlas");
+        var day = DiscoverySnapshot.ScanDay(DateTimeOffset.UnixEpoch);
+        Check(found.OverlayPins(atlas, true, true, day).Select(d => d.Id).SequenceEqual([1L, 2L]), "overlay filters reviews and locations");
+        Check(found.OverlayPins(atlas, true, false, day).Single().Id == 1, "only eggs");
+        Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
+        Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
+        Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
         var node = new WikiPoint("test", "felis", "kibo", "ABC", 3541.572, 6129.9524);
         var pos = node.Position(atlas);
         Check(Math.Abs(pos.X / atlas.MetersPerPixel - 3541.57) < .01 && Math.Abs(pos.Y / atlas.MetersPerPixel - 2062.05) < .01, "wiki to atlas orientation");

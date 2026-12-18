@@ -181,6 +181,7 @@ internal sealed partial class Workbench
         long sequence = -1, capture = -1, revision = -1;
         OverlayPin[] pins = [];
         string? pinRegion = null;
+        DateTime pinDay = default;
         WikiMap? lastMap = null;
         WikiMap? decoded = null;
         Dictionary<string, System.Windows.Media.Imaging.BitmapSource>? icons = null;
@@ -273,6 +274,7 @@ internal sealed partial class Workbench
                         decoded = map;
                     }
                     var done = _collected;
+                    var scanDay = DiscoverySnapshot.ScanDay(DateTimeOffset.Now);
                     if (sequence != frame.Sequence || prior?.Mini != options.Mini || prior.Large != options.Large ||
                         lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount)
                     {
@@ -283,22 +285,23 @@ internal sealed partial class Workbench
                         lastRun = run.RunId;
                         lastPose = run.Live.PoseMs;
                     }
-                    else if (revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
+                    else if (pinDay == scanDay && revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
                     bool large = view?.Large == true;
                     var display = reader.DisplayAssets;
-                    if (pinRegion != display.Atlas.Id || prior == null || !SameLayers(prior, options, large) ||
+                    if (pinDay != scanDay || pinRegion != display.Atlas.Id || prior == null || !SameLayers(prior, options, large) ||
                         revision != _journal.DiscoveryRevision || lastMap != map || lastDone != done || wasLarge != large)
                     {
                         revision = _journal.DiscoveryRevision;
                         var scans = _kiboResources.Snapshot(_journal).OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
-                            large ? options.LargeSpecial ?? options.Special : options.Special);
+                            large ? options.LargeSpecial ?? options.Special : options.Special, scanDay);
                         var layers = (large ? options.LargeLayers : options.MiniLayers) ?? [];
                         var resources = layers.Length == 0 ? [] : map?.Select(display.Atlas, layers, options.ShowAllSpecies ? null : options.SpeciesSlots ?? [], done, options.HideCollected)
                             .Where(p => icons?.ContainsKey(WikiMap.Icon(p.Layer)) == true) ?? [];
                         pins = [.. scans.Select(d => new OverlayPin(d.Position, d.Kind, d)),
                             .. resources.Select(p => new OverlayPin(p.Position(display.Atlas), p.Layer, null, p, done.Contains(p.Id)))];
                         pinRegion = display.Atlas.Id;
+                        pinDay = scanDay;
                         lastMap = map;
                         lastDone = done;
                         wasLarge = large;

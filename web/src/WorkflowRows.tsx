@@ -22,8 +22,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
         if (r[field] !== value) patch({ [field]: value })
       }} /></label>
   }
-  function check(field: 'skip' | 'confirm' | 'resume' | 'high' | 'rescan', key: string) {
-    return <label><input type="checkbox" checked={r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
+  function check(field: 'skip' | 'confirm' | 'resume' | 'high' | 'rescan' | 'autoVisit', key: string) {
+    return <label><input type="checkbox" checked={!!r[field]} onChange={() => patch({ [field]: !r[field] })} />{t(key)}</label>
   }
   if (r.kind === 'shutdown') return <>{number('seconds', 15, 300, 'wf.powerDelay')}<small>{t('wf.powerHint')}</small></>
   const schedule = <>
@@ -81,7 +81,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       })}
       <small>{t('smelt.help')}</small>
     </div>}
-    {r.kind === 'hatch' && check('rescan', 'home.rescanOnce')}
+    {r.kind === 'hatch' && <>{check('rescan', 'home.rescanOnce')}{check('autoVisit', 'home.autoVisit')}
+      {r.autoVisit && <small>{t('home.autoVisitHint')}</small>}</>}
     {r.kind === 'mill' && <>
       <div className="wf-recipes">{[0, 1, 2, 3, 4, 5, 6].map(n => {
         const has = r.recipes.includes(n)
@@ -120,7 +121,7 @@ export function WorkflowRows(props: Props) {
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
-      : r.kind === 'hatch' && r.rescan ? t('home.rescanOnce') : ''
+      : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),
       r.gap > 0 && t('wf.interval', { n: r.gap }), r.skip && t('wf.skip')].filter(Boolean).join(' · ')
   }

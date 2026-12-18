@@ -16,7 +16,7 @@ export type Row = {
   deathRetryCount?: number
   id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
-  recipes: number[]; high: boolean; quantity: number; rescan: boolean
+  recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean
 }
 export type Plan = { id: string; name: string; rows: Row[] }
 export type Library = { plans: Plan[]; selected: string }
@@ -85,6 +85,7 @@ export function valid(data: Library): boolean {
         (r.farmRoutes === undefined || Array.isArray(r.farmRoutes) && r.farmRoutes.length <= 256 &&
           new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())) &&
         range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
+      (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
@@ -150,7 +151,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         quantity: r.quantity, preferHighQuality: r.high }); break
       case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
-      case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan }); break
+      case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan, ...(r.autoVisit && { autoVisit: true }) }); break
       case 'wait': break
       default: throw new Error('error.job')
     }
@@ -190,7 +191,7 @@ export function fromJob(job: Job): Row {
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
-    high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan }
+    high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan, ...(job.autoVisit && { autoVisit: true }) }
 }
 
 export function appendJobs(data: Library, jobs: Job[]): Library {
@@ -213,7 +214,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'autoVisit', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

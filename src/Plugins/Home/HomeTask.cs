@@ -4,10 +4,11 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Plugins.Home;
 
-public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule schedule, HomeBuildings buildings) : IActivity
+public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule schedule, HomeBuildings buildings,
+    Action<DateTimeOffset> armVisit) : IActivity
 {
     public static readonly PluginSpec Mill = new("mill", "task.mill", "1.1.0", ["recipes", "quantity", "preferHighQuality", "loop", "intervalSec", "rounds"], OutputField.Actions);
-    public static readonly PluginSpec Hatch = new("hatch", "task.hatch", "1.1.0", ["rounds", "loop", "rescan"], OutputField.Remaining, OutputField.Completion, OutputField.Visit);
+    public static readonly PluginSpec Hatch = new("hatch", "task.hatch", "1.2.0", ["rounds", "loop", "rescan", "autoVisit"], OutputField.Remaining, OutputField.Completion, OutputField.Visit);
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && !job.Resume &&
         (job.Plugin == "hatch" && (!job.Loop || job.Rounds == 1) || job.Plugin == "mill" && job.Recipe is >= 0 and < 7 && job.Quantity is >= 0 and <= 99 &&
             job.IntervalSec is >= 0 and <= 86400 && (!job.Loop || job.Rounds == 1) &&
@@ -127,9 +128,12 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 if ((_targets == null || _surveyTargets) && _scanComplete)
                     schedule.Index = schedule.Index with { Scanned = DateTimeOffset.UtcNow,
                         Nests = Plans.Where(p => _visited.Contains("hatch." + p.Number)).ToArray() };
-                if (Plans.MinBy(p => p.Visit) is { } next)
+                if ((job.AutoVisit ? HomeSchedule.NextCompletion(Plans) : Plans.MinBy(p => p.Visit)) is { } next)
                 {
-                    run.Submit(Hatch, OutputField.Visit, next.Visit);
+                    var visit = job.AutoVisit ? next.Ends ?? next.Visit : next.Visit;
+                    run.Submit(Hatch, OutputField.Visit, visit);
+                    if (job.AutoVisit && !_partial && !job.Loop && (_targets != null || _scanComplete))
+                        armVisit(visit);
                     if (next.Ends == null) run.Warn("hatch.unknown");
                     if (next.Ends is { } end)
                     {

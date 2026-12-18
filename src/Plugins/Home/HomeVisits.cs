@@ -156,7 +156,7 @@ public sealed partial class HomeTask
 
     private StepResult SavePlan(RunContext run)
     {
-        var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured);
+        var plan = HomeSchedule.Plan(_number, _times, _scrolls - 1, _measured, lead: job.AutoVisit ? 0 : 30);
         schedule.Index = schedule.Index with { Nests = Plans.Where(p => p.Number != _number).Append(plan).OrderBy(p => p.Number).ToArray() };
         run.Log.Add(plan.Ends == null ? "hatch.unknown" : "hatch.planned",
             $"NO.{_number} / [{string.Join(", ", _times)}] s / {plan.Visit.ToLocalTime():MM-dd HH:mm}");

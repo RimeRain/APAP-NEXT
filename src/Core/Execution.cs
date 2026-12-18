@@ -7,7 +7,7 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
     int Cooldown = 5, int Dwell = 0,
     bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
-    ProductionOrder[]? Orders = null)
+    ProductionOrder[]? Orders = null, bool AutoVisit = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }

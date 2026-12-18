@@ -11,6 +11,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
     public int Count => 2;
     private int _completed, _escapes;
     private bool _returning;
+    private bool _homeSettled;
     private bool _starting = true;
     private int _menuAttempts;
     private long _retryMenu;
@@ -19,6 +20,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
     public void Reset()
     {
         game.Reset();
+        _homeSettled = false;
         _deadline = 0;
         _sentFrame = -1;
     }
@@ -81,13 +83,25 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
             }
             var state = game.Navigation.Go(game, scene, "ap.home", run);
             if (state == NavigationState.Unavailable) return Fail(run, "nav.unavailable");
-            if (state != NavigationState.Ready) return StepResult.Continue;
+            if (state != NavigationState.Ready)
+            {
+                _homeSettled = false;
+                return StepResult.Continue;
+            }
+            if (!_homeSettled)
+            {
+                _homeSettled = true;
+                _readyAt = run.NowMs + 3000;
+                _sentFrame = scene.FrameId;
+                return StepResult.Continue;
+            }
             bool ranch = _completed == 1;
             var point = HomeHarvest.Basket(frame.Content, ranch);
             if (!frame.Content.Contains(point)) return Fail(run, "nav.unavailable");
             int settle = 2000;
             game.Act(run, scene, new(InputKind.Click, From: point), settle);
             _returning = true;
+            _homeSettled = false;
             _sentFrame = scene.FrameId;
             _readyAt = run.NowMs + settle;
             _escapes = 0;

@@ -97,6 +97,7 @@ export type Job = {
   preferHighQuality?: boolean
   loop?: boolean
   rescan?: boolean
+  autoVisit?: boolean
   intervalSec?: number
   quantity?: number
   routeId: string
@@ -111,6 +112,7 @@ export type Snapshot = {
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
+  hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   mapId?: string
   runId: number

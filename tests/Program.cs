@@ -183,6 +183,24 @@ internal static partial class Program
         Check(HomeHarvest.ReturnStep("ap.home", null, 6) == HomeHarvest.ReturnAction.Stop &&
             HomeHarvest.ReturnStep("ap.menu", null, 6) == HomeHarvest.ReturnAction.Arrived, "check last escape before timeout");
         Check(plan.Ends == now.AddMinutes(250) && plan.Visit == now.AddMinutes(220), "queue end and advance visit");
+        var alarm = new HatchAlarm();
+        var hatchRun = alarm.NewRun();
+        var firstDone = HomeSchedule.Plan(22, [5160, 5160, 5160, 5160], 15, now, lead: 0);
+        var laterDone = HomeSchedule.Plan(10, [5340, 5400, 5400, 5400], 2, now, lead: 0);
+        var unreadable = HomeSchedule.Plan(30, [5400, 0], 25, now, lead: 0);
+        Check(HomeSchedule.NextCompletion([laterDone, unreadable, firstDone]) == firstDone && firstDone.Visit == now.AddMinutes(344),
+            "wake on earliest whole queue completion, not the first egg or an unknown timer");
+        Check(HomeSchedule.NextCompletion([unreadable])?.Visit == now.AddMinutes(10) && HomeSchedule.NextCompletion([]) == null,
+            "recheck unknown clocks only if no completion is known");
+        Check(HomeSchedule.Plan(10, [60], 2, now, lead: 0).Visit == now.AddMinutes(1), "short queue keeps its actual completion");
+        Check(alarm.Set(hatchRun, firstDone.Visit) && !alarm.Take(firstDone.Visit.AddSeconds(-1), false), "wait until whole queue completion");
+        var patrolRun = alarm.NewRun();
+        Check(!alarm.Take(firstDone.Visit, true) && alarm.Due == firstDone.Visit, "running or paused workflow defers hatch visit");
+        Check(alarm.Take(firstDone.Visit.AddMinutes(12), false) && !alarm.Take(firstDone.Visit.AddMinutes(12), false), "start overdue visit once when idle");
+        var followUp = alarm.NewRun();
+        Check(!alarm.Set(patrolRun, now) && alarm.Set(followUp, plan.Visit.AddHours(4)), "only current run may schedule another visit");
+        alarm.Cancel();
+        Check(!alarm.Set(followUp, now) && !alarm.Take(now.AddDays(1), false), "stop cancels pending and in-flight scheduling");
         Check(HomeSchedule.Matches(plan, 3, 2, 1800, plan.Visit), "match queue after two completions");
         Check(HomeSchedule.Matches(plan, 3, 2, 0, plan.Visit), "allow detail reading when clock is missing");
         Check(!HomeSchedule.Matches(plan, 3, 1, 0, plan.Visit), "reject overdue active slot without clock");

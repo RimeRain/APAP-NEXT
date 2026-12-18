@@ -1,12 +1,12 @@
 import { FarmOptions } from './FarmOptions'
-import { GitBranch, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
+import { GitBranch, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { copy, insert, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -92,6 +92,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       })}</div>
       {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
     </>}
+    {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
     {utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {compact ? <details>

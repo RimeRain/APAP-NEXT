@@ -3,6 +3,7 @@ using Apap.Plugins.Patrol;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.DailyChests;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -16,6 +17,10 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
     private string IndexFile => Path.Combine(_root, "home-index.json");
+    private readonly DailyChestLedger _chestLedger = new();
+    private string? _savedChestLedgerJson;
+    private DateOnly _savedChestLedgerCycle;
+    private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
     private readonly string _settingsFile;
     private string TurnFile => Path.Combine(_root, "turn-calibration.json");
     private volatile TurnCalibration _turn;
@@ -192,6 +197,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview)
     {
+        SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
@@ -210,7 +216,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             HatchVisit = hatchVisit,
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "explore" ? _text(state.RouteName) : state.RouteName,
+            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
@@ -299,7 +305,38 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
-    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch];
+    private void LoadChestLedger(DateOnly cycle)
+    {
+        string path = ChestLedgerFile(cycle);
+        if (!File.Exists(path)) return;
+        try
+        {
+            string json = File.ReadAllText(path);
+            _chestLedger.ImportJson(json);
+            _savedChestLedgerCycle = cycle;
+            _savedChestLedgerJson = _chestLedger.ExportJson(cycle);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+    }
+
+    private void SaveChestLedger()
+    {
+        var cycle = _chestLedger.ResolveCycleDate(DateTimeOffset.UtcNow);
+        string current = _chestLedger.ExportJson(cycle);
+        if (cycle == _savedChestLedgerCycle && current == _savedChestLedgerJson) return;
+        if (_chestLedger.CompletedChestIds(cycle).Count == 0 && _savedChestLedgerJson == null) return;
+        try
+        {
+            string path = ChestLedgerFile(cycle);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, current);
+            _savedChestLedgerCycle = cycle;
+            _savedChestLedgerJson = current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+    }
+
+    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec];
 
     private static void ValidateJob(Job job)
     {
@@ -310,6 +347,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
             job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
+            job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
@@ -395,15 +433,26 @@ internal sealed partial class Workbench : IAsyncDisposable
         IActivity Create(Job job)
         {
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
+            bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
             if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
             var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
+            if (dailyChests && target.MapPath == null) throw new DataError("atlas.required");
+            var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol,
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
+                combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration);
             try
             {
                 if (job.Plugin == "hatch")
                     lock (_control) _hatchAlarm.Set(generation, null);
+                if (dailyChests)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    if (job.Resume) LoadChestLedger(_chestLedger.ResolveCycleDate(now));
+                    var activeLedger = job.Resume ? _chestLedger : new DailyChestLedger();
+                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, activeLedger, combatBridge!, calibration, now);
+                }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
@@ -485,6 +534,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _device.Dispose();
             _processTuning.Dispose();
             SaveHomeIndex();
+            SaveChestLedger();
             SaveTurn(flush: true);
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();

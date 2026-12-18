@@ -41,7 +41,9 @@ public sealed class Positioning(GameSession game)
     public bool AwaitingDetail => _needMap && _anchor.HasValue;
     internal bool ReadingBoss => AwaitingDetail && _boss != null && _requestedDetail;
     public bool InMap => _needMap || _closing;
-    public bool InTransit(long now) => _waitingForLanding && now < _landingUntil;
+    public bool InTransit(long now) =>
+        (_waitingForLanding && now < _landingUntil) ||
+        (_confirmingTeleport && now - _teleportClickedAt < 35000);
     public int Failures => _continuity.Failures;
 
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false)

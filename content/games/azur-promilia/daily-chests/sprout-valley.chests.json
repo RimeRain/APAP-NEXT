@@ -1,0 +1,583 @@
+{
+  "schema_version": 1,
+  "map_id": "sprout-valley",
+  "display_name": "sprout-valley",
+  "planner_defaults": {
+    "viewpoint_lead_meters": 6.0,
+    "default_viewpoint_altitude_above_chest_meters": 4.0,
+    "safe_obstacle_clearance_meters": 4.5,
+    "horizontal_cruise_meters_per_second": 12.5,
+    "ascend_meters_per_second": 8.57,
+    "descend_meters_per_second": 8.57,
+    "teleport_overhead_seconds": 10.5,
+    "climb_time_penalty_multiplier": 1.25,
+    "descend_time_penalty_multiplier": 1.15,
+    "max_chests_per_segment": 8,
+    "max_segment_flight_meters": 1200.0,
+    "max_direct_leg_meters": 380.0
+  },
+  "must_end_segment_chest_ids": [
+    "chest-100-101007"
+  ],
+  "overrides": [
+    {
+      "chest_id": "chest-100-101007",
+      "viewpoint_override_map_xy": [
+        2313.3,
+        -429.1
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.5,
+      "force_approach": true,
+      "exit_policy": "SegmentEndTeleport",
+      "before_transit_map_xy": [],
+      "is_review_flagged": false,
+      "review_reason": "indoor_room_front_road_viewpoint"
+    }
+  ],
+  "teleports": [
+    {
+      "name": "tp-01",
+      "label": "狼嚎平原·星脉节点",
+      "map_unit_x": -929.7,
+      "map_unit_y": -2179.9
+    },
+    {
+      "name": "tp-02",
+      "label": "倚风林地·星脉节点",
+      "map_unit_x": 1106.9,
+      "map_unit_y": -1185.7
+    },
+    {
+      "name": "tp-03",
+      "label": "雾叶密林·星脉节点",
+      "map_unit_x": -1587.8,
+      "map_unit_y": -51.1
+    },
+    {
+      "name": "tp-04",
+      "label": "缘岩山地·星脉节点",
+      "map_unit_x": 1686.9,
+      "map_unit_y": -245.2
+    },
+    {
+      "name": "tp-05",
+      "label": "迹影崖谷·星脉节点",
+      "map_unit_x": -312.5,
+      "map_unit_y": 1952.4
+    },
+    {
+      "name": "tp-06",
+      "label": "灰石遗迹·简易节点",
+      "map_unit_x": -1431.5,
+      "map_unit_y": -1158.0
+    },
+    {
+      "name": "tp-07",
+      "label": "残迹深涧·简易节点",
+      "map_unit_x": -117.3,
+      "map_unit_y": -2133.9
+    },
+    {
+      "name": "tp-08",
+      "label": "沐风小径·简易节点",
+      "map_unit_x": 359.6,
+      "map_unit_y": -1134.0
+    },
+    {
+      "name": "tp-09",
+      "label": "风障山坞·简易节点",
+      "map_unit_x": 1348.9,
+      "map_unit_y": 275.6
+    },
+    {
+      "name": "tp-10",
+      "label": "唤雷遗迹·简易节点",
+      "map_unit_x": 436.7,
+      "map_unit_y": 2180.8
+    },
+    {
+      "name": "tp-11",
+      "label": "帝那图姆·简易节点",
+      "map_unit_x": -1640.8,
+      "map_unit_y": 1658.5
+    },
+    {
+      "name": "tp-12",
+      "label": "幽湾白陵·简易节点",
+      "map_unit_x": -229.9,
+      "map_unit_y": 3031.4
+    }
+  ],
+  "chests": [
+    {
+      "id": "chest-100-100701",
+      "source_id": 100701,
+      "map_id": "sprout-valley",
+      "world_x": -471.142,
+      "height_y": 101.516,
+      "world_z": -359.442,
+      "map_unit_x": -1880.8,
+      "map_unit_y": -1230.5
+    },
+    {
+      "id": "chest-100-100702",
+      "source_id": 100702,
+      "map_id": "sprout-valley",
+      "world_x": -362.83,
+      "height_y": 105.54,
+      "world_z": -364.06,
+      "map_unit_x": -1458.3,
+      "map_unit_y": -1248.5
+    },
+    {
+      "id": "chest-100-100703",
+      "source_id": 100703,
+      "map_id": "sprout-valley",
+      "world_x": -124.185,
+      "height_y": 120.255,
+      "world_z": -506.593,
+      "map_unit_x": -527.4,
+      "map_unit_y": -1804.6
+    },
+    {
+      "id": "chest-100-100704",
+      "source_id": 100704,
+      "map_id": "sprout-valley",
+      "world_x": -84.378,
+      "height_y": 121.68,
+      "world_z": -442.011,
+      "map_unit_x": -372.1,
+      "map_unit_y": -1552.6
+    },
+    {
+      "id": "chest-100-100705",
+      "source_id": 100705,
+      "map_id": "sprout-valley",
+      "world_x": -219.334,
+      "height_y": 101.366,
+      "world_z": -315.486,
+      "map_unit_x": -898.5,
+      "map_unit_y": -1059.1
+    },
+    {
+      "id": "chest-100-100706",
+      "source_id": 100706,
+      "map_id": "sprout-valley",
+      "world_x": -360.965,
+      "height_y": 132.147,
+      "world_z": -469.281,
+      "map_unit_x": -1451.0,
+      "map_unit_y": -1659.0
+    },
+    {
+      "id": "chest-100-100707",
+      "source_id": 100707,
+      "map_id": "sprout-valley",
+      "world_x": -277.1,
+      "height_y": 125.419,
+      "world_z": -527.37,
+      "map_unit_x": -1123.9,
+      "map_unit_y": -1885.6
+    },
+    {
+      "id": "chest-100-100708",
+      "source_id": 100708,
+      "map_id": "sprout-valley",
+      "world_x": -146.602,
+      "height_y": 101.232,
+      "world_z": -241.384,
+      "map_unit_x": -614.8,
+      "map_unit_y": -770.0
+    },
+    {
+      "id": "chest-100-100709",
+      "source_id": 100709,
+      "map_id": "sprout-valley",
+      "world_x": -14.82,
+      "height_y": 121.309,
+      "world_z": -624.61,
+      "map_unit_x": -100.7,
+      "map_unit_y": -2264.9
+    },
+    {
+      "id": "chest-100-100710",
+      "source_id": 100710,
+      "map_id": "sprout-valley",
+      "world_x": -3.822,
+      "height_y": 142.263,
+      "world_z": -738.044,
+      "map_unit_x": -57.8,
+      "map_unit_y": -2707.4
+    },
+    {
+      "id": "chest-100-100801",
+      "source_id": 100801,
+      "map_id": "sprout-valley",
+      "world_x": 202.153,
+      "height_y": 131.044,
+      "world_z": -499.492,
+      "map_unit_x": 745.7,
+      "map_unit_y": -1776.9
+    },
+    {
+      "id": "chest-100-100802",
+      "source_id": 100802,
+      "map_id": "sprout-valley",
+      "world_x": -54.83,
+      "height_y": 102.279,
+      "world_z": -298.792,
+      "map_unit_x": -256.8,
+      "map_unit_y": -993.9
+    },
+    {
+      "id": "chest-100-100803",
+      "source_id": 100803,
+      "map_id": "sprout-valley",
+      "world_x": -31.993,
+      "height_y": 126.771,
+      "world_z": -298.731,
+      "map_unit_x": -167.7,
+      "map_unit_y": -993.7
+    },
+    {
+      "id": "chest-100-100804",
+      "source_id": 100804,
+      "map_id": "sprout-valley",
+      "world_x": 237.953,
+      "height_y": 143.918,
+      "world_z": -320.83,
+      "map_unit_x": 885.3,
+      "map_unit_y": -1079.9
+    },
+    {
+      "id": "chest-100-100805",
+      "source_id": 100805,
+      "map_id": "sprout-valley",
+      "world_x": 52.97,
+      "height_y": 141.972,
+      "world_z": -285.81,
+      "map_unit_x": 163.7,
+      "map_unit_y": -943.3
+    },
+    {
+      "id": "chest-100-100806",
+      "source_id": 100806,
+      "map_id": "sprout-valley",
+      "world_x": 120.5,
+      "height_y": 146.943,
+      "world_z": -402.744,
+      "map_unit_x": 427.2,
+      "map_unit_y": -1399.4
+    },
+    {
+      "id": "chest-100-100807",
+      "source_id": 100807,
+      "map_id": "sprout-valley",
+      "world_x": 119.0,
+      "height_y": 136.425,
+      "world_z": -495.854,
+      "map_unit_x": 421.3,
+      "map_unit_y": -1762.7
+    },
+    {
+      "id": "chest-100-100808",
+      "source_id": 100808,
+      "map_id": "sprout-valley",
+      "world_x": 130.592,
+      "height_y": 138.045,
+      "world_z": -448.386,
+      "map_unit_x": 466.5,
+      "map_unit_y": -1577.5
+    },
+    {
+      "id": "chest-100-100809",
+      "source_id": 100809,
+      "map_id": "sprout-valley",
+      "world_x": 156.18,
+      "height_y": 186.117,
+      "world_z": -480.361,
+      "map_unit_x": 566.3,
+      "map_unit_y": -1702.2
+    },
+    {
+      "id": "chest-100-100810",
+      "source_id": 100810,
+      "map_id": "sprout-valley",
+      "world_x": 385.209,
+      "height_y": 154.157,
+      "world_z": -393.352,
+      "map_unit_x": 1459.8,
+      "map_unit_y": -1362.8
+    },
+    {
+      "id": "chest-100-100901",
+      "source_id": 100901,
+      "map_id": "sprout-valley",
+      "world_x": -569.492,
+      "height_y": 128.172,
+      "world_z": -168.734,
+      "map_unit_x": -2264.5,
+      "map_unit_y": -486.6
+    },
+    {
+      "id": "chest-100-100902",
+      "source_id": 100902,
+      "map_id": "sprout-valley",
+      "world_x": -316.562,
+      "height_y": 166.937,
+      "world_z": 107.94,
+      "map_unit_x": -1277.8,
+      "map_unit_y": 592.7
+    },
+    {
+      "id": "chest-100-100903",
+      "source_id": 100903,
+      "map_id": "sprout-valley",
+      "world_x": -646.934,
+      "height_y": 150.496,
+      "world_z": 75.031,
+      "map_unit_x": -2566.6,
+      "map_unit_y": 464.3
+    },
+    {
+      "id": "chest-100-100904",
+      "source_id": 100904,
+      "map_id": "sprout-valley",
+      "world_x": -729.77,
+      "height_y": 116.764,
+      "world_z": 33.1,
+      "map_unit_x": -2889.7,
+      "map_unit_y": 300.8
+    },
+    {
+      "id": "chest-100-100905",
+      "source_id": 100905,
+      "map_id": "sprout-valley",
+      "world_x": -357.985,
+      "height_y": 135.788,
+      "world_z": -83.131,
+      "map_unit_x": -1439.4,
+      "map_unit_y": -152.6
+    },
+    {
+      "id": "chest-100-100906",
+      "source_id": 100906,
+      "map_id": "sprout-valley",
+      "world_x": -418.583,
+      "height_y": 146.493,
+      "world_z": -42.429,
+      "map_unit_x": -1675.8,
+      "map_unit_y": 6.1
+    },
+    {
+      "id": "chest-100-100907",
+      "source_id": 100907,
+      "map_id": "sprout-valley",
+      "world_x": -334.84,
+      "height_y": 161.334,
+      "world_z": -12.01,
+      "map_unit_x": -1349.1,
+      "map_unit_y": 124.8
+    },
+    {
+      "id": "chest-100-100908",
+      "source_id": 100908,
+      "map_id": "sprout-valley",
+      "world_x": -390.567,
+      "height_y": 162.625,
+      "world_z": 106.587,
+      "map_unit_x": -1566.5,
+      "map_unit_y": 587.4
+    },
+    {
+      "id": "chest-100-100909",
+      "source_id": 100909,
+      "map_id": "sprout-valley",
+      "world_x": -306.4,
+      "height_y": 162.845,
+      "world_z": 2.8,
+      "map_unit_x": -1238.2,
+      "map_unit_y": 182.6
+    },
+    {
+      "id": "chest-100-101001",
+      "source_id": 101001,
+      "map_id": "sprout-valley",
+      "world_x": 336.154,
+      "height_y": 219.639,
+      "world_z": -56.918,
+      "map_unit_x": 1268.4,
+      "map_unit_y": -50.4
+    },
+    {
+      "id": "chest-100-101002",
+      "source_id": 101002,
+      "map_id": "sprout-valley",
+      "world_x": 299.859,
+      "height_y": 240.711,
+      "world_z": 117.082,
+      "map_unit_x": 1126.8,
+      "map_unit_y": 628.4
+    },
+    {
+      "id": "chest-100-101003",
+      "source_id": 101003,
+      "map_id": "sprout-valley",
+      "world_x": 657.667,
+      "height_y": 247.438,
+      "world_z": -309.021,
+      "map_unit_x": 2522.6,
+      "map_unit_y": -1033.8
+    },
+    {
+      "id": "chest-100-101004",
+      "source_id": 101004,
+      "map_id": "sprout-valley",
+      "world_x": 549.89,
+      "height_y": 221.741,
+      "world_z": -342.328,
+      "map_unit_x": 2102.2,
+      "map_unit_y": -1163.8
+    },
+    {
+      "id": "chest-100-101005",
+      "source_id": 101005,
+      "map_id": "sprout-valley",
+      "world_x": 618.65,
+      "height_y": 233.223,
+      "world_z": 5.817,
+      "map_unit_x": 2370.4,
+      "map_unit_y": 194.3
+    },
+    {
+      "id": "chest-100-101006",
+      "source_id": 101006,
+      "map_id": "sprout-valley",
+      "world_x": 563.867,
+      "height_y": 148.542,
+      "world_z": 55.928,
+      "map_unit_x": 2156.7,
+      "map_unit_y": 389.8
+    },
+    {
+      "id": "chest-100-101007",
+      "source_id": 101007,
+      "map_id": "sprout-valley",
+      "world_x": 604.677,
+      "height_y": 106.876,
+      "world_z": -143.37,
+      "map_unit_x": 2315.9,
+      "map_unit_y": -387.6
+    },
+    {
+      "id": "chest-100-101008",
+      "source_id": 101008,
+      "map_id": "sprout-valley",
+      "world_x": 640.63,
+      "height_y": 104.971,
+      "world_z": -146.77,
+      "map_unit_x": 2456.2,
+      "map_unit_y": -400.9
+    },
+    {
+      "id": "chest-100-101009",
+      "source_id": 101009,
+      "map_id": "sprout-valley",
+      "world_x": 426.868,
+      "height_y": 153.527,
+      "world_z": 20.039,
+      "map_unit_x": 1622.3,
+      "map_unit_y": 249.8
+    },
+    {
+      "id": "chest-100-101010",
+      "source_id": 101010,
+      "map_id": "sprout-valley",
+      "world_x": 314.254,
+      "height_y": 240.455,
+      "world_z": 98.559,
+      "map_unit_x": 1183.0,
+      "map_unit_y": 556.1
+    },
+    {
+      "id": "chest-100-101101",
+      "source_id": 101101,
+      "map_id": "sprout-valley",
+      "world_x": -89.515,
+      "height_y": 228.171,
+      "world_z": 317.681,
+      "map_unit_x": -392.1,
+      "map_unit_y": 1410.9
+    },
+    {
+      "id": "chest-100-101102",
+      "source_id": 101102,
+      "map_id": "sprout-valley",
+      "world_x": -302.0,
+      "height_y": 108.587,
+      "world_z": 555.68,
+      "map_unit_x": -1221.0,
+      "map_unit_y": 2339.3
+    },
+    {
+      "id": "chest-100-101103",
+      "source_id": 101103,
+      "map_id": "sprout-valley",
+      "world_x": -82.152,
+      "height_y": 121.059,
+      "world_z": 787.791,
+      "map_unit_x": -363.4,
+      "map_unit_y": 3244.8
+    },
+    {
+      "id": "chest-100-101104",
+      "source_id": 101104,
+      "map_id": "sprout-valley",
+      "world_x": 25.348,
+      "height_y": 107.048,
+      "world_z": 535.853,
+      "map_unit_x": 56.0,
+      "map_unit_y": 2262.0
+    },
+    {
+      "id": "chest-100-101105",
+      "source_id": 101105,
+      "map_id": "sprout-valley",
+      "world_x": 316.796,
+      "height_y": 130.287,
+      "world_z": 334.095,
+      "map_unit_x": 1192.9,
+      "map_unit_y": 1474.9
+    },
+    {
+      "id": "chest-100-101106",
+      "source_id": 101106,
+      "map_id": "sprout-valley",
+      "world_x": -78.31,
+      "height_y": 140.552,
+      "world_z": 363.62,
+      "map_unit_x": -348.4,
+      "map_unit_y": 1590.1
+    },
+    {
+      "id": "chest-100-101107",
+      "source_id": 101107,
+      "map_id": "sprout-valley",
+      "world_x": 430.4,
+      "height_y": 318.641,
+      "world_z": 349.43,
+      "map_unit_x": 1636.1,
+      "map_unit_y": 1534.8
+    },
+    {
+      "id": "chest-100-3001101",
+      "source_id": 3001101,
+      "map_id": "sprout-valley",
+      "world_x": 84.651,
+      "height_y": 149.258,
+      "world_z": -690.86,
+      "map_unit_x": 287.3,
+      "map_unit_y": -2523.4
+    }
+  ]
+}

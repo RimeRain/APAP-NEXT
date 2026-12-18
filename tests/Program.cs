@@ -19,6 +19,8 @@ internal static partial class Program
 
     public static void Main()
     {
+        DailyChestsLogic();
+        ChestPerceptionAndFlightChecks();
         CpuScheduling();
         ConvertRoutes();
         BossCamping();

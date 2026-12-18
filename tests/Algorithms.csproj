@@ -23,5 +23,13 @@
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRewardTracker.cs" Link="DailyChests/ChestRewardTracker.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestFlightMath.cs" Link="DailyChests/ChestFlightMath.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestModuleInterfaces.cs" Link="DailyChests/ChestModuleInterfaces.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/DailyChestLedger.cs" Link="DailyChests/DailyChestLedger.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCheckpointPolicy.cs" Link="DailyChests/ChestCheckpointPolicy.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCatalogModels.cs" Link="DailyChests/ChestCatalogModels.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.cs" Link="DailyChests/ChestRoutePlanner.cs"/>
   </ItemGroup>
 </Project>

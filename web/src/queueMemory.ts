@@ -17,6 +17,9 @@ function parseJob(value: unknown): Job | undefined {
   if (plugin === 'rewards' && !routeId && (category === 'daily' || category === 'mail')) {
     return { plugin, routeId: '', rounds, resume, category }
   }
+  if (plugin === 'daily-chests' && !routeId && !loop) {
+    return { plugin, routeId: '', rounds, resume, category: 'daily' }
+  }
   if (routeId || resume) return
   if (plugin === 'smelt' && !loop) {
     const { orders } = value as Job

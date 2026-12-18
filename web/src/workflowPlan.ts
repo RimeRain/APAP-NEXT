@@ -1,13 +1,13 @@
 import type { Job, Snapshot, Summary } from './model'
 
-export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'shutdown'] as const
+export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export const utilityKinds = ['dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
   orders?: Job['orders']
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
@@ -32,7 +32,7 @@ export function row(kind: Kind): Row {
   return { id: crypto.randomUUID(), kind, ...(kind === 'farm' ? {smart:true, collect:false} : {}), enabled: kind !== 'shutdown', repeats: kind === 'loop' ? 2 : 1,
     gap: 0, skip: false, seconds: kind === 'shutdown' ? 30 : kind === 'farm' ? 90 : 10, route: '', rounds: kind === 'farm' || utilityKinds.some(k => k === kind) ? 1 : 0, confirm: false,
     ...(kind === 'smelt' && { orders: Array.from({length: 12}, () => ({ recipe: -1, quantity: 0 })) }),
-    resume: false, body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
+    resume: kind === 'dailyChests', body: [], recipes: [1, 2, 3, 4, 5, 6], high: false, quantity: 0, rescan: false }
 }
 export function copy(r: Row): Row {
   return copyRows([r])[0]
@@ -151,6 +151,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         quantity: r.quantity, preferHighQuality: r.high }); break
       case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
+      case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', resume: r.resume }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan, ...(r.autoVisit && { autoVisit: true }) }); break
       case 'wait': break
       default: throw new Error('error.job')
@@ -184,7 +185,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 }
 
 export function fromJob(job: Job): Row {
-  const kind = job.plugin === 'rewards' ? job.category : job.plugin
+  const kind = job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin
   const item = row(kind)
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(job.orders && { orders: job.orders }),

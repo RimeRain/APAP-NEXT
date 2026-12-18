@@ -116,20 +116,23 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <p>{t('home.sub')}</p>
     </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
     <div className="topbar-spacer" />
+    {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
+      time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    })}</small>}
     {page === 'home' && <PaletteChoice />}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}
     <IconButton icon={dark ? Sun : Moon} label={t(dark ? 'shell.light' : 'shell.dark')} onClick={toggle} />
-    {(page !== 'home' || active || starting) && <>
+    {(page !== 'home' || active || starting || data?.hatchVisit) && <>
     <div className="divider" />
     <button className="button compact" disabled={!active} onClick={() => {
       void request(paused ? 'resume' : 'pause').then(receive, report)
     }}>
       {paused ? <Play size={16} /> : <CirclePause size={16} />}{t(paused ? 'task.goOn' : 'task.pause')}
     </button>
-    <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.device.windowId && !data.device.heldCount)}
+    <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.hatchVisit && !data.device.windowId && !data.device.heldCount)}
       onClick={emergencyStop} title={t('task.stopAll')}>
       <Square size={13} fill="currentColor" />{t('task.stop')}
       {data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}

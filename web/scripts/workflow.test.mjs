@@ -1,9 +1,56 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { appendJobs, compile, copy, flatten, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
+
+test('home daily template imports and compiles without local routes', () => {
+  const file = readFileSync(new URL('../../docs/workflows/home-daily.workflow.json', import.meta.url), 'utf8')
+  const { plan, clock } = readWorkflow(file, [])
+  const { jobs } = compile(plan, [], clock)
+  assert.deepEqual(jobs.map(j => j.plugin), ['harvest', 'smelt', 'mill', 'hatch'])
+  assert.deepEqual(jobs[1].orders.map(o => o.recipe), [0, 0, 3, -1, 0, 0, 3, -1, 6, 5, 4, -1])
+  assert.equal(jobs[2].recipe, 6)
+  assert.equal(jobs[3].autoVisit, true)
+})
+
+test('automatic hatch revisit is opt-in, survives export and does not block subsequent steps', () => {
+  const hatch = row('hatch')
+  assert.ok(!compile(plan(hatch), [], '').jobs[0].autoVisit)
+  hatch.autoVisit = true
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(hatch, row('mill')), '')), []).plan
+  const { jobs } = compile(saved, [], '')
+  assert.equal(jobs[0].autoVisit, true)
+  assert.ok(!jobs[0].loop)
+  assert.equal(jobs[1].plugin, 'mill')
+  assert.ok(!check({ ...hatch, autoVisit: 'true' }))
+})
+
+test('smelting keeps independent priorities, repeated products and per-order MAX', () => {
+  const r = row('smelt')
+  assert.equal(r.orders.length, 12)
+  assert.ok(r.orders.every(o => o.quantity === 0 && o.recipe === -1))
+  r.orders[0].recipe = 2
+  r.orders[1] = {recipe: 2, quantity: 500}
+  r.orders[8].recipe = 6
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(r), '')), []).plan
+  assert.deepEqual(compile(saved, [], '').jobs[0].orders, r.orders)
+  const other = copy(r)
+  other.orders[1].quantity = 501
+  assert.ok(check(r) && !check(other))
+  r.orders[7].recipe = 4
+  assert.ok(!check(r))
+})
+
+test('home harvest stays a single step before production after export and import', () => {
+  const saved = workflowFile(plan(row('harvest'), row('mill'), row('hatch')), '')
+  const { jobs, workflow } = compile(readWorkflow(JSON.stringify(saved), []).plan, [], '')
+  assert.deepEqual(jobs.map(j => j.plugin), ['harvest', 'mill', 'hatch'])
+  assert.equal(jobs[0].rounds, 1)
+  assert.equal(workflow.groups[0].steps[0].count, 1)
+})
 
 test('power stays last, cannot be nested or duplicated, and copies are disarmed', () => {
   const power = row('shutdown')

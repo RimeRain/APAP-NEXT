@@ -47,6 +47,10 @@
 .wf-row fieldset select { width: auto; max-width: 230px; }
 .wf-row fieldset input[type=number] { width: 83px; }
 .wf-row fieldset :is(select,input) { min-height: 0; }
+.smelt-plans { width: 100%; min-width: 0; display: grid; gap: 8px; }
+.smelt-plans summary { cursor: pointer; color: var(--green-text); }
+.smelt-order { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.smelt-order select { min-width: 0; width: auto; flex: 1 1 88px; }
 .wf-hint, .wf-recipes { width: 100%; }
 .wf-footer, .wf-notice { flex-wrap: wrap; background: var(--panel); border-top: 1px solid var(--line); padding: 11px 16px; }
 .wf-footer label { margin-right: 6px; }

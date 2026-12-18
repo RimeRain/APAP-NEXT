@@ -1,3 +1,4 @@
+using Apap.Plugins.Home;
 using Apap.Core;
 using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
@@ -168,7 +169,38 @@ internal static partial class Program
         Check(HomeSchedule.RowStart([(22, 1), (28, 3)]) == 0, "reject conflicting row labels");
         var now = DateTimeOffset.UnixEpoch;
         var plan = HomeSchedule.Plan(10, [4200, 5400, 5400], 2, now);
+        var client = new PixelRect(1, 31, 1920, 1080);
+        Check(HomeHarvest.Basket(client, false) == new Pixel(382, 762) &&
+            HomeHarvest.Basket(client, true) == new Pixel(1666, 906), "basket centres exclude the window border");
+        Check(HomeHarvest.ReturnStep("ap.menu", null, 1, true) == HomeHarvest.ReturnAction.Escape &&
+            HomeHarvest.ReturnStep("ap.world", "ap.blocker", 2, true) == HomeHarvest.ReturnAction.Escape &&
+            HomeHarvest.ReturnStep("ap.world", null, 0, true) == HomeHarvest.ReturnAction.Arrived,
+            "harvest starts only at unobstructed world, not the menu");
+        Check(HomeHarvest.ReturnStep("ap.home", null, 10, true) == HomeHarvest.ReturnAction.Stop &&
+            HomeHarvest.ReturnStep("ap.world", null, 10, true) == HomeHarvest.ReturnAction.Arrived, "bounded initial escape sequence");
+        Check(HomeHarvest.ReturnStep("ap.menu", "ap.settlement", 1) == HomeHarvest.ReturnAction.Escape &&
+            HomeHarvest.ReturnStep("ap.world", null, 2) == HomeHarvest.ReturnAction.Escape, "only stop at unobstructed menu");
+        Check(HomeHarvest.ReturnStep("ap.home", null, 6) == HomeHarvest.ReturnAction.Stop &&
+            HomeHarvest.ReturnStep("ap.menu", null, 6) == HomeHarvest.ReturnAction.Arrived, "check last escape before timeout");
         Check(plan.Ends == now.AddMinutes(250) && plan.Visit == now.AddMinutes(220), "queue end and advance visit");
+        var alarm = new HatchAlarm();
+        var hatchRun = alarm.NewRun();
+        var firstDone = HomeSchedule.Plan(22, [5160, 5160, 5160, 5160], 15, now, lead: 0);
+        var laterDone = HomeSchedule.Plan(10, [5340, 5400, 5400, 5400], 2, now, lead: 0);
+        var unreadable = HomeSchedule.Plan(30, [5400, 0], 25, now, lead: 0);
+        Check(HomeSchedule.NextCompletion([laterDone, unreadable, firstDone]) == firstDone && firstDone.Visit == now.AddMinutes(344),
+            "wake on earliest whole queue completion, not the first egg or an unknown timer");
+        Check(HomeSchedule.NextCompletion([unreadable])?.Visit == now.AddMinutes(10) && HomeSchedule.NextCompletion([]) == null,
+            "recheck unknown clocks only if no completion is known");
+        Check(HomeSchedule.Plan(10, [60], 2, now, lead: 0).Visit == now.AddMinutes(1), "short queue keeps its actual completion");
+        Check(alarm.Set(hatchRun, firstDone.Visit) && !alarm.Take(firstDone.Visit.AddSeconds(-1), false), "wait until whole queue completion");
+        var patrolRun = alarm.NewRun();
+        Check(!alarm.Take(firstDone.Visit, true) && alarm.Due == firstDone.Visit, "running or paused workflow defers hatch visit");
+        Check(alarm.Take(firstDone.Visit.AddMinutes(12), false) && !alarm.Take(firstDone.Visit.AddMinutes(12), false), "start overdue visit once when idle");
+        var followUp = alarm.NewRun();
+        Check(!alarm.Set(patrolRun, now) && alarm.Set(followUp, plan.Visit.AddHours(4)), "only current run may schedule another visit");
+        alarm.Cancel();
+        Check(!alarm.Set(followUp, now) && !alarm.Take(now.AddDays(1), false), "stop cancels pending and in-flight scheduling");
         Check(HomeSchedule.Matches(plan, 3, 2, 1800, plan.Visit), "match queue after two completions");
         Check(HomeSchedule.Matches(plan, 3, 2, 0, plan.Visit), "allow detail reading when clock is missing");
         Check(!HomeSchedule.Matches(plan, 3, 1, 0, plan.Visit), "reject overdue active slot without clock");
@@ -179,6 +211,61 @@ internal static partial class Program
         Check(HomeSchedule.Plan(30, [90], 0, now).Visit == now.AddMinutes(5), "bound short waits");
         var unknown = HomeSchedule.Plan(30, [2000, 0], 1, now);
         Check(unknown.Ends == null && unknown.Visit == now.AddMinutes(10), "retry incomplete schedule");
+        var survey = new HomeBuildings();
+        survey.Add("mill.template", 0);
+        survey.Add("mill.5", 0);
+        survey.Add("hatch.10", 2);
+        survey.Add("hatch.10", 3);
+        survey.Add("furnace.9", 2);
+        survey.Add("foundry.26", 8);
+        Check(survey.Numbers("mill").SequenceEqual([5]) && survey.Numbers("hatch").SequenceEqual([10]) &&
+            survey.Scroll("hatch", 10) == 2, "one inventory retains first position of each numbered building");
+        Check(SmeltPlan.Conflicts(survey.Smelters).Length == 0, "other building types do not affect smelting");
+        survey.Add("foundry.9", 3);
+        Check(SmeltPlan.Conflicts(survey.Smelters).SequenceEqual([9, 26]), "conflicting types require title checks before assignment");
+        Check(SmeltPlan.Conflicts([("furnace", 11), ("furnace", 13), ("furnace", 9)]).SequenceEqual([9, 11, 13]),
+            "an extra candidate must not displace the second furnace");
+        Check(!survey.ObserveRows("") && !survey.ObserveRows("") && !survey.ObserveRows("") &&
+            !survey.ObserveRows("row.25") && !survey.ObserveRows("row.25") && survey.ObserveRows("row.25") && survey.Complete,
+            "blank OCR does not signal end of inventory");
+        var savedSurvey = survey.Save(new HomeIndex(), DateTimeOffset.UnixEpoch);
+        survey.Clear();
+        Check(!survey.Complete && !survey.Smelters.Any() && survey.Numbers("mill").Length == 0, "a fresh harvest clears stale positions");
+        Check(ReferenceEquals(savedSurvey, survey.Save(savedSurvey, DateTimeOffset.UtcNow)), "interrupted survey preserves complete inventory");
+        survey.Restore(savedSurvey, DateTimeOffset.UnixEpoch.AddHours(1));
+        Check(survey.Complete && survey.Scroll("hatch", 10) == 2 && survey.Numbers("mill").SequenceEqual([5]), "reuse inventory across tasks");
+        survey.Restore(savedSurvey, DateTimeOffset.UnixEpoch.AddHours(6));
+        Check(!survey.Complete, "expire old positions");
+        var raw = new HomeIndex(BuildingsChecked: now, Buildings: [new("mill", 19, 11), new("hatch", 10, 2),
+            new("furnace", 5, 0), new("furnace", 9, 2), new("furnace", 11, 3), new("furnace", 13, 6),
+            new("furnace", 17, 11), new("foundry", 26, 21)]);
+        survey.Restore(raw, now);
+        Check(ReferenceEquals(raw, survey.ConfirmSmelters(raw, [], now)), "no title readings cannot erase candidates");
+        var verified = survey.ConfirmSmelters(raw, [("furnace", 9), ("furnace", 13), ("foundry", 26)], now);
+        survey.Restore(verified, now);
+        Check(survey.Numbers("furnace").SequenceEqual([9, 13]) && survey.Numbers("foundry").SequenceEqual([26]) &&
+            survey.Scroll("mill", 19) == 11 && survey.Scroll("hatch", 10) == 2, "title checks prune only false smelting candidates");
+        survey.Restore(raw, now);
+        var reused = survey.Save(verified, now.AddHours(1));
+        Check(survey.Smelters.Count() == 3 && SmeltPlan.Conflicts(survey.Smelters).Length == 0 && reused.SmeltVerified == now,
+            "matching harvest skips repeat probes without extending title validity");
+        survey.Restore(reused, now.AddHours(6));
+        Check(!survey.Complete, "a later harvest cannot prolong expired verification");
+        survey.Restore(raw, now);
+        survey.Add("furnace.21", 14);
+        Check(survey.Save(verified, now.AddHours(1)).SmeltCandidates == null && SmeltPlan.Conflicts(survey.Smelters).Length == 7,
+            "changed building candidates trigger fresh identification");
+        var orders = Enumerable.Repeat(new ProductionOrder(-1, 0), 12).ToArray();
+        orders[8] = new(6, 500);
+        Check(SmeltPlan.Valid(orders), "foundry accepts 500");
+        orders[4] = orders[8];
+        Check(!SmeltPlan.Valid(orders), "second furnace rejects advanced recipes");
+        orders[4] = new(0, 501);
+        Check(!SmeltPlan.Valid(orders), "reject amounts over 500");
+        Check(SmeltPlan.Quantity(0, 500) == 500 && SmeltPlan.Quantity(150, 115) == 115 &&
+            SmeltPlan.Quantity(12, 115) == 12, "zero uses current maximum; explicit quantity capped by stock");
+        Check(SmeltPlan.Units([("furnace", 17), ("foundry", 6), ("furnace", 9), ("furnace", 9)])
+            .SequenceEqual([("foundry", 6, 8), ("furnace", 9, 0), ("furnace", 17, 4)]), "deduplicate and assign furnace plans by number");
         Check(MillView.ShouldWait("ap.unknown", null, false), "retry a missed mill frame after submitting");
         Check(MillView.RecipesBySlot([(0, 0), (1, 5), (2, 1), (3, 2), (4, 3), (5, 4), (6, 6)])
             .SequenceEqual([0, 5, 1, 2, 3, 4, 6]), "corn flour moves to first row when other recipes are depleted");

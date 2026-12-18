@@ -90,12 +90,14 @@ export type Settings = {
 export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch'
+  plugin: 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt'
+  orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean
   loop?: boolean
   rescan?: boolean
+  autoVisit?: boolean
   intervalSec?: number
   quantity?: number
   routeId: string
@@ -110,6 +112,7 @@ export type Snapshot = {
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null
+  hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   mapId?: string
   runId: number

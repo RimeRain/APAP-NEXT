@@ -18,11 +18,19 @@ function parseJob(value: unknown): Job | undefined {
     return { plugin, routeId: '', rounds, resume, category }
   }
   if (routeId || resume) return
+  if (plugin === 'smelt' && !loop) {
+    const { orders } = value as Job
+    if (Array.isArray(orders) && orders.length === 12 && orders.every((o, i) => o && Number.isInteger(o.recipe) &&
+        o.recipe >= -1 && o.recipe < (i < 8 ? 4 : 7) && Number.isInteger(o.quantity) && o.quantity >= 0 && o.quantity <= 500))
+      return { plugin, routeId: '', rounds, resume, category: 'daily', orders }
+  }
+  if (plugin === 'harvest' && !loop) return { plugin, routeId: '', rounds, resume, category: 'daily' }
   if (plugin === 'hatch') {
-    const { rescan } = value as Record<string, unknown>
+    const { rescan, autoVisit } = value as Record<string, unknown>
+    if (autoVisit !== undefined && (typeof autoVisit !== 'boolean' || (autoVisit && loop))) return
     if ((loop != null && typeof loop !== 'boolean') || (loop && rounds !== 1) ||
         (rescan != null && typeof rescan !== 'boolean')) return
-    return { plugin, routeId: '', rounds, resume, category: 'daily', ...(loop ? { loop } : {}), ...(rescan ? { rescan } : {}) }
+    return { plugin, routeId: '', rounds, resume, category: 'daily', ...(loop ? { loop } : {}), ...(rescan ? { rescan } : {}), ...(autoVisit ? { autoVisit: true } : {}) }
   }
   if (plugin === 'mill' && typeof recipe === 'number' && Number.isInteger(recipe) && recipe >= 0 && recipe < 7 &&
     typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 && quantity <= 99) {

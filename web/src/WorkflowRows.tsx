@@ -1,10 +1,11 @@
-import { ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
+import { GitBranch, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Trash2 } from 'lucide-react'
+import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { copy, insert, type Row } from './workflowPlan'
 
-export const icons = { patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { condition: GitBranch, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, mill: Factory, hatch: Egg, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -82,12 +83,12 @@ export function WorkflowRows(props: Props) {
   }
   return <div data-sort-list="" className="wf-list">{list.map((r, i) => {
     const Glyph = icons[r.kind]
-    const loop = r.kind === 'loop', power = r.kind === 'shutdown', shown = open.includes(r.id)
+    const branch = r.kind === 'condition', loop = r.kind === 'loop', power = r.kind === 'shutdown', shown = open.includes(r.id)
     const title = t('task.' + r.kind)
     const text = summary(r)
     function patch(changes: Partial<Row>) { set(list.map(s => s === r ? { ...s, ...changes } : s)) }
     return <article key={r.id} data-preview-route={r.route || undefined} data-sort-row={power ? undefined : i} id={'wf-' + r.id}
-      className={'wf-row' + (loop ? ' wf-loop' : '') + (current === r.id ? ' wf-current' : '')}>
+      className={'wf-row' + (loop || branch ? ' wf-loop' : '') + (current === r.id ? ' wf-current' : '')}>
       <div className="wf-line">
         {power ? <span className="wf-pin" title={t('wf.fixed')} /> :
           <DragHandle index={i} count={count} label={title} disabled={locked} onMove={move}
@@ -99,7 +100,8 @@ export function WorkflowRows(props: Props) {
         </button>
       </div>
       {shown && <fieldset disabled={locked}>
-        <Settings r={r} patch={patch} />
+        {!branch && <Settings r={r} patch={patch} />}
+        {!loop && !power && <Variables r={r} patch={patch} />}
         <div className="wf-actions">
           {out ? <button onClick={() => out(r)}>{t('wf.out')}</button>
             : !loop && !power && list.some(s => s.kind === 'loop') && <select value="" aria-label={t('wf.in')}
@@ -112,10 +114,20 @@ export function WorkflowRows(props: Props) {
             <button disabled={i === count - 1} title={t('wf.next')} onClick={() => move(i, i + 1)}><ArrowDown /></button>
             <button title={t('wf.duplicate')} onClick={() => set([...list.slice(0, i + 1), copy(r), ...list.slice(i + 1)])}><Copy /></button>
           </>}
-          <button title={t(loop ? 'wf.dissolve' : 'common.delete')} onClick={() => set(list.flatMap(s => s === r ? r.body : [s]))}>
+          <button title={t(loop ? 'wf.dissolve' : 'common.delete')} onClick={() => set(list.flatMap(s => s === r ? branch ? [] : r.body : [s]))}>
             <Trash2 />{loop && t('wf.dissolve')}</button>
         </div>
       </fieldset>}
+      {branch && (['body','alternate'] as const).map(side => <div key={side} className="wf-body">
+        <b>{t(side === 'body' ? 'var.then' : 'var.other')}</b>
+        <WorkflowRows {...props} list={r[side] ?? []} set={items => patch({ [side]: items })}
+          out={item => {
+            const next = list.map(s => s === r ? { ...s, [side]: r[side]?.filter(c => c !== item) } : s)
+            next.splice(i+1,0,item)
+            set(next)
+          }} />
+        <button disabled={locked} onClick={() => pick(side === 'body' ? r.id : 'else:'+r.id)}>↳ {t('var.addStep')}</button>
+      </div>)}
       {loop && <div data-sort-inside="" className="wf-body"><WorkflowRows {...props} list={r.body} set={body => patch({ body })}
         out={(item, position = i + 1, nest = -1) => {
           const next = list.map(s => s === r ? { ...r, body: r.body.filter(c => c !== item) } : s)

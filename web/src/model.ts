@@ -91,7 +91,7 @@ export type Job = {
   resume: boolean
   category: 'daily' | 'mail'
 }
-export type Plugin = { id: string; nameKey: string; version: string }
+export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type Snapshot = {
   workflow?: import('./workflowPlan').FlowProgress | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
@@ -233,6 +233,7 @@ export interface Commands {
   resume: [void, Snapshot]
   stop: [void, Snapshot]
   ping: [void, Snapshot]
+  flowLogs: [{ id: string; page: number }, import('./workflowPlan').ModuleLog[]]
   history: [PageQuery, PageResult<HistoryRow>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]

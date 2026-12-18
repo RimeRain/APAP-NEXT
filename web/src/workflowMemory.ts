@@ -39,11 +39,12 @@ let recorded = ''
 export let historyError = false
 export function recordEnd(snapshot: Snapshot) {
   const { workflow, state, status } = snapshot
-  if (!workflow || workflow.id === recorded || state === 'running' || state === 'paused') return
-  recorded = workflow.id
-  const items = history().filter(item => item.id !== recorded)
+  const revision = workflow && workflow.id + ':' + (workflow.report?.cancelled ?? 0)
+  if (!workflow || !revision || revision === recorded || state === 'running' || state === 'paused') return
+  recorded = revision
+  const items = history().filter(item => item.id !== workflow.id)
   try {
-    localStorage.setItem(historyKey, JSON.stringify([{ ...workflow, state, status }, ...items.slice(0, 99)]))
+    localStorage.setItem(historyKey, JSON.stringify([{ ...workflow, report: workflow.report && { ...workflow.report, recent: undefined }, state, status }, ...items.slice(0, 99)]))
     historyError = false
   } catch { historyError = true }
 }

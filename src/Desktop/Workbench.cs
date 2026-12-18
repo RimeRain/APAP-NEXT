@@ -228,6 +228,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
+    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch];
+
     private static void ValidateJob(Job job)
     {
         if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
@@ -264,6 +266,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (DataError error) { blocked[job.RouteId] = error; }
         }
+        workflow?.ValidateRules(jobs, Plugins);
         if (workflow == null && jobs.All(j => j.Plugin == Patrol.Spec.Id && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
         IActivity Create(Job job)
         {

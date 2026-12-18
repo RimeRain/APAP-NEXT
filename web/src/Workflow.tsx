@@ -6,7 +6,7 @@ import { RoutePreview } from './RoutePreview'
 import { Dialog, notify, report, useAction } from './ui'
 import type { Job } from './model'
 import { mapName, t, time } from './text'
-import { compile, copy, insert, maxWorkflowBytes, readWorkflow, row, runnable, workflowFile, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows } from './WorkflowRows'
@@ -34,8 +34,8 @@ export default function Workflow() {
   const [clock, setClock] = useState('')
   const [past, showHistory] = useState(false)
   const [info, showInfo] = useState(false)
-  const all = plan.rows.flatMap(r => [r, ...r.body])
-  const target = plan.rows.find(r => r.kind === 'loop' && r.id === picker)?.id ?? ''
+  const all = flatten(plan.rows)
+  const target = picker && all.some(r => r.id === picker || picker === 'else:'+r.id) ? picker : ''
   const showing = picker !== undefined && !locked
   const selectable = all.filter(r => r.kind !== 'shutdown')
   const enabled = plan.rows.filter(runnable)
@@ -71,8 +71,8 @@ export default function Workflow() {
   function add(kind: Kind) {
     const item = row(kind)
     update(insert(plan.rows, item, kind === 'shutdown' ? '' : target))
-    if (kind === 'loop' || kind === 'shutdown') expand([...open, item.id])
-    if (kind === 'loop') pick(item.id)
+    if (kind === 'loop' || kind === 'condition' || kind === 'shutdown') expand([...open, item.id])
+    if (kind === 'loop' || kind === 'condition') pick(item.id)
     if (kind === 'shutdown') pick('')
     requestAnimationFrame(() => document.getElementById('wf-' + item.id)?.scrollIntoView({ block: 'nearest' }))
   }
@@ -94,7 +94,7 @@ export default function Workflow() {
   async function importPlan(file: File) {
     if (file.size > maxWorkflowBytes) throw new Error('wf.tooLarge')
     const imported = readWorkflow(await file.text(), plans)
-    const tasks = imported.plan.rows.flatMap(r => [r, ...r.body])
+    const tasks = flatten(imported.plan.rows)
     const missing = tasks.some(r => r.kind === 'patrol' && r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly))
     addPlan(imported.plan)
     setTimer(!!imported.clock)
@@ -103,7 +103,7 @@ export default function Workflow() {
       imported.disarmed && t('wf.disarmed')].filter(Boolean).join(' · '))
   }
   function exportJobs() {
-    if (enabled.some(r => ['loop', 'wait', 'shutdown'].includes(r.kind) || r.repeats > 1 || r.gap || r.skip || r.confirm)) {
+    if (enabled.some(r => ['loop', 'condition', 'wait', 'shutdown'].includes(r.kind) || r.rules || r.bindings || r.when || r.binding || r.repeats > 1 || r.gap || r.skip || r.confirm)) {
       notify(t('wf.exportSimple'))
       return
     }
@@ -118,12 +118,26 @@ export default function Workflow() {
       await start(jobs, workflow)
     } catch (error) { report(error) }
   }
+  const [details, viewDetails] = useState<{ id: string; page: number; items: ModuleLog[] }>()
+  function loadDetails(id: string, page: number) {
+    run(async () => viewDetails({ id, page, items: await request('flowLogs', { id, page }) }))
+  }
   const records = past ? history() : []
   const idleRoutes = current?.kind === 'patrol' && current.route ? patrol.routes.filter(r => r.id === current.route) : patrol.checked.filter(r => !current?.map || r.mapId === current.map)
   const maps = [...new Set(idleRoutes.map(r => mapName(r.mapId)))].join('、') || mapName(home?.atlas.id)
   const state = flow && data ? data.state === 'done' ? data.status : 'task.' + data.state : 'wf.pending'
-  const lines = past ? records.map(r => [time(r.started, true), r.name, t(r.status), t('wf.finished', { done: r.done, total: r.total, skipped: r.skipped })].join(' · '))
-    : logs.slice().reverse().map(l => [time(l.time), t(l.key), l.detail].join(' '))
+  function entry(e: ModuleLog) {
+    return [time(e.startedAt, true), t('task.' + (e.plugin === 'rewards' ? e.category : e.plugin)), e.routeId,
+      t('wf.iteration', { round: e.round, repeat: e.repeat, job: e.jobRound, retry: e.retry }), t(e.status), e.summary !== e.status && t(e.summary), ...e.warnings.map(w => t(w)), e.durationMs + ' ms',
+      ...Object.entries(e.outputs).map(([k,v]) => t('var.' + k) + '=' + (['error','status','result'].includes(k) ? t(String(v)) : String(v)))].filter(Boolean).join(' · ')
+  }
+  function summary(report?: import('./workflowPlan').Report) {
+    if (!report) return []
+    return [t('wf.report', { succeeded: report.succeeded, failed: report.failed, retries: report.retries,
+      excluded: report.excluded, cancelled: report.cancelled }), ...(report.recent ?? []).map(entry)]
+  }
+  const lines = past ? records.map(r => <span key={r.id}>{[time(r.started, true) + (r.finished ? ' → ' + time(r.finished, true) + ' · ' + Math.max(0, Math.round((Date.parse(r.finished)-Date.parse(r.started))/1000)) + ' s' : ''), r.name, t(r.status), t('wf.finished', { done: r.done, total: r.total, skipped: r.skipped })].join(' · ')}<br />{summary(r.report)[0]} {r.report && <button onClick={() => loadDetails(r.id,0)}>{t('wf.details')}</button>}</span>)
+    : [...summary(flow?.report), ...logs.slice().reverse().map(l => [time(l.time), t(l.key), l.detail].join(' '))]
   return <section className="wf" onKeyDown={e => {
     if (e.key === 'Escape' && showing && !edit) { e.preventDefault(); pick(undefined) }
   }}>
@@ -142,7 +156,7 @@ export default function Workflow() {
       <button disabled={locked} title={t('wf.import')} onClick={() => input.current?.click()}><FileUp /></button>
       <button disabled={locked} title={t('wf.export')} onClick={() => run(exportPlan)}><FileDown /></button>
       <button disabled={locked} title={t('wf.rename')} onClick={() => { rename(plan.name); setEdit('rename') }}><Pencil /></button>
-      <button disabled={locked} title={t('wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: plan.rows.map(copy) })}><Copy /></button>
+      <button disabled={locked} title={t('wf.copy')} onClick={() => addPlan({ id: crypto.randomUUID(), name: plan.name + t('wf.suffix'), rows: copyRows(plan.rows) })}><Copy /></button>
       <button disabled={locked} title={t('wf.remove')} onClick={() => setEdit('remove')}><Trash2 /></button>
     </header>
     {(issue || historyError) && <p role="alert">{t(issue === 'queue.readError' ? 'wf.readError' : issue || 'queue.writeError')}</p>}
@@ -157,7 +171,7 @@ export default function Workflow() {
             <button className="wf-start" disabled={locked} onClick={() => pick('')}><Plus />{t('wf.add')}</button>
           </>}</div>}
         </div>
-        {showing && <WorkflowPicker rows={all} inside={target} pick={pick} add={add} />}
+        {showing && <WorkflowPicker depth={branchDepth(plan.rows,target)} rows={all} inside={target} pick={pick} add={add} />}
         {active && flow && (review || flow.left > 0) && <div className="wf-notice" role="status">
           {review ? <>{t('wf.reviewHint')} · {idleRoutes.map(s => s.name).join('、')}
             <button onClick={() => void request('resume').then(receive, report)}>{t('task.goOn')}</button></> :
@@ -168,8 +182,9 @@ export default function Workflow() {
           <label><input type="checkbox" disabled={locked || !selectable.length}
             checked={!!selectable.length && selectable.every(s => s.enabled)}
             onChange={e => {
-              const toggle = (r: Row) => ({ ...r, enabled: e.target.checked })
-              update(plan.rows.map(r => r.kind === 'shutdown' ? r : { ...toggle(r), body: r.body.map(toggle) }))
+              const toggle = (r: Row): Row => ({ ...r, enabled: e.target.checked, body: r.body.map(toggle),
+                ...(r.alternate && { alternate: r.alternate.map(toggle) }) })
+              update(plan.rows.map(r => r.kind === 'shutdown' ? r : toggle(r)))
             }} />{t('wf.all')}</label>
           <button disabled={!all.length} onClick={() => expand(expanded ? [] : all.map(r => r.id))}><ChevronsUpDown />{t(expanded ? 'wf.collapse' : 'wf.expand')}</button>
           <button disabled={locked} aria-expanded={showing} aria-pressed={showing} aria-controls="workflow-picker"
@@ -198,6 +213,13 @@ export default function Workflow() {
         </div>
       </aside>
     </div>
+    {details && <Dialog title={t('wf.details')} close={() => viewDetails(undefined)} busy={busy} footer={<>
+      <button disabled={busy || !details.page} onClick={() => loadDetails(details.id,details.page-1)}>{t('wf.prevPage')}</button>
+      <button disabled={busy || details.items.length <= 50} onClick={() => loadDetails(details.id,details.page+1)}>{t('wf.nextPage')}</button>
+    </>}>
+      {details.items.slice(0,50).map((e,i) => <p key={i}>{entry(e)}</p>)}
+      {!details.items.length && <p>{t('wf.noLogs')}</p>}
+    </Dialog>}
     {exporting && <Dialog title={t('queue.exportTitle')} close={() => setExport(undefined)} busy={busy} footer={<>
       <button className="button" disabled={busy} onClick={() => setExport(undefined)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy} onClick={() => run(async () => {

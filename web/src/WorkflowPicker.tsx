@@ -5,7 +5,7 @@ import { icons } from './WorkflowRows'
 import type { Kind, Row } from './workflowPlan'
 
 const upcoming = { farm: Swords, egg: Egg, check: CheckCheck, record: Mic, follow: Route, gather: Sprout,
-  condition: GitBranch, breakLoop: GitBranch, nextLoop: GitBranch }
+  breakLoop: GitBranch, nextLoop: GitBranch }
 type Item = Kind | keyof typeof upcoming
 const groups: { key: string; items: Item[] }[] = [
   { key: 'explore', items: ['patrol', 'farm', 'egg'] },
@@ -16,8 +16,8 @@ const groups: { key: string; items: Item[] }[] = [
 ]
 const available = (item: Item): item is Kind => Object.hasOwn(icons, item)
 
-export function WorkflowPicker({ rows, inside, add, pick }: {
-  rows: Row[]; inside: string; add: (kind: Kind) => void; pick: (target?: string) => void
+export function WorkflowPicker({ depth, rows, inside, add, pick }: {
+  depth: number; rows: Row[]; inside: string; add: (kind: Kind) => void; pick: (target?: string) => void
 }) {
   const [query, search] = useState('')
   const [closed, fold] = useState<string[]>([])
@@ -37,7 +37,7 @@ export function WorkflowPicker({ rows, inside, add, pick }: {
     const Icon = icons[item]
     const count = rows.filter(row => row.kind === item).length
     return <button key={item} title={t('wf.hint.' + item)} onClick={() => add(item)}
-      disabled={(item === 'loop' && !!inside) || (item === 'shutdown' && count > 0)}>
+      disabled={(item === 'condition' && depth >= 8) || (item === 'loop' && !!inside) || (item === 'shutdown' && (!!inside || count > 0))}>
       <Plus /><Icon /><span>{title}</span>{count > 0 && <small aria-label={t('wf.added', { n: count })}>{count}</small>}
     </button>
   }
@@ -56,7 +56,7 @@ export function WorkflowPicker({ rows, inside, add, pick }: {
         adjust(100 * (panel.getBoundingClientRect().bottom - e.clientY + 7) / panel.parentElement!.clientHeight)
       }}><GripHorizontal /></div>
     <header>
-      {inside && <button className="wf-target" title={t('wf.toEnd')} onClick={() => pick('')}>{t('wf.exitLoop')}</button>}
+      {inside && <button className="wf-target" title={t('wf.toEnd')} onClick={() => pick('')}>{depth > 0 && (inside.startsWith('else:') ? 'Else · ' : 'If · ')}{t('wf.exitLoop')}</button>}
       <label><Search /><input autoFocus type="search" placeholder={t('wf.search')} aria-label={t('wf.search')}
         value={query} onChange={e => { search(e.target.value); fold([]) }} /></label>
       <button title={t('wf.hide')} onClick={() => pick()}><ChevronsDown /></button>

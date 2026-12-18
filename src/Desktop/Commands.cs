@@ -70,6 +70,7 @@ internal sealed partial class Workbench
                 return file;
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
+            case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "history":
                 return _journal.History(body.GetProperty("page").GetInt32(), body.GetProperty("size").GetInt32());
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));
@@ -126,7 +127,7 @@ internal sealed partial class Workbench
                     return new
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
-                        Plugins = new[] { Patrol.Spec, Rewards.Spec, HomeTask.Mill, HomeTask.Hatch }, Snapshot = Snapshot(false),
+                        Plugins, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };

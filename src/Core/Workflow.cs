@@ -1,9 +1,45 @@
 namespace Apap.Core;
 
-public sealed record FlowStep(string Id, int Count, int Repeats, int Gap, bool Skip, int Seconds, bool Confirm);
+public sealed record FlowStep(string Id, int Count, int Repeats, int Gap, bool Skip, int Seconds, bool Confirm, FlowRule? When = null, FlowRule? Binding = null, string Target = "",
+    Dictionary<string, FlowRule>? Bindings = null, FlowRule[]? Rules = null, FlowBranch[]? Path = null)
+{
+    public IEnumerable<KeyValuePair<string, FlowRule>> Inputs()
+    {
+        if (Binding != null) yield return new(Target, Binding);
+        if (Bindings != null)
+            foreach (var pair in Bindings) yield return pair;
+    }
+
+    public (Job[] Jobs, int Seconds) Resolve(Job[] jobs, int first, Dictionary<string, Dictionary<string, object>> env)
+    {
+        var queue = jobs;
+        int seconds = Seconds;
+        foreach (var (target, binding) in Inputs())
+        {
+            var value = binding.Read(env);
+            if (Count == 0)
+                seconds = value is int and >= 0 and <= 86400 ? (int)value : throw new DataError("wf.invalidVariable");
+            else
+            {
+                if (ReferenceEquals(queue, jobs)) queue = (Job[])jobs.Clone();
+                for (int i = first; i < first + Count; i++)
+                    queue[i] = (target, value) switch
+                    {
+                        ("rounds", int n) when n is >= 1 and <= 999 => queue[i] with { Rounds = n },
+                        ("quantity", int n) when n is >= 1 and <= 99 => queue[i] with { Quantity = n },
+                        ("high", bool b) => queue[i] with { PreferHighQuality = b },
+                        ("rescan", bool b) => queue[i] with { Rescan = b },
+                        ("resume", bool b) => queue[i] with { Resume = b },
+                        _ => throw new DataError("wf.invalidVariable")
+                    };
+            }
+        }
+        return (queue, seconds);
+    }
+}
 public sealed record FlowGroup(int Rounds, int Gap, FlowStep[] Steps);
 public sealed record FlowProgress(Guid Id, string Plan, string Name, DateTimeOffset Started, int Total,
-    string Step = "", int Round = 0, int Repeat = 0, int Done = 0, int Skipped = 0, int Left = 0, string Phase = "");
+    string Step = "", int Round = 0, int Repeat = 0, int Done = 0, int Skipped = 0, int Left = 0, string Phase = "", FlowReport? Report = null, DateTimeOffset? Finished = null);
 
 public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[] Groups, int Shutdown)
 {
@@ -31,6 +67,54 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
         return total + (Shutdown > 0 ? 1 : 0);
     }
 
+    public void ValidateRules(Job[] jobs, PluginSpec[] specs)
+    {
+        var prior = new Dictionary<string, OutputField[]>();
+        var branches = new Dictionary<string, FlowRule[]>();
+        void Check(FlowRule[] rules)
+        {
+            if (rules is not { Length: >= 1 and <= 32 } || rules[0].Or) throw new DataError("wf.invalidVariable");
+            foreach (var rule in rules) rule.Validate(prior);
+        }
+        int index = 0;
+        foreach (var step in Groups.SelectMany(g => g.Steps))
+        {
+            var spec = step.Count == 0 ? null : specs.Single(s => s.Id == jobs[index].Plugin);
+            step.When?.Validate(prior);
+            if (step.When != null && step.Rules != null || step.Binding != null && step.Bindings != null ||
+                step.Path?.Length > 8) throw new DataError("wf.invalidVariable");
+            if (step.Rules != null) Check(step.Rules);
+            foreach (var branch in step.Path ?? [])
+            {
+                if (branches.TryGetValue(branch.Id, out var declared))
+                {
+                    if (!declared.SequenceEqual(branch.Rules)) throw new DataError("wf.invalidVariable");
+                }
+                else
+                {
+                    Check(branch.Rules);
+                    branches.Add(branch.Id, branch.Rules);
+                }
+            }
+            foreach (var (target, binding) in step.Inputs())
+            {
+                string type = target switch
+                {
+                    "seconds" when spec == null => "seconds",
+                    "rounds" when spec != null => "int",
+                    "quantity" when spec?.Fields.Contains("quantity") == true => "int",
+                    "rescan" when spec?.Fields.Contains("rescan") == true => "bool",
+                    "high" when spec?.Fields.Contains("preferHighQuality") == true => "bool",
+                    "resume" when spec?.Fields.Contains("resume") == true => "bool",
+                    _ => throw new DataError("wf.invalidVariable")
+                };
+                binding.Validate(prior, type);
+            }
+            if (!prior.TryAdd(step.Id, spec?.Outputs ?? [])) throw new DataError("wf.invalidVariable");
+            index += step.Count;
+        }
+    }
+
     public DateTime NextStart(DateTime now)
     {
         if (Clock == "") return now;
@@ -39,7 +123,7 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
     }
 
     // Revisit the same range of prepared jobs on each pass, without expanding large loops.
-    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap)> Passes()
+    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap, bool First)> Passes()
     {
         int index = 0;
         foreach (var group in Groups)
@@ -53,7 +137,7 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
                     for (int repeat = 1; repeat <= step.Repeats; repeat++)
                     {
                         bool end = ReferenceEquals(step, group.Steps[^1]) && repeat == step.Repeats && round < group.Rounds;
-                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0));
+                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0), repeat == 1 && ReferenceEquals(step, group.Steps[0]));
                     }
                     index += step.Count;
                 }
@@ -96,11 +180,52 @@ public sealed partial class Engine
             Publish(progress with { Phase = "", Left = 0 });
         }
 
+        var env = new Dictionary<string, Dictionary<string, object>>();
+        var report = new FlowReport();
+        var decisions = new Dictionary<string, bool?>();
+        FlowRule? lastCondition = null;
+        bool matched = false;
+        void Record(ModuleLog entry, bool retrying)
+        {
+            env[entry.StepId] = entry.Outputs;
+            report = report.Add(entry, retrying);
+            lock (_gate)
+            {
+                progress = progress with { Report = report };
+                if (_flow?.Id == progress.Id) _flow = progress with { Finished = _flow.Finished };
+            }
+        }
+
         var now = DateTime.Now;
         await Wait("wf.timer", (int)Math.Ceiling((workflow.NextStart(now) - now).TotalSeconds));
         foreach (var pass in workflow.Passes())
         {
             var step = pass.Step;
+            env.Remove(step.Id);
+            while (Paused(token)) await Task.Delay(100, token);
+            if (step.When == null) lastCondition = null;
+            bool Allowed(FlowRule rule)
+            {
+                var key = rule with { Otherwise = false };
+                var actual = rule.Read(env);
+                if (actual == null && rule.Op != "exists") { lastCondition = null; return false; }
+                // Adjacent Else uses the If decision even if the first branch crossed a deadline.
+                if (!rule.Otherwise || key != lastCondition)
+                    matched = key.Matches(actual, DateTimeOffset.UtcNow);
+                lastCondition = rule.Otherwise ? null : key;
+                return matched != rule.Otherwise;
+            }
+            if (pass.First) decisions.Clear();
+            var instant = DateTimeOffset.UtcNow;
+            if (step.Path?.All(b => b.Selected(decisions, env, instant)) == false ||
+                step.Rules != null && FlowBranch.Evaluate(step.Rules, env, instant) != true ||
+                step.When is { } rule && !Allowed(rule))
+            {
+                report = report with { Excluded = report.Excluded + 1 };
+                Publish(progress with { Done = progress.Done + 1, Report = report });
+                continue;
+            }
+            var (queue, seconds) = step.Resolve(jobs, pass.Index, env);
             lock (_gate)
             {
                 token.ThrowIfCancellationRequested();
@@ -116,8 +241,8 @@ public sealed partial class Engine
             while (Paused(token)) await Task.Delay(100, token);
             if (step.Confirm) Publish(progress with { Phase = "" });
             _log.Add("nav.workflow", $"{progress.Done + 1}/{progress.Total} · {pass.Round}/{pass.Repeat}");
-            if (step.Count == 0) await Wait("task.wait", step.Seconds);
-            else if (!await ExecuteQueue(jobs, token, create, pass.Index, step.Count))
+            if (step.Count == 0) await Wait("task.wait", seconds);
+            else if (!await ExecuteQueue(queue, token, create, pass.Index, step.Count, progress, Record))
             {
                 if (!step.Skip) throw new DataError("task.failed");
                 Publish(progress with { Skipped = progress.Skipped + 1 });
@@ -144,6 +269,7 @@ public sealed partial class Engine
                         shutdown!();
                         Publish(progress with { Done = progress.Total });
                     }
+                    Publish(progress with { Finished = DateTimeOffset.Now });
                     _state = RunState.Done;
                     _log.Add(progress.Skipped > 0 ? "task.partial" : "task.done");
                     return;

@@ -3,7 +3,10 @@ namespace Apap.Core;
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
     bool Rescan = false);
-public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields);
+public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields, params OutputField[] Extra)
+{
+    public OutputField[] Outputs => [.. OutputField.Common, .. Extra];
+}
 public enum RunState { Idle, Running, Paused, Stopped, Done, Failed }
 public enum StepResult { Continue, Done, Partial, Unavailable }
 
@@ -51,6 +54,18 @@ public sealed class RunContext
     public RecentLog Log { get; }
     public ProgressView Live => Volatile.Read(ref _current);
     public long NowMs => Environment.TickCount64;
+
+    internal string Plugin { get; init; } = "";
+    internal string Summary { get; private set; } = "";
+    internal readonly HashSet<string> Warnings = [];
+    public void Describe(string key) => Summary = key;
+    public void Warn(string key) => Warnings.Add(key);
+    internal readonly Dictionary<string, object> Submitted = new();
+    public void Submit(PluginSpec spec, OutputField field, object value)
+    {
+        if (spec.Id != Plugin || OutputField.Common.Any(f => f.Key == field.Key) || !spec.Extra.Contains(field) || !field.Accepts(value)) throw new DataError("wf.invalidVariable");
+        Submitted[field.Key] = value;
+    }
 
     internal void Bind(long lease) => _lease = lease;
     internal long CaptureId { get; set; }
@@ -214,6 +229,7 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         if (_lifetime != life) return;
                         ReleaseLocked();
+                        if (_flow != null) _flow = _flow with { Finished = DateTimeOffset.Now };
                         _state = RunState.Failed;
                         ReportError(ex);
                     }
@@ -273,6 +289,7 @@ public sealed partial class Engine : IAsyncDisposable
     private void StopLocked()
     {
         if (!Active) return;
+        if (_flow != null) _flow = _flow with { Finished = DateTimeOffset.Now };
         _state = RunState.Stopped;
         ReleaseLocked();
         if (_lifetime != null) _ = _lifetime.CancelAsync();
@@ -286,7 +303,7 @@ public sealed partial class Engine : IAsyncDisposable
     }
 
     private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
-        int first = 0, int? count = null)
+        int first = 0, int? count = null, FlowProgress? flow = null, Action<ModuleLog, bool>? report = null)
     {
         bool partial = false, completed = false;
         for (int index = first; index < first + (count ?? jobs.Length); index++)
@@ -297,7 +314,7 @@ public sealed partial class Engine : IAsyncDisposable
             {
                 lifetime.ThrowIfCancellationRequested();
                 while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-                var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send);
+                var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send) { Plugin = job.Plugin };
                 lock (_gate)
                 {
                     lifetime.ThrowIfCancellationRequested();
@@ -307,10 +324,11 @@ public sealed partial class Engine : IAsyncDisposable
                     _label = "";
                     _count = 0;
                 }
+                var startedAt = DateTimeOffset.UtcNow;
                 long start = run.NowMs;
                 string result = "task.stopped";
                 bool began = false;
-                int limit = 0;
+                int limit = 0, goalCount = 0;
                 try
                 {
                     using var activity = create(job with { Resume = round == 1 && retry == 0 && job.Resume });
@@ -319,7 +337,7 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         _label = activity.Label;
-                        _count = activity.Count;
+                        _count = goalCount = activity.Count;
                     }
                     _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId);
                     began = true;
@@ -353,7 +371,22 @@ public sealed partial class Engine : IAsyncDisposable
                 }
                 finally
                 {
-                    _journal.Finish(run.Id, result, run.Live.GoalIndex, run.NowMs - start,
+                    long elapsed = run.NowMs - start;
+                    bool ok = result == "task.done";
+                    var values = ok || result == "task.partial" ? run.Submitted : new Dictionary<string, object>();
+                    values["completed"] = ok;
+                    values["status"] = result;
+                    values["duration"] = (int)Math.Ceiling(elapsed / 1000d);
+                    values["count"] = run.Live.GoalIndex;
+                    if (began) values["total"] = goalCount;
+                    if (!ok && run.FailureReason.Length > 0) values["error"] = run.FailureReason;
+                    var entry = new ModuleLog(run.Id, flow?.Id, flow?.Step ?? "", flow?.Round ?? 1,
+                        flow?.Repeat ?? 1, job.Plugin, job.Category, job.RouteId, round, retry, startedAt,
+                        DateTimeOffset.UtcNow, elapsed, result, ok ? "" : run.FailureReason, values,
+                        run.Summary.Length == 0 ? result : run.Summary, [.. run.Warnings]);
+                    _journal.RecordModule(entry);
+                    report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
+                    _journal.Finish(run.Id, result, run.Live.GoalIndex, elapsed,
                         result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
                     _log.Add(result);
                 }

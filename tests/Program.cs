@@ -19,6 +19,51 @@ internal static partial class Program
     public static void Main()
     {
         TextAndPacks();
+        var remaining = new FlowRule("a", "remainingTime", "gt", "3600");
+        var fields = new Dictionary<string, OutputField[]> { ["a"] = [OutputField.Remaining, OutputField.Visit] };
+        remaining.Validate(fields);
+        Check(remaining.Matches(3601, default) && !remaining.Matches(3600, default), "duration threshold");
+        var otherwise = remaining with { Otherwise = true };
+        Check(otherwise.Matches(0, default) && !otherwise.Matches(null, default), "missing is not zero");
+        Check((otherwise with { Op = "exists" }).Matches(null, default), "missing branch");
+        var deadline = new FlowRule("a", "nextVisitTime", "after", "");
+        deadline.Validate(fields);
+        Check(deadline.Matches(DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch), "deadline inclusive");
+        try { (deadline with { Op = "bind" }).Validate(fields, "seconds"); Check(false, "instant mismatch"); }
+        catch (DataError error) { Check(error.Key == "wf.invalidVariable", "instant cannot bind seconds"); }
+        Check(!OutputField.Remaining.Accepts("123") && OutputField.Remaining.Accepts(0), "no implicit conversion");
+        var env = new Dictionary<string, Dictionary<string, object>>
+        {
+            ["a"] = new() { ["remainingTime"] = 4000, ["count"] = 3, ["completed"] = true }
+        };
+        var no = new FlowRule("a", "count", "lt", "1");
+        var unknownRule = new FlowRule("a", "nextVisitTime", "after", "");
+        Check(FlowBranch.Evaluate([remaining, no], env, default) == false, "and false");
+        Check(FlowBranch.Evaluate([remaining, no with { Or = true }, no], env, default) == true, "AND before OR");
+        Check(FlowBranch.Evaluate([no, unknownRule with { Or = true }], env, default) == null, "unknown skips both branches");
+        Check(FlowBranch.Evaluate([unknownRule, no], env, default) == false, "unknown and false");
+        var decisions = new Dictionary<string, bool?>();
+        var branch = new FlowBranch("outer", false, [remaining]);
+        var alternateBranch = branch with { Else = true };
+        Check(branch.Selected(decisions, env, default), "select If");
+        env["a"]["remainingTime"] = 10;
+        Check(!alternateBranch.Selected(decisions, env, default), "Else reuses If decision");
+        decisions.Clear();
+        Check(alternateBranch.Selected(decisions, env, default), "fresh decision next round");
+        var inner = new FlowBranch("inner", false, [unknownRule]);
+        Check(!inner.Selected(decisions, env, default) && !(inner with { Else = true }).Selected(decisions, env, default),
+            "unknown excludes both inner paths");
+        var multi = new FlowStep("b", 1, 1, 0, false, 0, false, Bindings: new()
+        {
+            ["rounds"] = new("a", "count", "bind", ""),
+            ["quantity"] = new("a", "count", "bind", ""),
+            ["high"] = new("a", "completed", "bind", "")
+        });
+        var originalMill = new Job("mill");
+        Job[] originalJobs = [originalMill];
+        var bound = multi.Resolve(originalJobs, 0, env).Jobs[0];
+        Check(bound is { Rounds: 3, Quantity: 3, PreferHighQuality: true } && originalJobs[0] == originalMill,
+            "bindings compose without mutating the plan");
         var sequence = new Workflow("plan", "test", "08:15", [
             new(2, 10, [new("a", 2, 2, 3, true, 0, false), new("b", 0, 1, 2, false, 10, false)]),
             new(1, 0, [new("c", 1, 1, 0, false, 0, false)])], 30);

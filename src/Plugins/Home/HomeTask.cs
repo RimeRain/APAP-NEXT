@@ -6,8 +6,8 @@ namespace Apap.Plugins.Home;
 
 public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule schedule) : IActivity
 {
-    public static readonly PluginSpec Mill = new("mill", "task.mill", "1.1.0", ["recipes", "quantity", "preferHighQuality", "loop", "intervalSec", "rounds"]);
-    public static readonly PluginSpec Hatch = new("hatch", "task.hatch", "1.1.0", ["rounds", "loop", "rescan"]);
+    public static readonly PluginSpec Mill = new("mill", "task.mill", "1.1.0", ["recipes", "quantity", "preferHighQuality", "loop", "intervalSec", "rounds"], OutputField.Actions);
+    public static readonly PluginSpec Hatch = new("hatch", "task.hatch", "1.1.0", ["rounds", "loop", "rescan"], OutputField.Remaining, OutputField.Completion, OutputField.Visit);
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && !job.Resume &&
         (job.Plugin == "hatch" && (!job.Loop || job.Rounds == 1) || job.Plugin == "mill" && job.Recipe is >= 0 and < 7 && job.Quantity is >= 0 and <= 99 &&
             job.IntervalSec is >= 0 and <= 86400 && (!job.Loop || job.Rounds == 1) &&
@@ -124,8 +124,21 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                 if (_targets == null && _scanComplete)
                     schedule.Index = schedule.Index with { Scanned = DateTimeOffset.UtcNow,
                         Nests = Plans.Where(p => _visited.Contains("hatch." + p.Number)).ToArray() };
+                if (Plans.MinBy(p => p.Visit) is { } next)
+                {
+                    run.Submit(Hatch, OutputField.Visit, next.Visit);
+                    if (next.Ends == null) run.Warn("hatch.unknown");
+                    if (next.Ends is { } end)
+                    {
+                        run.Submit(Hatch, OutputField.Completion, end);
+                        run.Submit(Hatch, OutputField.Remaining, Math.Max(0, (int)Math.Ceiling((end - DateTimeOffset.UtcNow).TotalSeconds)));
+                    }
+                }
                 if (job.Loop && Plans.Length > 0 && (_targets != null || _scanComplete)) return Sleep(run);
             }
+            if (_partial) run.Warn("home.partial");
+            if (back == NavigationState.Unavailable) run.Warn("nav.unavailable");
+            if (!_hatch) run.Submit(Mill, OutputField.Actions, _completed);
             return _partial || back == NavigationState.Unavailable ? StepResult.Partial : StepResult.Done;
         }
         if (_phase is Phase.Search or Phase.Leave)

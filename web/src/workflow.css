@@ -131,3 +131,4 @@
   .wf .wf-picker input[type=search] { padding: 6px 0; }
   .wf-catalog { padding: 2px 10px 10px; }
 }
+.wf-rule { display:flex; flex-wrap:wrap; align-items:center; gap:8px; width:100%; }

@@ -7,7 +7,7 @@ namespace Apap.Plugins.Patrol;
 
 public sealed class Patrol : IActivity
 {
-    public static readonly PluginSpec Spec = new("patrol", "task.patrol", "1.0.0", ["routeId", "rounds", "resume"]);
+    public static readonly PluginSpec Spec = new("patrol", "task.patrol", "1.0.0", ["routeId", "rounds", "resume"], OutputField.Skipped);
     public static bool Accepts(Job job) => !string.IsNullOrWhiteSpace(job.RouteId);
     private readonly GameSession _game;
     private readonly Route _route;
@@ -90,6 +90,8 @@ public sealed class Patrol : IActivity
         run.Update(run.Live with { GoalIndex = _next, Target = null, Prediction = null, Rejoin = null });
         run.Journal.SaveProgress(run.Id, _stamp, new(_next, _skipped, _hint));
         if (_next < Count) return StepResult.Continue;
+        run.Submit(Spec, OutputField.Skipped, _skipped);
+        if (_skipped > 0) run.Warn("patrol.skipped");
         if (_skipped == Count) return StepResult.Unavailable;
         return _skipped > 0 ? StepResult.Partial : StepResult.Done;
     }

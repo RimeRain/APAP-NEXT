@@ -36,6 +36,8 @@ public sealed partial class RunJournal : IAsyncDisposable
         Execute(db, """
             PRAGMA journal_mode=WAL;
             PRAGMA journal_size_limit=8388608;
+            CREATE TABLE IF NOT EXISTS module_log (attempt INTEGER PRIMARY KEY, flow TEXT, payload TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS module_flow ON module_log(flow, attempt);
             CREATE TABLE IF NOT EXISTS runs (
                 id INTEGER PRIMARY KEY, started INTEGER NOT NULL, plugin TEXT NOT NULL,
                 label TEXT NOT NULL, status TEXT NOT NULL, goal INTEGER NOT NULL DEFAULT 0,
@@ -105,6 +107,23 @@ public sealed partial class RunJournal : IAsyncDisposable
     {
         if (!_pending.Writer.TryWrite(write)) _log.Add("storage.backlog");
     }
+
+    public ModuleLog[] FlowLogs(Guid flow, int page)
+    {
+        using var db = Open();
+        using var command = Query(db, """
+            SELECT payload FROM module_log WHERE flow=$0 ORDER BY attempt LIMIT 51 OFFSET $1
+            """, flow.ToString(), Math.Max(0L, page) * 50);
+        using var reader = command.ExecuteReader();
+        var items = new List<ModuleLog>();
+        while (reader.Read())
+            items.Add(System.Text.Json.JsonSerializer.Deserialize<ModuleLog>(reader.GetString(0), JsonFile.Options)!);
+        return items.ToArray();
+    }
+
+    public void RecordModule(ModuleLog entry) => Enqueue(db => Execute(db,
+        "INSERT OR REPLACE INTO module_log VALUES ($0,$1,$2)", entry.AttemptId, entry.FlowId?.ToString(),
+        System.Text.Json.JsonSerializer.Serialize(entry, JsonFile.Options)));
 
     public void Begin(long id, string plugin, string name, int count, string routeId = "", string mapId = "")
     {

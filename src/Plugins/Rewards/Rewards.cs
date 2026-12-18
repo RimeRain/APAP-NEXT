@@ -5,7 +5,7 @@ namespace Apap.Plugins.Rewards;
 
 public sealed class Rewards(GameSession game, string category) : IActivity
 {
-    public static readonly PluginSpec Spec = new("rewards", "task.rewards", "1.0.0", ["category", "rounds"]);
+    public static readonly PluginSpec Spec = new("rewards", "task.rewards", "1.0.0", ["category", "rounds"], OutputField.Result);
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && job.Category is "daily" or "mail";
     private readonly string _page = category == "mail" ? "ap.mail" : "ap.daily";
     private long _claimedAt;
@@ -63,7 +63,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
         }
         if (!canClaim && scene.Hits.ContainsKey("unavailable"))
         {
-            run.Log.Add("reward.unavailable");
+            run.Fail("reward.unavailable");
             return StepResult.Unavailable;
         }
         if (_openedAt == 0) _openedAt = run.NowMs;
@@ -76,12 +76,14 @@ public sealed class Rewards(GameSession game, string category) : IActivity
             return StepResult.Continue;
         }
         if (run.NowMs - _openedAt < 8000) return StepResult.Continue;
-        run.Log.Add("reward.noResult");
+        run.Fail("reward.noResult");
         return StepResult.Unavailable;
     }
 
     private void Confirm(RunContext run, string result)
     {
+        run.Describe(result);
+        run.Submit(Spec, OutputField.Result, result);
         _result = result;
         _claimedAt = 0;
         run.Journal.RecordCycle(_page, DateOnly.FromDateTime(DateTime.Now.AddHours(-4)), result, replaceExisting: result == "reward.received");

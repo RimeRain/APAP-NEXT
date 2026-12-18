@@ -103,3 +103,39 @@ test('reject malformed, incompatible and nested workflow files', () => {
   }
   assert.throws(() => readWorkflow('{', []), /wf.badFile/)
 })
+test('typed workflow copies references and keeps conditions when compiling', () => {
+  const hatch = row('hatch')
+  const binding = { source: hatch.id, field: 'remainingTime', op: 'bind', value: '' }
+  const wait = { ...row('wait'), target: 'seconds', binding, when: { ...binding, op: 'exists' } }
+  const file = workflowFile(plan(hatch, wait), '')
+  assert.equal(file.version, 2)
+  const imported = readWorkflow(JSON.stringify(file), []).plan
+  const [source, target] = imported.rows
+  assert.notEqual(source.id, hatch.id)
+  assert.equal(target.binding.source, source.id)
+  assert.equal(compile(imported, [], '').workflow.groups[1].steps[0].when.source, source.id)
+  assert.throws(() => compile(plan(wait, hatch), [], ''), /wf.invalidVariable/)
+  assert.throws(() => compile(plan({ ...hatch, enabled: false }, wait), [], ''), /wf.invalidVariable/)
+})
+test('v3 nested branches keep both paths, loop and multiple targets across import', () => {
+  const a = row('daily')
+  const bind = field => ({ source: a.id, field, op: 'bind', value: '' })
+  const rules = [{ ...bind('count'), op: 'gt', value: '0' }, { ...bind('error'), op: 'exists', or: true }]
+  const mill = { ...row('mill'), bindings: { quantity: bind('count'), high: bind('completed') } }
+  const inner = { ...row('condition'), rules, body: [mill], alternate: [row('mail')] }
+  const outer = { ...row('condition'), rules, body: [row('wait')], alternate: [inner] }
+  const file = workflowFile(plan(a, { ...row('loop'), body: [outer] }), '')
+  assert.equal(file.version, 3)
+  const imported = readWorkflow(JSON.stringify(file), []).plan
+  const { workflow, jobs } = compile(imported, [], '')
+  const steps = workflow.groups[1].steps
+  assert.deepEqual(steps.map(s => s.path.map(p => p.else)), [[false],[true,false],[true,true]])
+  assert.equal(steps[1].bindings.high.source, imported.rows[0].id)
+  assert.equal(steps[1].bindings.quantity.source, imported.rows[0].id)
+  assert.equal(steps[2].path[1].rules[1].source, imported.rows[0].id)
+  assert.equal(jobs.length, 3)
+  assert.equal(workflow.groups[1].rounds, 2)
+  assert.throws(() => compile(plan(a, { ...outer, rules: undefined }), [], ''), /wf.invalidVariable/)
+  assert.throws(() => compile(plan(a, { ...outer, body: [mill], alternate: [{ ...row('wait'),
+    rules: [{ ...rules[0], source: mill.id }] }] }), [], ''), /wf.invalidVariable/)
+})

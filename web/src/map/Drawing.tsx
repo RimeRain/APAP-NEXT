@@ -266,7 +266,7 @@ function MeasuredTrack({ map, points, stroke, cover, color }: {
       const pos = latLng(point)
       const pair = L.layerGroup([
         L.circle(pos, { ...options, pane: mapPanes.coverage, radius: pulseRadius, stroke: false }),
-        L.circleMarker(pos, { ...options, pane: mapPanes.track, radius: 4.5, color: '#fff', weight: 1.6 }),
+        L.circleMarker(pos, { ...options, pane: mapPanes.track, radius: 2.8, stroke: false }),
       ]).addTo(marks)
       shown.set(point, pair)
     }

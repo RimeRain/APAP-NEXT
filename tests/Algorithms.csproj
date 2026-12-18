@@ -13,6 +13,7 @@
     <Compile Include="../src/Games/AzurPromilia/KiboAssociations.cs" Link="KiboAssociations.cs"/>
     <Compile Include="../src/Games/AzurPromilia/DiscoveryIndex.cs" Link="DiscoveryIndex.cs"/>
     <Compile Include="../src/Games/AzurPromilia/BossDepartures.cs" Link="BossDepartures.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/InteractionRows.cs" Link="InteractionRows.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Vision/Scene.cs" Link="Scene.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
@@ -23,6 +24,7 @@
     <Compile Include="../src/Games/AzurPromilia/Routes.cs" Link="Routes.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/FlightSpeed.cs" Link="FlightSpeed.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestRewardTracker.cs" Link="DailyChests/ChestRewardTracker.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestFlightMath.cs" Link="DailyChests/ChestFlightMath.cs"/>

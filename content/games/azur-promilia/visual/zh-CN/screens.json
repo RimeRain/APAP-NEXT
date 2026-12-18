@@ -80,7 +80,9 @@
     "dialogButton": {"anchor":"stretch","x":482,"y":452,"w":968,"h":441},
     "dismissArea": {"anchor":"stretch","x":396,"y":472,"w":1128,"h":598},
     "combatArea": {"anchor":"center","x":490,"y":6,"w":955,"h":215},
-    "interactArea": {"anchor":"center","x":1008,"y":328,"w":518,"h":485},
+    "mapOptions": {"anchor":"center","x":1100,"y":420,"w":420,"h":340},
+    "mapOptionCenters": {"anchor":"center","x":1180,"y":440,"w":241,"h":301},
+    "interactArea": {"anchor":"center","x":1100,"y":530,"w":360,"h":210},
     "rideArea": {"anchor":"right","x":1560,"y":527,"w":338,"h":375}
   },
   "words": {
@@ -178,6 +180,19 @@
       "area": "mapMargin",
       "positive": ["世界地图","返回大地图","返回世界地图"],
       "negative": ["离开游戏","退出游戏"]
+    },
+    "customMarker": {
+      "area": "details",
+      "positive": ["自定义标记","添加标记","删除标记","标记名称","创建并追踪"]
+    },
+    "nodeOption": {
+      "area": "mapOptions",
+      "positive": ["星脉节点","简易星脉","简易节点","传送点","星脉","节点"],
+      "negative": ["未解锁","未开启","对决","商店","挑战","前往","付费","消耗"]
+    },
+    "otherOption": {
+      "area": "mapOptions",
+      "positive": ["对决","奇波","秘境","副本","挑战","商店"]
     },
     "teleportTitle": {
       "area": "panelHeader",

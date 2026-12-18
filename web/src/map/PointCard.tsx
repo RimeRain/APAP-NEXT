@@ -45,8 +45,8 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
   const best = detail && pickBestEvidence(detail.evidence)
   const src = localImage(best?.url ?? null)
   const sites = detail?.sites.filter(site => site.species.length) ?? []
-  const nearbyEgg = item.kind === 'discovery.egg' && sites.some(s => s.kind === 'special')
-  const candidates = sites.flatMap(site => site.species).filter((candidate, index, all) =>
+  const egg = markerType(item) === 'egg'
+  const candidates = egg ? [] : sites.flatMap(site => site.species).filter((candidate, index, all) =>
     all.findIndex(s => s.id === candidate.id && s.time === candidate.time && s.probability === candidate.probability) === index)
   const observations = item.counts && item.counts.mini + item.counts.world
   return <>
@@ -64,13 +64,12 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
       </div>
     </div>
     {failure ? expanded ? <button className="link" onClick={retry}>{failure} · {t('common.retry')}</button> : <small>{failure}</small>
-      : detail && (candidates.length ? <>
+      : detail && !egg && (candidates.length ? <>
         <div className="point-caption">
-          {t(nearbyEgg ? 'find.nearHabitat' : 'find.candidates')}
+          {t('find.candidates')}
           {candidates.some(c => c.probability != null) && <small>{t('find.spawnRate')}</small>}
         </div>
         <Profiles items={candidates} limit={expanded ? undefined : 3}/>
-        {nearbyEgg && <small>{t('find.nearHelp')}</small>}
       </> : <small>{t('kibo.none')}</small>)}
     {expanded ? <ReviewButtons item={item}/> : <small className="point-hint">{t('find.openHint')}</small>}
   </>
@@ -82,7 +81,8 @@ export function usePointCard(map: L.Map | undefined, select: (item: Discovery) =
   const [card, setCard] = useState<Card>()
   const close = () => setCard(undefined)
   const events: PointEvents = {
-    hover: item => setCard(prev => prev?.expanded ? prev : { item, expanded: false }),
+    hover: item => setCard(prev => prev?.expanded ? prev :
+      'position' in item && markerType(item) === 'egg' ? undefined : { item, expanded: false }),
     leave: item => setCard(prev => prev?.item === item && !prev.expanded ? undefined : prev),
     open: (item, context) => {
       if ('position' in item && (!context || markerType(item) === 'manual')) {

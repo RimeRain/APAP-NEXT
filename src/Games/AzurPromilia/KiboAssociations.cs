@@ -134,7 +134,7 @@ public sealed partial class KiboResources
             return decisions;
         }
 
-        private KiboAssociation Match(DiscoveryMeasurement reading)
+        public KiboAssociation Match(DiscoveryMeasurement reading)
         {
             var p = reading.Item.Position;
             if (_grid.Count == 0) return new("unavailable");

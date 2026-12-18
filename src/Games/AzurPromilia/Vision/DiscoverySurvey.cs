@@ -11,7 +11,15 @@ public enum ReviewEvent { None, Started, Passed, Rejected }
 public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, bool reviewSpecial = false)
 {
     private readonly record struct Sample(long At, WorldPoint Origin, WorldPoint Apparent, bool Pinned,
-        double X, double Y, bool World, string? Image);
+        double X, double Y, bool World, string? Image, int? Range = null);
+
+    internal void AttachRange(string key, long at, int meters)
+    {
+        var track = _tracks.Find(t => t.Key == key);
+        if (track == null) return;
+        int i = track.Samples.FindIndex(s => s.At == at && s.World && s.Pinned);
+        if (i >= 0) track.Samples[i] = track.Samples[i] with { Range = meters };
+    }
 
     private sealed class Track(string kind)
     {
@@ -247,6 +255,18 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
             foreach (var s in obs)
                 if (s.World && s.Pinned && !rays.Any(prev => prev.Origin.DistanceTo(s.Origin) < 2)) rays.Add(s);
             if (rays.Count < 5 || !Triangulate(rays, out pos)) return null;
+            // A 3D marker distance can only bound planar distance. Keep the normal
+            // five-view path when OCR is absent, ambiguous or an isolated outlier.
+            int agree = 0, disagree = 0;
+            var origins = new List<WorldPoint>();
+            foreach (var sample in obs)
+            {
+                if (sample.Range is not { } range || origins.Any(o => o.DistanceTo(sample.Origin) < 2)) continue;
+                origins.Add(sample.Origin);
+                if (sample.Origin.DistanceTo(pos) <= range + Math.Max(3, range * .05)) agree++;
+                else disagree++;
+            }
+            if (disagree >= 2 && disagree > agree) return null;
         }
         int observations = measured ? direct.Length : obs.Count;
         int rank = (measured ? 200 : 100) + Math.Min(16, observations) / 2;
@@ -306,8 +326,9 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
 }
 
 public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, string? modelRoot,
-    double sampleMeters = 50, bool exploring = false) : IDisposable
+    double sampleMeters = 50, bool exploring = false, ReadText? read = null, string? locale = null) : IDisposable
 {
+    private readonly WorldRange? _range = read != null && locale != null ? new(read, locale) : null;
     private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: !exploring);
     private DiscoveryVision? _vision;
     private long _frame = -1;
@@ -322,6 +343,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
     public void Reset()
     {
         _survey.Reset(keepConfirmed: true);
+        _range?.Reset();
         ScannedFrame = null;
         _archive?.Discontinuity();
         _frame = -1;
@@ -358,7 +380,10 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
                 return false;
             }
             LastHits = _vision.Observe(frame, region);
+            _range?.Collect(_survey, frame);
             var fixes = _survey.Add(frame.CapturedMs, position, LastHits, _vision.Fingerprint);
+            if (!_survey.ReusedView && _vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
+                _range?.Schedule(frame, box, hit.Track);
             if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {

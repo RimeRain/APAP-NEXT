@@ -64,7 +64,32 @@ public sealed class GameLibrary
         Reload();
     }
 
-    public GameAssets Assets() => new(VisualRoot, ModelsPath, _graph, Atlas, MapPath, NavMeshFor(Atlas.Id));
+    private readonly Dictionary<string, KiboSite[]> _teleports = [];
+
+    public GameAssets Assets() => Assets(Atlas, MapPath);
+
+    private GameAssets Assets(AtlasInfo atlas, string? image)
+    {
+        if (!_teleports.TryGetValue(atlas.Id, out var nodes))
+        {
+            string path = Path.Combine(_content, "kibo", "v1", $"relief-{atlas.Id}.json");
+            nodes = [];
+            try
+            {
+                if (File.Exists(path))
+                    nodes = (JsonFile.Read<ReliefNodes>(path).Teleports ?? []).Where(n => n is { Teleportable: true, Label.Length: > 0 }).ToArray();
+            }
+            catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException)
+            {
+                _log.Add("atlas.invalid", Path.GetFileName(path));
+            }
+            _teleports[atlas.Id] = nodes;
+        }
+        return new(VisualRoot, ModelsPath, _graph, atlas, image, NavMeshFor(atlas.Id))
+        {
+            Teleports = nodes, TerrainCache = Path.Combine(_home, "cache", "localization")
+        };
+    }
 
     // Read-only lookup for queued jobs. Switching the editor never changes a running job's imagery.
     public GameAssets AssetsFor(string id)
@@ -73,12 +98,12 @@ public sealed class GameLibrary
         if (id == Atlas.Id) return Assets();
         var dir = Path.Combine(_home, "maps", id);
         var path = Path.Combine(dir, "active.json");
-        if (!File.Exists(path)) return Assets() with { Atlas = new(Id:id), MapPath = null, NavMesh = NavMeshFor(id) };
+        if (!File.Exists(path)) return Assets(new(Id:id), null);
         var local = JsonFile.Read<LocalAtlas>(path);
         if (local.Data?.Id != id) throw new DataError("atlas.invalid");
         var image = PackFiles.ValidName(local.Image) ? Path.Combine(dir, local.Image) : null;
         if (!File.Exists(image)) image = null;
-        return Assets() with { Atlas = ValidateAtlas(local.Data) with { HasImage = image != null }, MapPath = image, NavMesh = NavMeshFor(id) };
+        return Assets(ValidateAtlas(local.Data) with { HasImage = image != null }, image);
     }
 
     public NavMeshPack? NavMeshFor(string id)

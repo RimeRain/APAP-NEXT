@@ -17,7 +17,8 @@ const groups = [
   { key: 'other', title: t('history.other') },
 ] as const
 
-export default function History() {
+type Selection = { map?: string; slot?: number }
+export default function History({ review, setReview }: { review: Selection; setReview: (next: Selection) => void }) {
   const { historyTarget, setHistory, highlight, setHighlight, home } = useWorkspace()
   const { group, id } = historyTarget
   const [page, setPage] = useState(1)
@@ -25,14 +26,12 @@ export default function History() {
   const [error, setError] = useState('')
   const [data, setData] = useState<PageResult<Batch>>()
   const [selected, select] = useState(id)
-  const [slot, focus] = useState<number>()
-  const [map, switchMap] = useState('')
+  const { slot, map } = review
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / size))
   const refresh = () => reload(value => value + 1)
   function choose(batch: Batch, index?: number, mapId?: string) {
     select(batch.id)
-    focus(index)
-    switchMap(mapId || '')
+    setReview({ slot: index, map: mapId })
   }
   useEffect(() => {
     if (!desktop) return
@@ -51,11 +50,10 @@ export default function History() {
       if (!live) return
       setData(result)
       select(prev => result.items.find(row => row.id === prev || row.attempts.some(a => a.run.id === prev))?.id ?? result.items[0]?.id)
-      focus(undefined)
-      switchMap('')
+      setReview({})
     }, err => { if (live) setError(message(err)) })
     return () => { live = false }
-  }, [page, group, version, setHighlight])
+  }, [page, group, version, setHighlight, setReview])
 
   const batch = data?.items.find(item => item.id === selected)
   const mapId = map || batch?.jobs.find(j => j.index === slot)?.mapId || batch?.jobs.find(j => j.mapId)?.mapId || ''
@@ -63,8 +61,12 @@ export default function History() {
     if (!batch) return
     const controller = new AbortController()
     const { signal } = controller
-    const jobs = batch.jobs.filter(j => (slot == null || j.index === slot) && (!j.mapId || j.mapId === mapId))
-    const row = { mapId, routeId: jobs[0]?.routeId }
+    const jobs = batch.jobs.filter(j => {
+      const region = j.mapId || batch.attempts.find(a => a.index === j.index && a.run.mapId)?.run.mapId ||
+        home?.routes.find(r => r.id === j.routeId)?.mapId || home?.atlas.id
+      return (slot == null || j.index === slot) && (!mapId || region === mapId)
+    })
+    const row = { mapId, routeId: jobs[0]?.routeId, emptyMap: !jobs.length }
     setError('')
     setHighlight({ row, track: [], plans: [], loaded: false })
     async function load() {
@@ -99,7 +101,7 @@ export default function History() {
     }
     void load()
     return () => controller.abort()
-  }, [batch, slot, mapId, home?.routes, setHighlight])
+  }, [batch, slot, mapId, home?.atlas.id, home?.routes, setHighlight])
 
   const track = highlight?.track
   return <aside className="inspector records">

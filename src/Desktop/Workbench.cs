@@ -23,6 +23,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
     private readonly string _settingsFile;
     private string TurnFile => Path.Combine(_root, "turn-calibration.json");
+    private string FlightFile => Path.Combine(_root, "flight-speed.json");
+    private readonly FlightSpeed _flightSpeed;
+    private FlightEstimate? _savedFlight;
     private volatile TurnCalibration _turn;
     private TurnEstimate? _savedTurn;
     private long _nextTurnSave;
@@ -124,10 +127,19 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         _turn = new(_settings.TurnProfile(), _savedTurn);
         _savedTurn = _turn.Estimate;
+        if (File.Exists(FlightFile))
+        {
+            try { _savedFlight = JsonFile.Read<FlightEstimate>(FlightFile); }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        _flightSpeed = new(_savedFlight);
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
-        _journal = new(Path.Combine(_root, "records"), _log);
-        _device = new GameDevice(Emergency);
+        _journal = new(Path.Combine(_root, "records"), _log) { IsNewDiscovery = IsNewDiscovery };
+        _device = new GameDevice(Emergency, ScreenshotShortcut);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
@@ -211,7 +223,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
         return new
         {
+            Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             LearnedTurn = _turn.Estimate.Learned,
+            FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
             HatchVisit = hatchVisit,
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
@@ -222,7 +236,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
-            Logs = _log.Lines(), Preview = settings.ShowPreview ? preview : ""
+            Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
 
@@ -245,9 +259,18 @@ internal sealed partial class Workbench : IAsyncDisposable
         return key;
     }
 
-    public void Maintain()
+    public void Maintain(bool preview)
     {
-        lock (_control) UnbindIdle();
+        lock (_control)
+        {
+            if (preview && !_closed && _settings.ShowPreview && !_engine.Active)
+            {
+                _device.Configure(_settings.Device, previewOnly: true);
+                _deviceBound = true;
+                _exploration = null;
+            }
+            else UnbindIdle();
+        }
         TryHatchVisit();
         SaveHomeIndex();
         SaveTurn();
@@ -283,6 +306,11 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_turnSave)
         {
+            if (_flightSpeed.Estimate is { } flight && flight != _savedFlight)
+            {
+                try { JsonFile.Save(FlightFile, flight); _savedFlight = flight; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            }
             var current = _turn.Estimate;
             if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
             _nextTurnSave = Environment.TickCount64 + 10_000;
@@ -441,7 +469,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
-                calibration: calibration);
+                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown);
             try
             {
                 if (job.Plugin == "hatch")
@@ -524,6 +552,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed) return;
             _closed = true;
+            _shotStop.Cancel();
             _intent++;
             _engine.Stop();
         }

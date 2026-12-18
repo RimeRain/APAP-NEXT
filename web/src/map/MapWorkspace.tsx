@@ -23,14 +23,15 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const editing = page === 'editor'
   const ed = useEditor(editing)
   const reviewing = page === 'history' && historyTab === 'history'
+  const [review, setReview] = useState<{ map?: string; slot?: number }>({})
   const focus = reviewing ? highlight?.row : undefined
   const requested = reviewing
-    ? focus?.mapId || home?.routes.find(row => row.id === focus?.routeId)?.mapId
+    ? review.map || focus?.mapId || home?.routes.find(row => row.id === focus?.routeId)?.mapId
     : !editing ? liveMap || home?.routes.find(row => row.id === running)?.mapId : undefined
   const [retained, retain] = useState<Atlas>()
   const target = home?.atlases?.find(a => a.id === requested) ?? home?.atlas
   // 隐藏工作区或等待记录列表时，不抢先换回当前任务的底图。
-  const atlas = !visible || (reviewing && !focus) ? retained ?? target : target
+  const atlas = !visible || (reviewing && !focus && !review.map) ? retained ?? target : target
   useEffect(() => { if (visible && atlas) retain(atlas) }, [visible, atlas])
   const routeId = reviewing ? '' : running || selected
   const summary = home?.routes.find(row => row.id === routeId && row.mapId === atlas?.id)
@@ -50,12 +51,13 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
 
   return <TerrainMap atlas={atlas}><div className={'map-workspace' + (editing ? '' : ' patrol-view') + (reviewing || panelOpen ? '' : ' panel-collapsed')}>
     <ViewBoundary>
-      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing} ed={editing ? ed : undefined}
+      <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
+        reviewMap={id => setReview({ map: id })} ed={editing ? ed : undefined}
         route={hidden ? undefined : route} preview={preview}
         hovered={page === 'map' && panelOpen ? hovered : ''}
         panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(open => !open)} />
     </ViewBoundary>
-    {reviewing ? <History key={historyTarget.group} /> : editing ? <>
+    {reviewing ? <History key={historyTarget.group} review={review} setReview={setReview} /> : editing ? <>
       <EditorPanel ed={ed} preview={preview} />
       <EditorDialog ed={ed} />
     </> : page === 'farm' ? <FarmPanel route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}

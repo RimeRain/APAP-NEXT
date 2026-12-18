@@ -75,6 +75,19 @@ internal static partial class Program
         Check(flightPlan.Legs.Length == 1 && !flightPlan.Legs[0].Gap && flightPlan.Legs[0].Path.Length == 2,
             "flight legs ignore ground mesh walls");
 
+        var flight = new GroundPlanner(atlas, flightRoute with { Roads = [[cliffBase, cliffTop]] }, mesh);
+        var wall = mesh.CellToWorld(atlas, 20, 20);
+        Check(flight.Find(start, goal, obstruction: wall).SequenceEqual([start, goal]),
+            "live flight rejoin ignores ground obstruction, roads and mesh wall");
+        Check(flight.Find(wall, goal).SequenceEqual([wall, goal]) && flight.Find(start, wall).SequenceEqual([start, wall]),
+            "airborne endpoints above blocked terrain stay at their exact coordinates");
+        WorldPoint[] fence = [new(wall.X - 1, wall.Y - 5), new(wall.X + 1, wall.Y - 5),
+            new(wall.X + 1, wall.Y + 5), new(wall.X - 1, wall.Y + 5)];
+        var fenced = new GroundPlanner(atlas, flightRoute with { Fences = [fence] }, mesh);
+        Check(fenced.Find(start, goal).Length == 0 && fenced.Find(start, wall).Length == 0,
+            "flight still respects explicit exclusion zones");
+        Check(flight.Find(start, new(-1, -1)).Length == 0, "flight cannot leave the atlas");
+
         // Corrupt header rejected cleanly.
         bool rejected = false;
         try { NavMeshPack.Parse("sprout-valley", new byte[32]); }

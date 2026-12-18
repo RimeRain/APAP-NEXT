@@ -76,6 +76,10 @@ internal sealed partial class Workbench
             case "resume":
             case "ping": return Snapshot(false);
             case "windows": return GameDevice.Windows();
+            case "watchPreview": return true;
+            case "screenshot": return SaveScreenshot();
+            case "copyScreenshot": return await CopyScreenshot(cancel).ConfigureAwait(false);
+            case "openScreenshots": GameDevice.OpenDirectory(Directory.CreateDirectory(ShotFolder).FullName); return true;
             case "openData": GameDevice.OpenDirectory(_root); return true;
             case "chooseExe":
                 if (file != null) _chosenExe = file;

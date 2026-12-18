@@ -53,6 +53,21 @@ internal static partial class Program
         Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later)).Length == 1, "moving near-field handoff");
         Check(Ids(a with { Proof = early }, Sample(2, 106, 204, later with { FirstMs = 5000, LastMs = 5100 }))
             .Length == 2, "no handoff across long gap");
+        var first = Sample(49, 105.59, 202, early);
+        var second = Sample(50, 100, 206, revisit);
+        var best = Sample(55, 100.39, 208, Track("next"));
+        best = best with { Item = best.Item with { Source = "patrol:8" } };
+        var merged = KiboResources.Group([best, second, first]);
+        Check(merged.Rows.Single().Id == 55 && merged.IsFirstSighting(49) && !merged.IsFirstSighting(55),
+            "001 stronger second lap must not split the original handoff or replay the alert");
+        Check(Ids(best, first).Length == 2 &&
+            KiboResources.Group([best, first], _ => "shared").Rows.Count == 1 &&
+            KiboResources.Group([best, first], m => m.Item.Source).Rows.Count == 2,
+            "cross-lap extension needs a unique common habitat");
+        Check(KiboResources.Group([best, first with { Item = first.Item with { Review = "caught" } }],
+            _ => "shared").Rows.Single() is { Id: 49, Review: "caught" }, "preserve reviewed evidence");
+        Check(KiboResources.Group([best, second, first with { Proof = early with { Peers = ["after"] } }],
+            _ => "shared").Rows.Count == 2, "shared habitat never overrides simultaneous sightings");
     }
 
     private static void KiboAssociations(KiboResources service)

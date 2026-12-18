@@ -104,7 +104,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _anchor = p;
         }
         else if (!_passed && distance > target.Radius && now - _lastAdvance > 4300)
-            return Recover(p, goal, goal, scene.Flying, run, token);
+            return Recover(p, goal, goal, target.Travel == Travel.Air, run, token);
 
         double maxStep = 2 + elapsed * Math.Max(_speed, settings.MoveMetersPerSecond) * 2;
         bool reached = planner.Reaches(target, p, old, maxStep);
@@ -156,7 +156,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             }
         }
         if (_moving && now - _lastProgress > 2400)
-            return Recover(p, aim, goal, scene.Flying, run, token);
+            return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
 
         double near = Math.Max(target.Radius + _speed * 1.2, 6);
         bool precise = distance <= near || aim.DistanceTo(p) < _speed;

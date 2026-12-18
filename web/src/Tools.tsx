@@ -12,15 +12,18 @@ import { Dialog, IconButton, report, useAction } from './ui'
 import './plugins.css'
 import './tools.css'
 import RouteConverter from './RouteConverter'
+import OverlayTool from './OverlayTool'
 
 type Tool = typeof utilityKinds[number]
 
-const toolKinds = ['convert', ...utilityKinds] as const
+const toolKinds = ['convert', 'overlay', 'smelt', 'mill', ...utilityKinds.filter(k => k !== 'smelt' && k !== 'mill')] as const
 type ToolKind = typeof toolKinds[number]
+const toolName = (kind: ToolKind) => t((kind === 'daily' || kind === 'mail' ? 'tools.' : 'task.') + kind)
 const orderKey = 'apap.tools.order'
 function loadOrder(): ToolKind[] {
   try {
     const ids = (localStorage.getItem(orderKey) ?? '').split(',')
+    if (ids.join() === ['overlay', 'convert', ...utilityKinds].join()) return [...toolKinds]
     const known = ids.filter((id): id is ToolKind => toolKinds.some(k => k === id))
     return [...new Set([...known, ...toolKinds])]
   } catch { return [...toolKinds] }
@@ -47,7 +50,7 @@ function ToolOrder({ order, close, save }: {
     </>}>
       <div data-sort-list className="tool-order-list">
         {visible.map((kind, i) => {
-          const label = t('task.' + kind)
+          const label = toolName(kind)
           return <div className="h-stack" key={kind} data-sort-row={i}>
             <DragHandle label={label} index={i} count={visible.length} onMove={move}/>
             <small>{i + 1}</small><b className="fill">{label}</b>
@@ -66,7 +69,7 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   const { go, start, storePlans, workflowLibrary, setPluginFocus } = useWorkspace()
   const { run, busy } = useAction()
   const storage = 'apap.options.' + kind
-  const name = t('task.' + kind)
+  const name = toolName(kind)
   const Icon = icons[kind]
   const [draft, edit] = useState<Row>(() => {
     try {
@@ -90,14 +93,14 @@ function ToolCard({ kind, locked }: { kind: Tool; locked: boolean }) {
   }
   function startOne() {
     void run(async () => {
-      const { jobs, workflow } = compile({ id: 'tools.' + kind, name, rows: [draft] }, [], '')
+      const { jobs, workflow } = compile({ id: 'tools.' + kind, name: t('task.' + kind), rows: [draft] }, [], '')
       await start(jobs, workflow)
     })
   }
-  return <section className="panel tool-card" aria-label={name}>
+  return <section className="panel tool-card task-card" aria-label={name}>
     <header className="h-stack">
       <span className="tool-icon"><Icon size={21} /></span>
-      <div><h2>{name}</h2><p>{t('wf.hint.' + kind)}</p></div>
+      <div><h2>{name}</h2><p>{t(kind === 'harvest' ? 'tools.harvestHint' : 'wf.hint.' + kind)}</p></div>
     </header>
     <fieldset className="plugin-options" disabled={locked || busy} aria-label={name}>
       <Settings r={draft} patch={patch} compact />
@@ -147,7 +150,7 @@ export default function Tools() {
     <ToolProgress />
     {locked && <small role="status">{t('tools.locked')}</small>}
     <div className="tool-grid">
-      {order.filter(k => !disabledPlugins.includes(k)).map(kind => kind === 'convert'
+      {order.filter(k => !disabledPlugins.includes(k)).map(kind => kind === 'overlay' ? <OverlayTool key={kind}/> : kind === 'convert'
         ? <RouteConverter key={kind} locked={locked} />
         : <ToolCard key={kind} kind={kind} locked={locked} />)}
     </div>

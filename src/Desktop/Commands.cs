@@ -66,6 +66,10 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "wikiSpecies": return SpeciesNames();
+            case "updateWiki":
+                await UpdateWiki(cancel).ConfigureAwait(false);
+                return Snapshot(false);
             case "downloadMap": return await DownloadMap(ReadString(body, "id"), ReadString(body, "source"), cancel);
             case "mapProgress": return _mapProgress;
             case "cancelMap":
@@ -216,6 +220,9 @@ internal sealed partial class Workbench
                 case "exportRoute":
                     if (file != null) _library.Export(Id(), file);
                     return file;
+                case "mapOverlay":
+                    SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
+                    return Snapshot(false);
                 case "explore":
                     Explore(ReadString(body, "mapId"), Body<ExploreOptions>(body.GetProperty("mode")), intent);
                     return Snapshot(false);

@@ -6,6 +6,11 @@ namespace Apap.Games.AzurPromilia;
 public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     IReadOnlyDictionary<long, DiscoveryMeasurement> Measurements)
 {
+    public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special) => Rows.Where(d =>
+        d.MapId == atlas.Id && string.IsNullOrEmpty(d.Review) && atlas.Contains(d.Position) &&
+        (eggs && d.Kind == "discovery.egg" || special && d.Kind == "discovery.special") &&
+        !d.Detail.EndsWith("|unknown", StringComparison.Ordinal)).ToArray();
+
     internal HashSet<long> FirstSightings { get; init; } = [];
     public bool IsFirstSighting(long id) => FirstSightings.Contains(id);
 }

@@ -21,6 +21,7 @@ public sealed partial class FarmEngine
     private int _absentTicks, _leashStreak;
     private bool _unlockedOnce, _hasScanYaw;
     private double _turned, _scanYaw;
+    private const int DecisionMs = 115;
     private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt;
     private long? _absentSince;
     private SkillReadiness _skills;
@@ -38,6 +39,8 @@ public sealed partial class FarmEngine
         _shifts = 0;
         (_spotStartedAt, _fight) = (now, Stage.Round);
         _encounterAt = now;
+        _reviewStartedAt = now;
+        _combatGap.Restart();
         _reacquiring = false;
         _skillCastAt = _lastRAt = _lastEAt = long.MinValue / 2;
         // A combat point begins on the first party slot.
@@ -216,12 +219,15 @@ public sealed partial class FarmEngine
     /// <summary>The fight itself, one decision per 115 ms: a skill when one is ready, attacks in between.</summary>
     private FarmStep CombatLoop(RunContext run, long now)
     {
-        if (now - _loopAt < 115) return FarmStep.Running;
+        if (now - _loopAt < DecisionMs) return FarmStep.Running;
         _loopAt = now;
         // The whole spot has a time budget. A target that never fought back has a shorter one.
-        bool budget = now - _spotStartedAt >= (long)(Math.Max(_settings.SpotTotalTimeoutS, 75) * 1000);
+        bool budget = now - _spotStartedAt >= (long)(_settings.EngagementLimitS * 1000);
         if (budget || !_everSawCombo && now - _fightStartedAt >= (long)(_settings.SingleTargetTimeoutS * 1000))
+        {
+            run.Log.Add("farmShiny.combatTimeout", $"spot={now - _spotStartedAt}ms target={now - _fightStartedAt}ms");
             return LeaveFight(run, Exit.TimedOut);
+        }
         bool recentR = now - _lastRAt <= 4500;
         // The minimap can return before the target bar and combo counter. Absence during
         // this window is not evidence of a kill, even when positioning already works.

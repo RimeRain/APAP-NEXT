@@ -21,24 +21,28 @@ internal static class FarmGuard
     public static bool Left(int index, int attempt, int firstSideAttempt) =>
         (index + attempt - firstSideAttempt) % 2 == 0;
 
-    public static bool Nudge(int misses, long elapsed, bool inMap, bool fighting) =>
-        misses == 8 && elapsed < 1800 && !inMap && !fighting;
+    public static bool Nudge(int misses, long elapsed, bool inMap, bool fighting, bool advancing, long fixAgeMs) =>
+        misses == 8 && elapsed < 1800 && !inMap && !fighting && advancing && fixAgeMs is >= 0 and < 1800;
 }
 
 /// <summary>Time a continuous loss of combat observations, never a key press.</summary>
 internal sealed class CombatGap
 {
     private long? _start;
+    private long _spent;
+    public long MissingMs(long now) => _spent + Math.Max(0, now - (_start ?? now));
+    public void Restart() => (_start, _spent) = (null, 0);
     public bool Active => _start.HasValue;
     public bool Expired(long now)
     {
         _start ??= now;
-        return now - _start >= 6000;
+        return now - _start >= 6000 || MissingMs(now) >= 20000;
     }
 
     public long Reset(long now)
     {
-        long elapsed = now - (_start ?? now);
+        long elapsed = Math.Max(0, now - (_start ?? now));
+        _spent += elapsed;
         _start = null;
         return elapsed;
     }
@@ -56,7 +60,8 @@ public sealed record FarmSettings(
     double MaxLeashM = 28, double SingleTargetTimeoutS = 24, double SpotTotalTimeoutS = 52, int MaxTargetsPerSpot = 5,
     double EarlyEngageRadiusM = 48, double FlightStandoffLandingM = 10, double FlightScanSwitchIntervalS = 1.5,
     double FlightScanStopDistanceM = 100, double ClimbSpeedMps = 7, double CruiseClimbMps = 4.8,
-    double FlightDashCooldownS = 4.5, double WaypointTimeoutS = 25);
+    double FlightDashCooldownS = 4.5, double WaypointTimeoutS = 25, double EngagementLimitS = 75,
+    double ReviewAfterS = 95);
 
 /// <summary>
 /// One point of a farm line. A combat point is cleared of mobs; the others are flown over. HeightM

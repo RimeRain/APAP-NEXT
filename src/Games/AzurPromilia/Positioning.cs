@@ -27,6 +27,8 @@ public sealed class Positioning(GameSession game)
     private long _clickUntil;
     private int _registrationMisses;
     private long _unregisteredAt;
+    private long _retryRegistrationAt;
+    private long _lastMissFrame = -1;
     private readonly PositionContinuity _continuity = new();
     private int _pans;
     private Pixel? _priorTarget;
@@ -85,6 +87,8 @@ public sealed class Positioning(GameSession game)
         double landingToleranceM = 24)
     {
         _needMap = true;
+        _retryRegistrationAt = 0;
+        _lastMissFrame = -1;
         _closing = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
         _optionClicks = 0;
         _optionScrolls = 0;
@@ -214,7 +218,7 @@ public sealed class Positioning(GameSession game)
                 if (run.NowMs - _detailSeenAt < 350)
                     return LocationState.Observing;
                 // A neighbouring marker may catch the click. Re-check the centred anchor after the panel animates.
-                var view = game.CurrentMap ?? game.Locator.LocateMap(frame, scene, token);
+                var view = game.ReadMap(frame, scene, token);
                 if (scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
                     return LocationState.Unavailable;
                 if (!DepartureCheck.Matches(scene, view, frame.Content.Center, _anchor!.Value,
@@ -371,11 +375,17 @@ public sealed class Positioning(GameSession game)
     private LocationState Register(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
         run.Status("nav.registering");
-        var fix = game.CurrentMap ?? game.Locator!.LocateMap(frame, scene, token);
+        if (_registrationMisses > 0 && game.CurrentMap == null && run.NowMs < _retryRegistrationAt)
+            return LocationState.Observing;
+        var fix = game.ReadMap(frame, scene, token);
         token.ThrowIfCancellationRequested();
         if (fix == null)
         {
             _projected = null;
+            if (_registrationMisses > 0 && _lastMissFrame == frame.Sequence)
+                return run.NowMs - _unregisteredAt < 3500 ? LocationState.Observing : LocationState.Unavailable;
+            _lastMissFrame = frame.Sequence;
+            _retryRegistrationAt = run.NowMs + 120;
             if (++_registrationMisses == 1) _unregisteredAt = run.NowMs;
             if (Geometry.RetryRegistration(_anchor != null, _registrationMisses, run.NowMs - _unregisteredAt))
                 return LocationState.Observing;

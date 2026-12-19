@@ -123,7 +123,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _anchor = p;
         }
         else if (!_passed && distance > target.Radius && now - _lastAdvance > 4300)
-            return Recover(p, goal, goal, target.Travel == Travel.Air, run, token);
+            return Recover(p, goal, goal, target.Travel == Travel.Air, run, token, "stationary");
 
         _previous = p;
         _lastAt = frame.CapturedMs;
@@ -181,8 +181,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             }
         }
         // The continuous watchdog restarts at every pulse. Accumulate actual motion time across stops too.
-        if (_moving && (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None || now - _lastProgress > 2400))
-            return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
+        if (_moving && now - _lastProgress > 2400)
+            return Recover(p, aim, goal, target.Travel == Travel.Air, run, token, "continuous");
+        if (_moving && _stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None)
+            return Recover(p, aim, goal, target.Travel == Travel.Air, run, token, "pulses");
 
         double near = Math.Max(target.Radius + _speed * 1.2, 6);
         bool precise = distance <= near || aim.DistanceTo(p) < _speed;
@@ -269,7 +271,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         if (!_moving)
         {
             if (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None)
-                return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
+                return Recover(p, aim, goal, target.Travel == Travel.Air, run, token, "pulses");
             _forwardSince = _lastProgress = now;
             _lastForward = p;
             if (_attemptDistance == 0) _attemptDistance = distance;
@@ -284,11 +286,12 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     // The rungs come from the shared ladder. In the air the point is given up once they are used up;
     // on the ground a target that stays blocked falls back to an anchor.
-    private DriveResult Recover(WorldPoint p, WorldPoint aim, WorldPoint goal, bool flying, RunContext run, CancellationToken token)
+    private DriveResult Recover(WorldPoint p, WorldPoint aim, WorldPoint goal, bool flying, RunContext run, CancellationToken token, string reason)
     {
         Halt(run, false);
         _stuck.RecoveryCompleted();
         _recovery++;
+        run.Log.Add("nav.stallDetected", $"{reason} attempt={_recovery} distance={p.DistanceTo(goal):F1}m flying={flying}");
         _lastAdvance = run.NowMs;
         _recoveryUntil = run.NowMs + 680;
         if (flying)

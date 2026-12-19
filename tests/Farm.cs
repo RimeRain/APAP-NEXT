@@ -12,7 +12,19 @@ internal static partial class Program
         Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
             "a 1774 ms cinematic must not exhaust the combat observation budget");
         Check(!gap.Active && !gap.Expired(8000) && !gap.Expired(13999) && gap.Expired(14000),
-            "separate interruptions do not accumulate; sustained loss requires review");
+            "a continuous six-second loss requires review");
+        gap.Restart();
+        Check(!gap.Expired(90000) && gap.MissingMs(90000) == 0, "resume starts a fresh observation window");
+        for (int i = 0; i < 3; i++)
+        {
+            long start = 90000 + i * 6000;
+            Check(!gap.Expired(start) && !gap.Expired(start + 5000) && gap.Reset(start + 5000) == 5000,
+                "normal animations credit only the current missing interval");
+        }
+        Check(!gap.Expired(108000) && !gap.Expired(112999) && gap.Expired(113000),
+            "short HUD recoveries cannot extend combat indefinitely");
+        gap.Restart();
+        Check(!gap.Active && gap.MissingMs(200000) == 0, "a new encounter does not inherit previous losses");
         Check(FarmGuard.Target(false, true, 8, 1199) == TargetState.Wait &&
             FarmGuard.Target(false, true, 8, 1200) == TargetState.Rescan,
             "lingering combo without a visible target requires a scan, not a kill or a chase");
@@ -24,9 +36,11 @@ internal static partial class Program
         Check(!FarmGuard.Cast(false, 20000, 8000) && !FarmGuard.Cast(null, 7999, 8000) &&
             FarmGuard.Cast(null, 8000, 8000) && !FarmGuard.Cast(true, 650, 8000) && FarmGuard.Cast(true, 1200, 8000),
             "a dark skill stays blocked, an unreadable one has a bounded fallback and a lit ring is debounced");
-        Check(Enumerable.Range(1, 30).Count(n => FarmGuard.Nudge(n, n * 50, false, false)) == 1 &&
-            !FarmGuard.Nudge(8, 1800, false, false) && !FarmGuard.Nudge(8, 900, true, false) &&
-            !FarmGuard.Nudge(8, 900, false, true), "only one short nudge before prolonged loss, never in map or combat");
+        Check(Enumerable.Range(1, 30).Count(n => FarmGuard.Nudge(n, n * 50, false, false, true, n * 50 + 50)) == 1 &&
+            !FarmGuard.Nudge(8, 1800, false, false, true, 1800) && !FarmGuard.Nudge(8, 900, true, false, true, 1000) &&
+            !FarmGuard.Nudge(8, 900, false, true, true, 1000), "only one short nudge before prolonged loss, never in map or combat");
+        Check(!FarmGuard.Nudge(8, 400, false, false, false, 500) && !FarmGuard.Nudge(8, 400, false, false, true, 2000),
+            "a nudge requires prior forward motion and a recent measured fix");
         foreach (int index in new[] { 1, 2 })
         {
             var first = RecoveryLadder.Flight(3, FarmGuard.Left(index, 3, 3)).Moves[1];

@@ -16,7 +16,7 @@ internal static unsafe class SkillIcons
     /// <summary>A padded square around one button. The centre is relative to Left and Top.</summary>
     private readonly record struct Window(int Left, int Top, int Width, int Height, int CentreX, int CentreY, int Radius);
 
-    public static SkillReadiness Read(Mat frame)
+    public static SkillReadiness Read(Mat frame, bool readCooldowns = true)
     {
         int width = frame.Cols, height = frame.Rows;
         if (width < 640 || height < 360) return default;
@@ -26,6 +26,7 @@ internal static unsafe class SkillIcons
         Cv2.CvtColor(corner, hsv, ColorConversionCodes.BGR2HSV);
         // An ultimate hides every icon, so the key letters under the buttons are checked first.
         if (!LettersVisible(hsv, width, height, originX, originY)) return default;
+        if (!readCooldowns) return new(null, null, null, true);
         return new(Ring(hsv, Buttons[0], width, height, originX, originY),
             Charge(hsv, Buttons[1], width, height, originX, originY), Ring(hsv, Buttons[2], width, height, originX, originY), true);
     }

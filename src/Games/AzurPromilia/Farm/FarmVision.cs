@@ -15,6 +15,7 @@ internal sealed class FarmVision : IDisposable
     private readonly SpecialKibo _special;
     private readonly ConfirmTracker _confirm = new(4, 3);
     private Mat? _frame;
+    private readonly Mat _bgr = new(), _scaled = new();
 
     public FarmVision(string locale)
     {
@@ -31,16 +32,17 @@ internal sealed class FarmVision : IDisposable
     /// <summary>Stretches the client area to 1920 x 1080. False when the frame has no usable picture.</summary>
     public bool Prepare(Frame frame)
     {
-        _frame?.Dispose();
         _frame = null;
         if (frame.Content.Width < 2 || frame.Content.Height < 2) return false;
         using var view = frame.View();
         using var area = view.Crop(frame.Content);
-        using var bgr = new Mat();
-        Cv2.CvtColor(area, bgr, ColorConversionCodes.BGRA2BGR);
-        var full = new Mat();
-        Cv2.Resize(bgr, full, new Size(1920, 1080), 0, 0, InterpolationFlags.Linear);
-        _frame = full;
+        Cv2.CvtColor(area, _bgr, ColorConversionCodes.BGRA2BGR);
+        if (frame.Content is { Width: 1920, Height: 1080 }) _frame = _bgr;
+        else
+        {
+            Cv2.Resize(_bgr, _scaled, new Size(1920, 1080), 0, 0, InterpolationFlags.Linear);
+            _frame = _scaled;
+        }
         return true;
     }
 
@@ -55,13 +57,13 @@ internal sealed class FarmVision : IDisposable
     public void ResetConfirm()
     {
         _confirm.Reset();
-        _frame?.Dispose();
         _frame = null;
     }
 
     public void Dispose()
     {
-        _frame?.Dispose();
+        _bgr.Dispose();
+        _scaled.Dispose();
         _templates.Dispose();
     }
 }

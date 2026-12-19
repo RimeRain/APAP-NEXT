@@ -44,6 +44,19 @@ public sealed partial class GameSession : IDisposable
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
+    private long _mapFrame = -1;
+    private MapFix? _mapResult;
+
+    internal MapFix? ReadMap(Frame frame, Scene scene, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (_mapFrame != frame.Sequence)
+        {
+            _mapResult = Locator!.LocateMap(frame, scene, cancel);
+            _mapFrame = frame.Sequence;
+        }
+        return _mapResult;
+    }
     public int Discontinuity { get; private set; }
     internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
@@ -83,6 +96,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        _mapFrame = -1;
+        _mapResult = CurrentMap = null;
         ClearBossEvidence();
         _party = default;
         _missingSlots = 0;
@@ -211,7 +226,7 @@ public sealed partial class GameSession : IDisposable
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
         {
-            CurrentMap = Locator.LocateMap(frame, scene, cancel);
+            CurrentMap = ReadMap(frame, scene, cancel);
             if (CurrentMap != null) scene = scene with { Page = "ap.map" };
         }
         cancel.ThrowIfCancellationRequested();

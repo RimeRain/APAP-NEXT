@@ -165,10 +165,20 @@ public sealed partial class FarmEngine : IDisposable
     /// <summary>The position of a combat point that has been cleared of mobs.</summary>
     public event Action<WorldPoint>? SpotCleared;
     private readonly CombatGap _combatGap = new();
+    private long _lastStepAt, _reviewStartedAt, _lastFixAt, _unsafeUntil;
+    private bool _advancingBeforeLoss;
     private Frame? _picture;
 
     public async ValueTask<FarmStep> Step(Frame? frame, RunContext run, CancellationToken token)
     {
+        _lastStepAt = run.NowMs;
+        if (_mode == Mode.Fight && (_lastStepAt - _reviewStartedAt >= _settings.ReviewAfterS * 1000 ||
+            _combatGap.Active && _combatGap.Expired(_lastStepAt)))
+        {
+            run.Release();
+            run.Log.Add("farmShiny.reviewHud", $"elapsed={_lastStepAt - _reviewStartedAt}ms missing={_combatGap.MissingMs(_lastStepAt)}ms");
+            return FarmStep.Review;
+        }
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
             inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight).ConfigureAwait(false);
@@ -201,20 +211,23 @@ public sealed partial class FarmEngine : IDisposable
         }
         _flying = scene.Flying;
         _yaw = scene.CameraDeg ?? scene.HeadingDeg;
-        if (_mode is Mode.Travel or Mode.Fight)
+        bool decisionDue = _mode != Mode.Fight || _fight != Stage.Loop || now - _loopAt >= DecisionMs;
+        if (decisionDue && _mode is Mode.Travel or Mode.Fight)
         {
             var picture = _vision.Frame1080;
             _combo = picture is not null && ComboLabel.Visible(picture, _vision.Templates);
             Target[] bars = picture is null ? [] : EnemyBars.Detect(picture);
             _bar = bars.Length > 0 ? bars[0] : null;
+            if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
+        if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight);
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
             if (_fight == Stage.Loop)
             {
-                _skills = _vision.Frame1080 is { } view ? SkillIcons.Read(view) : default;
+                _skills = _vision.Frame1080 is { } view ? SkillIcons.Read(view, decisionDue) : default;
                 if (!_skills.HudVisible) return WaitForCombatView(run, "skills");
             }
             if (_combatGap.Active)
@@ -223,7 +236,7 @@ public sealed partial class FarmEngine : IDisposable
                 _spotStartedAt += gap;
                 _fightStartedAt += gap;
                 (_absentTicks, _absentSince, _leashStreak, _hpFrames) = (0, null, 0, 0);
-                run.Log.Add("farmShiny.hudBack", gap.ToString());
+                run.Log.Add("farmShiny.hudBack", $"gap={gap}ms total={_combatGap.MissingMs(now)}ms");
             }
         }
         if (state == LocationState.Unavailable) return Failed(run, "nav.locationFailed", _position.AnchorAttempts);
@@ -231,6 +244,7 @@ public sealed partial class FarmEngine : IDisposable
         if (_located)
         {
             _lastHere = _here = _position.Position;
+            _lastFixAt = frame.CapturedMs;
             TrackVelocity(frame);
         }
         _steerHere = _hasVelocity && _located
@@ -268,6 +282,25 @@ public sealed partial class FarmEngine : IDisposable
 
     public void Interrupt()
     {
+        // Reset is called on resumption. Never carry a paused observation window into the next decision.
+        long now = Environment.TickCount64;
+        if (_mode == Mode.Fight)
+        {
+            long credit = Math.Max(0, now - _lastStepAt) + _combatGap.Reset(_lastStepAt);
+            _spotStartedAt += credit;
+            _fightStartedAt += credit;
+            _reviewStartedAt = now;
+            _combatGap.Restart();
+            (_absentTicks, _absentSince, _leashStreak, _hpFrames) = (0, null, 0, 0);
+        }
+        if (_mode == Mode.Travel && _lastStepAt != 0)
+        {
+            _pointStartedAt += Math.Max(0, now - _lastStepAt);
+            _lastTickAt = _lostTickAt = now;
+            _stuck.RecoveryCompleted();
+        }
+        _advancingBeforeLoss = false;
+        _lastFixAt = 0;
         _script.Clear();
         _keys.Forget();
         _vision.ResetConfirm();
@@ -543,6 +576,7 @@ public sealed partial class FarmEngine : IDisposable
         _lostStreak++;
         if (_lostStreak == 1)
         {
+            _advancingBeforeLoss = _keys.Forward && _airborne == _flying;
             _lostSince = now;
             _stuck.RecoveryCompleted(); // re-anchor on the next measurement; preserve escalation
         }
@@ -550,7 +584,8 @@ public sealed partial class FarmEngine : IDisposable
             run.Log.Add("farmShiny.locationLost", _lostStreak.ToString());
         _keys.Stop(run);
         // Eight frames may clear by themselves; after that a short step forward brings the minimap back.
-        if (FarmGuard.Nudge(_lostStreak, now - _lostSince, _position.InMap, _combo || _bar != null))
+        if (FarmGuard.Nudge(_lostStreak, now - _lostSince, _position.InMap, now < _unsafeUntil,
+            _advancingBeforeLoss && _airborne == _flying && _lastFixAt != 0, now - _lastFixAt))
         {
             run.Status("farmShiny.locationNudge");
             run.Send(Hold("forward", 340));

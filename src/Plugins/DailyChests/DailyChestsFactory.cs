@@ -9,7 +9,7 @@ namespace Apap.Plugins.DailyChests;
 /// </summary>
 public static class DailyChestsFactory
 {
-    public static DailyChestsActivity Create(
+    public static IActivity Create(
         GameSession game,
         AtlasInfo atlas,
         string contentRoot,
@@ -61,11 +61,18 @@ public static class DailyChestsFactory
         ChestHandoffController? handoff = null;
         try
         {
+            if (Environment.GetEnvironmentVariable("APAP_MIMIC_SANDBOX") == "1")
+            {
+                vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir) { MimicConfidence = 0.45 });
+                return new MimicSandboxActivity(game, atlas, vision, new ChestHandoffOptions { Flight = plannerOptions }, turnCalibration, combatBridge);
+            }
             vision = new ChestPerceptionEngine(new ChestVisionOptions(modelPath, templateDir));
             var policy = new ChestCheckpointPolicy();
             var handoffOptions = new ChestHandoffOptions
             {
                 Flight = plannerOptions,
+                LaunchLiftMeters = plannerOptions.TakeoffInitialLiftMeters,
+                MinForwardMs = 180,
                 TakeoffGroundZ = seg =>
                 {
                     if (seg.Route.Points.Length == 0) return null;

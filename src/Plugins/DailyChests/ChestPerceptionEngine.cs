@@ -8,6 +8,7 @@ namespace Apap.Plugins.DailyChests;
 
 public sealed record ChestVisionOptions(string ModelPath, string TemplateDirectory)
 {
+    public BossBarOptions BossBar { get; init; } = BossBarOptions.Default;
     public double ChestConfidence { get; init; } = .45;
     public double MimicConfidence { get; init; } = .65;
     public double CandidateScore { get; init; } = .25;
@@ -52,6 +53,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         _hud = new(options);
         try
         {
+            options.BossBar.Validate();
             if (options.EpisodeGapMs <= 0 || options.MinDigitHeight < 1800 || options.MaxDetections < 1 ||
                 options.StrokeThresholds.Length == 0 || options.InferenceThreads < 1 ||
                 new[] { options.CandidateScore, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
@@ -95,6 +97,11 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         _tracker.Reset();
     }
 
+    public BossBarOptions BossBar => _options.BossBar;
+
+    public static BossBarReading DetectBossHpBar(Frame frame, BossBarOptions? options = null) =>
+        (options ?? BossBarOptions.Default).Measure(frame.Pixels, frame.Width, frame.Height, frame.Stride);
+
     public ChestPerceptionSnapshot Inspect(Frame frame, Scene scene, long nowMs) => Inspect(frame, scene, nowMs, true);
 
     public ChestPerceptionSnapshot Inspect(Frame frame, Scene scene, long nowMs, bool detectObjects)
@@ -121,7 +128,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         var chest = Detections.FirstOrDefault(d => !d.Mimic && d.Box.Confidence >= _options.ChestConfidence).Box;
         var mimic = Detections.FirstOrDefault(d => d.Mimic && d.Box.Confidence >= _options.MimicConfidence).Box;
         return _last = new(frame.Sequence, stamp, frame.Width, frame.Height, hud.Prompt, hud.Mount, scene.Flying,
-            chest, mimic, hp, reward);
+            chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit);
     }
 
     private static void Suppress(Mat image, Rect roi)

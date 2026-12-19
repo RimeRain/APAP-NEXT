@@ -139,11 +139,12 @@ internal sealed partial class Workbench : IAsyncDisposable
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
         _journal = new(Path.Combine(_root, "records"), _log) { IsNewDiscovery = IsNewDiscovery };
-        _device = new GameDevice(Emergency, ScreenshotShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        StartQuickCaptureWriter();
     }
 
     private void Emergency()
@@ -469,7 +470,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
-                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown);
+                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
+                enableScanner: !dailyChests);
             try
             {
                 if (job.Plugin == "hatch")
@@ -477,9 +479,10 @@ internal sealed partial class Workbench : IAsyncDisposable
                 if (dailyChests)
                 {
                     var now = DateTimeOffset.UtcNow;
-                    if (job.Resume) LoadChestLedger(_chestLedger.ResolveCycleDate(now));
-                    var activeLedger = job.Resume ? _chestLedger : new DailyChestLedger();
-                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, activeLedger, combatBridge!, calibration, now);
+                    var cycle = _chestLedger.ResolveCycleDate(now);
+                    if (job.Resume) LoadChestLedger(cycle);
+                    else _chestLedger.ClearCycle(cycle);
+                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!, calibration, now);
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
@@ -559,6 +562,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally
         {
+            StopQuickCaptureWriter();
+            try { await _quickCaptureWriter.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
             _tiles.Dispose();
             _device.Dispose();
             _processTuning.Dispose();

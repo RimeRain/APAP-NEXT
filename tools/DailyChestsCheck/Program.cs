@@ -5,8 +5,11 @@ using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.DailyChests;
 using OpenCvSharp;
 
+if (args is ["--boss-bar", var directory]) return BossBarCheck.Run(directory);
+
 if (args.Length is < 2 or > 3)
 {
+    Console.Error.WriteLine("DailyChestsCheck --boss-bar <directory>");
     Console.Error.WriteLine("DailyChestsCheck <best.onnx> <reference.json> [threads]");
     return 2;
 }

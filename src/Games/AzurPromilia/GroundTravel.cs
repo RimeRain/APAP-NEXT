@@ -136,8 +136,6 @@ public sealed class GroundTravel
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
-            if (!_rotation.FlightGrace(run.NowMs))
-                _vertical.Interrupt();
             // Relocation owns the map round trip. Its transition frames must not reset the
             // search seed and retry count through Reobserve on the next discontinuity.
             if (_position.InMap) _wasControlling = false;
@@ -145,7 +143,11 @@ public sealed class GroundTravel
             {
                 if (_reviewing) _game.Scanner?.Reset();
                 _reviewing = false;
-                _movement.Halt(run, scene.Page == "ap.world");
+                // Only interrupt vertical hold when keys are actually released on map entry or sustained signal loss;
+                // waiting for the next capture frame must keep tracking the active hold pulse.
+                bool releaseVertical = _vertical.Pending;
+                if (releaseVertical) _vertical.Interrupt();
+                _movement.Halt(run, scene.Page == "ap.world", releaseAll: releaseVertical);
                 if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop &&
                     _position.RecoveryPoint is { } measured)
                     TryNudge(scene, run, target, measured);

@@ -28,7 +28,31 @@ public sealed record ChestWaypointOverride(
     ChestExitPolicy? ExitPolicy = null,
     double[][]? BeforeTransitMapXY = null,
     bool IsReviewFlagged = false,
-    string ReviewReason = "");
+    string ReviewReason = "",
+    bool UnderCanopy = false);
+
+public sealed record BossAvoidZoneConfig(
+    string Name,
+    double MapUnitX,
+    double MapUnitY,
+    double ElevationMeters,
+    double? RadiusMeters = null,
+    double? ClearanceAboveMeters = null,
+    double? ClearanceBelowMeters = null);
+
+public sealed record CaveChainStepConfig(
+    string ChestId,
+    double[] ViewpointMapXY,
+    double ViewpointAltitudeAboveChestMeters,
+    double[][]? BeforeTransitMapXY = null);
+
+public sealed record CaveChainConfig(
+    string Id,
+    double[] EntryMapXY,
+    CaveChainStepConfig[] Steps,
+    double? EntryElevationMeters = null,
+    int TouchdownResetHoldMs = 1600,
+    double TouchdownResetLiftMeters = 1.8);
 
 public sealed record ChestMapPlanConfig(
     string MapId,
@@ -36,15 +60,48 @@ public sealed record ChestMapPlanConfig(
     TeleportAnchorConfig[] Teleports,
     ChestCatalogEntry[] Chests,
     string[]? MustEndSegmentChestIds = null,
-    ChestWaypointOverride[]? Overrides = null);
+    ChestWaypointOverride[]? Overrides = null,
+    string[]? ExcludedChestIds = null,
+    BossAvoidZoneConfig[]? BossAvoidZones = null,
+    CaveChainConfig[]? CaveChains = null)
+{
+    internal void ValidateCaves()
+    {
+        if (CaveChains is not { Length: > 0 }) return;
+        static bool ValidXY(double[]? xy) => xy is [var x, var y] && double.IsFinite(x) && double.IsFinite(y);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var available = Chests.Where(c => double.IsFinite(c.HeightY)).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        available.ExceptWith(ExcludedChestIds ?? []);
+        foreach (var cave in CaveChains)
+        {
+            if (cave == null || string.IsNullOrWhiteSpace(cave.Id) || !ids.Add(cave.Id) ||
+                !ValidXY(cave.EntryMapXY) || cave.Steps is not { Length: > 0 } ||
+                cave.EntryElevationMeters is { } z && !double.IsFinite(z) ||
+                cave.TouchdownResetHoldMs is < 0 or > 4000 || !double.IsFinite(cave.TouchdownResetLiftMeters) ||
+                cave.TouchdownResetLiftMeters is < 0.5 or > 5.0)
+                throw new DataError("dailyChests.invalidCatalog");
+            foreach (var step in cave.Steps)
+            {
+                if (step == null || string.IsNullOrWhiteSpace(step.ChestId) || !available.Remove(step.ChestId) ||
+                    !ValidXY(step.ViewpointMapXY) || step.BeforeTransitMapXY?.Any(p => !ValidXY(p)) == true ||
+                    !double.IsFinite(step.ViewpointAltitudeAboveChestMeters) ||
+                    step.ViewpointAltitudeAboveChestMeters is < -2 or > 12)
+                    throw new DataError("dailyChests.invalidCatalog");
+            }
+        }
+    }
+}
 
 public sealed record ChestPlannerOptions(
     double ViewpointLeadMeters = 6.0,
     double DefaultViewpointAltitudeAboveChestMeters = 4.0,
-    double SafeObstacleClearanceMeters = 4.5,
+    double SafeObstacleClearanceMeters = 3.0,
+    double TakeoffInitialLiftMeters = 8.0,
     double HorizontalCruiseMetersPerSecond = 12.5,
     double AscendMetersPerSecond = 8.57,
     double DescendMetersPerSecond = 8.57,
+    double AscendDeadSeconds = 0.0,
+    double DescendDeadSeconds = 0.0,
     double TeleportOverheadSeconds = 10.5,
     double ClimbTimePenaltyMultiplier = 1.25,
     double DescendTimePenaltyMultiplier = 1.15,
@@ -53,12 +110,15 @@ public sealed record ChestPlannerOptions(
     double MaxDirectLegMeters = 380.0,
     double MinAltitudeCommandSeconds = 0.25,
     double MaxAltitudeCommandSeconds = 28.0,
-    double TakeoffWaypointRadiusMeters = 8.0,
-    double ViewpointWaypointRadiusMeters = 3.5,
+    double TakeoffWaypointRadiusMeters = 24.0,
+    double ViewpointWaypointRadiusMeters = 2.0,
     double TransitWaypointRadiusMeters = 6.0,
     double ApproachRadiusMeters = 2.5,
-    double MaxStaySeconds = 45.0,
-    double SampleStepMeters = 2.0)
+    double MaxStaySeconds = 60.0,
+    double SampleStepMeters = 2.0,
+    double DefaultBossAvoidRadiusMeters = 24.0,
+    double DefaultBossAvoidClearanceAboveMeters = 22.0,
+    double DefaultBossAvoidClearanceBelowMeters = 22.0)
 {
     public void Validate()
     {
@@ -68,11 +128,17 @@ public sealed record ChestPlannerOptions(
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(SafeObstacleClearanceMeters) || SafeObstacleClearanceMeters is < 0.5 or > 30.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(TakeoffInitialLiftMeters) || TakeoffInitialLiftMeters is < 0.0 or > 20.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(HorizontalCruiseMetersPerSecond) || HorizontalCruiseMetersPerSecond <= 1.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(AscendMetersPerSecond) || AscendMetersPerSecond <= 0.5)
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(DescendMetersPerSecond) || DescendMetersPerSecond <= 0.5)
+            throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(AscendDeadSeconds) || AscendDeadSeconds is < 0.0 or > 2.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(DescendDeadSeconds) || DescendDeadSeconds is < 0.0 or > 2.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(TeleportOverheadSeconds) || TeleportOverheadSeconds is < 0.0 or > 60.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
@@ -90,13 +156,27 @@ public sealed record ChestPlannerOptions(
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(MaxAltitudeCommandSeconds) || MaxAltitudeCommandSeconds is <= 0 or > 30.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(MaxStaySeconds) || MaxStaySeconds is <= 0 or > 300.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(SampleStepMeters) || SampleStepMeters is < 0.5 or > 20.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(DefaultBossAvoidRadiusMeters) || DefaultBossAvoidRadiusMeters is < 0.0 or > 120.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(DefaultBossAvoidClearanceAboveMeters) || DefaultBossAvoidClearanceAboveMeters is < 0.0 or > 200.0)
+            throw new DataError("dailyChests.invalidPlannerOptions");
+        if (!double.IsFinite(DefaultBossAvoidClearanceBelowMeters) || DefaultBossAvoidClearanceBelowMeters is < 0.0 or > 200.0)
             throw new DataError("dailyChests.invalidPlannerOptions");
     }
 }
 
 public static class ChestCoordinateTransform
 {
+    private static readonly JsonSerializerOptions CaveJson = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        RespectRequiredConstructorParameters = true
+    };
+
     public static string NormalizeMapId(string mapId) => (mapId ?? "").Trim().ToLowerInvariant() switch
     {
         "sprout_valley" or "sprout-valley" => "sprout-valley",
@@ -188,15 +268,23 @@ public static class ChestCoordinateTransform
                 ViewpointLeadMeters = pd.TryGetProperty("viewpoint_lead_meters", out var v1) ? v1.GetDouble() : options.ViewpointLeadMeters,
                 DefaultViewpointAltitudeAboveChestMeters = pd.TryGetProperty("default_viewpoint_altitude_above_chest_meters", out var v2) ? v2.GetDouble() : options.DefaultViewpointAltitudeAboveChestMeters,
                 SafeObstacleClearanceMeters = pd.TryGetProperty("safe_obstacle_clearance_meters", out var v3) ? v3.GetDouble() : options.SafeObstacleClearanceMeters,
+                TakeoffInitialLiftMeters = pd.TryGetProperty("takeoff_initial_lift_meters", out var v3a) ? v3a.GetDouble() : options.TakeoffInitialLiftMeters,
                 HorizontalCruiseMetersPerSecond = pd.TryGetProperty("horizontal_cruise_meters_per_second", out var v3b) ? v3b.GetDouble() : options.HorizontalCruiseMetersPerSecond,
                 AscendMetersPerSecond = pd.TryGetProperty("ascend_meters_per_second", out var v4) ? v4.GetDouble() : options.AscendMetersPerSecond,
                 DescendMetersPerSecond = pd.TryGetProperty("descend_meters_per_second", out var v5) ? v5.GetDouble() : options.DescendMetersPerSecond,
+                AscendDeadSeconds = pd.TryGetProperty("ascend_dead_seconds", out var v5a) ? v5a.GetDouble() : options.AscendDeadSeconds,
+                DescendDeadSeconds = pd.TryGetProperty("descend_dead_seconds", out var v5a2) ? v5a2.GetDouble() : options.DescendDeadSeconds,
                 TeleportOverheadSeconds = pd.TryGetProperty("teleport_overhead_seconds", out var v5b) ? v5b.GetDouble() : options.TeleportOverheadSeconds,
                 ClimbTimePenaltyMultiplier = pd.TryGetProperty("climb_time_penalty_multiplier", out var v5c) ? v5c.GetDouble() : options.ClimbTimePenaltyMultiplier,
                 DescendTimePenaltyMultiplier = pd.TryGetProperty("descend_time_penalty_multiplier", out var v5d) ? v5d.GetDouble() : options.DescendTimePenaltyMultiplier,
                 MaxChestsPerSegment = pd.TryGetProperty("max_chests_per_segment", out var v6) ? v6.GetInt32() : options.MaxChestsPerSegment,
                 MaxSegmentFlightMeters = pd.TryGetProperty("max_segment_flight_meters", out var v7) ? v7.GetDouble() : options.MaxSegmentFlightMeters,
                 MaxDirectLegMeters = pd.TryGetProperty("max_direct_leg_meters", out var v8) ? v8.GetDouble() : options.MaxDirectLegMeters,
+                ViewpointWaypointRadiusMeters = pd.TryGetProperty("viewpoint_waypoint_radius_meters", out var v9) ? v9.GetDouble() : options.ViewpointWaypointRadiusMeters,
+                MaxStaySeconds = pd.TryGetProperty("max_stay_seconds", out var v10) ? v10.GetDouble() : options.MaxStaySeconds,
+                DefaultBossAvoidRadiusMeters = pd.TryGetProperty("default_boss_avoid_radius_meters", out var v11) ? v11.GetDouble() : options.DefaultBossAvoidRadiusMeters,
+                DefaultBossAvoidClearanceAboveMeters = pd.TryGetProperty("default_boss_avoid_clearance_above_meters", out var v12) ? v12.GetDouble() : options.DefaultBossAvoidClearanceAboveMeters,
+                DefaultBossAvoidClearanceBelowMeters = pd.TryGetProperty("default_boss_avoid_clearance_below_meters", out var v13) ? v13.GetDouble() : options.DefaultBossAvoidClearanceBelowMeters,
             };
             options.Validate();
         }
@@ -235,6 +323,16 @@ public static class ChestCoordinateTransform
             }
         }
 
+        List<string> excluded = [];
+        if (root.TryGetProperty("excluded_chest_ids", out var ex) && ex.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in ex.EnumerateArray())
+            {
+                string s = item.GetString() ?? "";
+                if (!string.IsNullOrWhiteSpace(s)) excluded.Add(s);
+            }
+        }
+
         List<ChestWaypointOverride> overrides = [];
         if (root.TryGetProperty("overrides", out var ovs) && ovs.ValueKind == JsonValueKind.Array)
         {
@@ -262,11 +360,38 @@ public static class ChestCoordinateTransform
                 }
                 bool flagged = ov.TryGetProperty("is_review_flagged", out var flEl) && flEl.ValueKind == JsonValueKind.True;
                 string reason = ov.TryGetProperty("review_reason", out var rrEl) ? (rrEl.GetString() ?? "") : "";
-                overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason));
+                bool underCanopy = ov.TryGetProperty("under_canopy", out var ucEl) && ucEl.ValueKind == JsonValueKind.True;
+                overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy));
             }
         }
 
-        var cfg = new ChestMapPlanConfig(mapId, displayName, [.. teleports], [.. chests], [.. mustEnd], [.. overrides]);
+        List<BossAvoidZoneConfig> bossZones = [];
+        if (root.TryGetProperty("boss_avoid_zones", out var bzs) && bzs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var bz in bzs.EnumerateArray())
+            {
+                string bName = bz.TryGetProperty("name", out var bn) ? (bn.GetString() ?? $"boss-{bossZones.Count + 1:D2}") : $"boss-{bossZones.Count + 1:D2}";
+                double bmx = bz.GetProperty("map_unit_x").GetDouble();
+                double bmy = bz.GetProperty("map_unit_y").GetDouble();
+                double bElev = bz.GetProperty("elevation_meters").GetDouble();
+                double? bRad = bz.TryGetProperty("radius_meters", out var br) && br.ValueKind == JsonValueKind.Number ? br.GetDouble() : null;
+                double? bAbove = bz.TryGetProperty("clearance_above_meters", out var ba) && ba.ValueKind == JsonValueKind.Number ? ba.GetDouble() : null;
+                double? bBelow = bz.TryGetProperty("clearance_below_meters", out var bb) && bb.ValueKind == JsonValueKind.Number ? bb.GetDouble() : null;
+                bossZones.Add(new BossAvoidZoneConfig(bName, bmx, bmy, bElev, bRad, bAbove, bBelow));
+            }
+        }
+
+        CaveChainConfig[]? caves = null;
+        if (root.TryGetProperty("cave_chains", out var chains))
+        {
+            try
+            {
+                caves = chains.Deserialize<CaveChainConfig[]>(CaveJson) ?? throw new DataError("dailyChests.invalidCatalog");
+            }
+            catch (JsonException) { throw new DataError("dailyChests.invalidCatalog"); }
+        }
+        var cfg = new ChestMapPlanConfig(mapId, displayName, [.. teleports], [.. chests], [.. mustEnd], [.. overrides], [.. excluded], [.. bossZones], caves);
+        cfg.ValidateCaves();
         return (cfg, options);
     }
 }

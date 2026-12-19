@@ -74,4 +74,5 @@ public interface IChestRoutePlanner
 public sealed record PlannedChestSegment(
     string SegmentId,
     Route Route,
-    IReadOnlyDictionary<int, ChestCheckpointSpec> CheckpointsByWaypointIndex);
+    IReadOnlyDictionary<int, ChestCheckpointSpec> CheckpointsByWaypointIndex,
+    IReadOnlyDictionary<int, CaveTouchdownResetSpec>? TouchdownResetsByWaypointIndex = null);

@@ -81,6 +81,11 @@ public sealed class DailyChestsActivity : IActivity
     private readonly IChestRoutePlanner? _planner;
     private readonly DailyChestsCombatBridge? _combatBridge;
     private readonly DateOnly _cycleDate;
+    private readonly BossEscapeGuard _travelBoss = new();
+    private Positioning? _escape;
+    private WorldPoint _escapeAnchor;
+    private CaveTouchdownSequence? _touchdown;
+    private int _touchdownContinuity;
 
     private int _segmentIndex;
     private int _waypointIndex;
@@ -91,6 +96,9 @@ public sealed class DailyChestsActivity : IActivity
     private Mode _mode = Mode.Traveling;
     private ChestCheckpointSpec? _activeCheckpoint;
     private long _handoffCaptureId = -1;
+    private long _handoffWaitSince;
+    private long _handoffWaitLogged;
+    private string _handoffWaitReason = "";
     private int _completedChests;
     private int _skippedChests;
 
@@ -123,12 +131,18 @@ public sealed class DailyChestsActivity : IActivity
     public void Reset()
     {
         _game.Reset();
+        _touchdown = null;
+        _touchdownContinuity = 0;
+        _travelBoss.Reset();
+        _escape?.Reset(_escapeAnchor, requireTeleport: true);
         _travel?.Reobserve();
         _handoff.Reset();
-        _combatBridge?.SetHandoffActive(false);
+        _combatBridge?.SetHandoffActive(_escape != null);
         _mode = Mode.Traveling;
         _activeCheckpoint = null;
         _handoffCaptureId = -1;
+        _handoffWaitSince = _handoffWaitLogged = 0;
+        _handoffWaitReason = "";
         _continuous = false;
     }
 
@@ -139,6 +153,9 @@ public sealed class DailyChestsActivity : IActivity
             run.Fail("atlas.required");
             return StepResult.Unavailable;
         }
+        cancel.ThrowIfCancellationRequested();
+        if (_escape != null)
+            return await EscapeAsync(frame, run, cancel).ConfigureAwait(false);
         if (_segments.Count == 0 || _segmentIndex >= _segments.Count)
             return Finish(run);
 
@@ -149,12 +166,15 @@ public sealed class DailyChestsActivity : IActivity
         {
             if (frame is null)
             {
+                (_handoff as ChestHandoffController)?.ResetBossGuard();
                 _combatBridge?.Clear();
                 return StepResult.Continue;
             }
             if (!_game.IsCurrent(frame) || (_handoffCaptureId >= 0 && frame.CaptureId != _handoffCaptureId))
             {
+                (_handoff as ChestHandoffController)?.ResetBossGuard();
                 _combatBridge?.Clear();
+                LogActivityWait(run, !_game.IsCurrent(frame) ? "frame_not_current" : $"capture_mismatch:{frame.CaptureId}!={_handoffCaptureId}");
                 return StepResult.Continue;
             }
 
@@ -168,19 +188,28 @@ public sealed class DailyChestsActivity : IActivity
             }
 
             // Forward intercepted combat Scene ONLY when it matches this exact frame sequence & capture.
-            if (scene == null && (_combatBridge == null || !_combatBridge.TryConsume(frame, out scene)))
+            if (scene == null) _combatBridge?.TryConsume(frame, out scene);
+            if (scene == null)
+            {
+                (_handoff as ChestHandoffController)?.ResetBossGuard();
+                LogActivityWait(run, "no_scene");
                 return StepResult.Continue;
-            if (scene == null) return StepResult.Continue;
+            }
+            _handoffWaitSince = 0;
+            _handoffWaitReason = "";
 
             var pos = run.Live.Pose ?? _activeCheckpoint!.ViewpointPosition;
             var step = await _handoff.AdvanceAsync(frame, scene, pos, run, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             run.Status(step.StatusKey);
             if (!step.Finished) return StepResult.Continue;
+            if (step.Outcome?.Reason == BossEscapeGuard.Reason)
+                return StartEscape(segment, scene, step, run);
 
             if (step.Outcome is { } outcome)
             {
                 outcome.Validate();
+                run.Log.Add("dailyChests.result", $"{_activeCheckpoint!.ChestId} {outcome.Status} {outcome.Reason} {outcome.ElapsedSeconds:F1}s");
                 if (outcome.Status is ChestOutcomeStatus.Empty or ChestOutcomeStatus.CollectedNormal or ChestOutcomeStatus.CollectedMimic)
                 {
                     _ledger.RecordOutcome(_activeCheckpoint!.ChestId, _cycleDate, outcome, DateTimeOffset.UtcNow);
@@ -202,6 +231,20 @@ public sealed class DailyChestsActivity : IActivity
 
             if (finishedCheckpoint.ExitPolicy == ChestExitPolicy.SegmentEndTeleport)
             {
+                // With no next segment to teleport us out, confirm departure before ending in a cave.
+                if (segment.TouchdownResetsByWaypointIndex != null && _segmentIndex + 1 == _segments.Count &&
+                    segment.Route.Points[0].Teleport is { } exitAnchor)
+                {
+                    run.Release();
+                    _combatBridge?.SetHandoffActive(true);
+                    _escapeAnchor = exitAnchor;
+                    _escape = new Positioning(_game);
+                    _escape.Reset(exitAnchor, requireTeleport: true);
+                    run.Update(run.Live with { Status = "dailyChests.transit", Target = exitAnchor, Prediction = null,
+                        GoalIndex = _completedChests + _skippedChests, Rejoin = null, WaitUntilMs = 0 });
+                    AdvanceSegment();
+                    return StepResult.Continue;
+                }
                 // Segment-terminal chest (indoor/one-way): skip in-place takeoff and advance straight to next teleport segment.
                 AdvanceSegment();
                 return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
@@ -227,13 +270,48 @@ public sealed class DailyChestsActivity : IActivity
                 return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
             }
 
-            _travel.Reobserve();
+            // Avoid forcing a full big-map Reobserve when the mount remained airborne near the viewpoint.
+            if (step.Outcome?.Recovery == RecoveryHint.OffMountDrifted)
+                _travel.Reobserve();
             _continuous = step.FlightRestored;
             _hint = run.Live.Pose;
             AdvanceWaypoint(run);
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
         }
 
+        // Probe before GroundTravel can dispatch inputs. Only candidates need a separate page observation.
+        var options = (_handoff as ChestHandoffController)?.BossBar ?? BossBarOptions.Default;
+        if (frame != null && _game.IsCurrent(frame) && ChestPerceptionEngine.DetectBossHpBar(frame, options).Hit)
+        {
+            _combatBridge?.SetHandoffActive(true);
+            var world = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (world == null) _combatBridge?.TryConsume(frame, out world);
+            _combatBridge?.SetHandoffActive(false);
+            if (world is { Page: "ap.world", Overlay: null } && world.FrameId == frame.Sequence && _game.IsCurrent(frame))
+            {
+                if (!_travelBoss.Observe(frame.CaptureId, frame.Sequence, true, options)) return StepResult.Continue;
+                run.Release();
+                return StartEscape(segment, world, BossEscapeGuard.Escape(0), run);
+            }
+        }
+        _travelBoss.Reset();
+        if (_touchdown != null)
+        {
+            var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+            if (_touchdownContinuity != _game.Discontinuity)
+            {
+                // Session releases may have cut a hold short. Reconfirm arrival before a fresh reset.
+                _touchdown = null;
+                _travel.Reobserve();
+                return StepResult.Continue;
+            }
+            if (frame == null || !_game.IsCurrent(frame) || scene is not { Page: "ap.world", Overlay: null } ||
+                scene.FrameId != frame.Sequence) return StepResult.Continue;
+            return AdvanceTouchdown(run);
+        }
         var point = segment.Route.Points[_waypointIndex];
         if (!_targetSet)
         {
@@ -247,12 +325,16 @@ public sealed class DailyChestsActivity : IActivity
             });
             _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length);
             _targetSet = true;
+            string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
+                ? $"{segment.SegmentId} wp={_waypointIndex} {bound.ChestId}"
+                : $"{segment.SegmentId} wp={_waypointIndex} {point.Kind}";
+            run.Log.Add("dailyChests.target", detail);
         }
 
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (arrival == Arrival.Approaching) return StepResult.Continue;
-        if (arrival == Arrival.Unavailable)
+        if (arrival == Arrival.Unavailable || (arrival == Arrival.Skip && segment.TouchdownResetsByWaypointIndex != null))
         {
             // Fatal session-level block (e.g. session.blocked / nav.menuBlocked) must stop cleanly instead of cascading skips.
             if (_game.BlockedReason is not null)
@@ -260,6 +342,17 @@ public sealed class DailyChestsActivity : IActivity
             _skippedChests += RemainingCheckpointsInSegment(segment, _waypointIndex);
             AdvanceSegment();
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
+        }
+
+        if (arrival == Arrival.Confirmed &&
+            segment.TouchdownResetsByWaypointIndex?.TryGetValue(_waypointIndex, out var reset) == true)
+        {
+            run.Release();
+            _touchdown = new CaveTouchdownSequence(reset, run.NowMs);
+            _touchdownContinuity = _game.Discontinuity;
+            run.Status("dailyChests.caveReset");
+            run.Log.Add("dailyChests.caveReset", $"{segment.SegmentId} wp={_waypointIndex} hold={reset.HoldMs}ms lift={reset.LiftMs}ms z={reset.PostResetAltitudeMeters:F3}m");
+            return AdvanceTouchdown(run);
         }
 
         if (arrival == Arrival.Confirmed &&
@@ -274,6 +367,7 @@ public sealed class DailyChestsActivity : IActivity
             _combatBridge?.SetHandoffActive(true);
             _handoff.Begin(checkpoint, run.Live.Pose ?? point.Position, run.NowMs);
             _mode = Mode.Handoff;
+            run.Log.Add("dailyChests.handoff", $"{checkpoint.ChestId} alt={checkpoint.ChestPosition.Z:F1}+{checkpoint.ViewpointAltitudeAboveChestMeters:F1}m");
             run.Status("dailyChests.handoff");
             return StepResult.Continue;
         }
@@ -281,6 +375,84 @@ public sealed class DailyChestsActivity : IActivity
         _continuous = arrival == Arrival.Confirmed;
         if (_continuous) _hint = run.Live.Pose;
         AdvanceWaypoint(run);
+        return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
+    }
+
+    private StepResult AdvanceTouchdown(RunContext run)
+    {
+        var (pulse, done) = _touchdown!.Advance(run.NowMs);
+        if (pulse != 0)
+        {
+            var key = pulse < 0 ? _game.Settings.Bindings["descend"] : _game.Settings.Bindings["jump"];
+            run.Send(new(InputKind.Hold, key, Math.Abs(pulse)));
+        }
+        if (done)
+        {
+            _touchdown = null;
+            _continuous = true;
+            _hint = run.Live.Pose;
+            AdvanceWaypoint(run);
+        }
+        return StepResult.Continue;
+    }
+
+    private StepResult StartEscape(PlannedChestSegment segment, Scene scene, HandoffStepResult step, RunContext run)
+    {
+        var (skipped, remaining) = BossEscapeGuard.Split(
+            RemainingUncompletedChestIds(segment, _waypointIndex), _activeCheckpoint?.ChestId);
+        string detail = $"{segment.SegmentId} wp={_waypointIndex} chest={skipped} stage={_mode}";
+        if (_mode == Mode.Traveling) run.Log.Add(BossEscapeGuard.StatusKey, detail);
+        if (skipped != null)
+        {
+            _skippedChests++;
+            run.Log.Add("dailyChests.result", $"{skipped} {step.Outcome!.Status} {step.Outcome.Reason}");
+        }
+        // Never pass a boss incident to the ledger or the normal segment-end/launch branches.
+        if (segment.Route.Points[0].Teleport is not { } anchor) return run.Unavailable("nav.unavailable");
+        _mode = Mode.Traveling;
+        _activeCheckpoint = null;
+        _handoffCaptureId = -1;
+        _handoff.Reset();
+        _combatBridge?.SetHandoffActive(true);
+        _escapeAnchor = anchor;
+        _escape = new Positioning(_game);
+        _escape.Reset(anchor, requireTeleport: true);
+        run.Update(run.Live with { Status = BossEscapeGuard.StatusKey, Target = anchor, Prediction = null,
+            GoalIndex = _completedChests + _skippedChests, Rejoin = null, WaitUntilMs = 0 });
+        _game.Key(run, scene, "map");
+
+        // The route planner can return a subset. Keep all outstanding IDs, even across multiple legs.
+        int insert = _segmentIndex + 1;
+        while (remaining.Count > 0 && _planner != null)
+        {
+            var leg = _planner.BuildRecoverySegment(_atlas.Id, _atlas, _game.NavMesh, anchor, remaining);
+            if (leg == null) break;
+            var picked = leg.CheckpointsByWaypointIndex.Values.Select(c => c.ChestId).ToHashSet(StringComparer.Ordinal);
+            if (!picked.IsSubsetOf(remaining) || remaining.RemoveAll(picked.Contains) == 0) break;
+            _segments.Insert(insert++, leg);
+        }
+        _skippedChests += remaining.Count;
+        AdvanceSegment();
+        return StepResult.Continue;
+    }
+
+    private async ValueTask<StepResult> EscapeAsync(Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        // Require an actual teleport even at the last chest or when already close to the pin.
+        var position = _escape!;
+        _combatBridge?.Clear();
+        var scene = await _game.ObserveAsync(frame, run, cancel, position: position,
+            inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+        if (frame == null || !_game.IsCurrent(frame)) return StepResult.Continue;
+        if (scene == null) _combatBridge?.TryConsume(frame, out scene);
+        if (scene == null || scene.FrameId != frame.Sequence) return StepResult.Continue;
+        var state = position.Observe(frame, scene, run, cancel);
+        if (state == LocationState.Unavailable) return run.Unavailable("nav.unavailable");
+        if (state != LocationState.Measured) return StepResult.Continue;
+        _combatBridge?.SetHandoffActive(false);
+        _escape = null;
         return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
     }
 
@@ -293,6 +465,7 @@ public sealed class DailyChestsActivity : IActivity
 
     private void AdvanceWaypoint(RunContext run)
     {
+        _travelBoss.Reset();
         _waypointIndex++;
         _targetSet = false;
         run.Update(run.Live with { GoalIndex = _completedChests + _skippedChests, Target = null, Prediction = null, Rejoin = null });
@@ -302,6 +475,8 @@ public sealed class DailyChestsActivity : IActivity
 
     private void AdvanceSegment()
     {
+        _touchdown = null;
+        _travelBoss.Reset();
         _segmentIndex++;
         _waypointIndex = 0;
         _travel = null;
@@ -312,6 +487,20 @@ public sealed class DailyChestsActivity : IActivity
 
     private static int RemainingCheckpointsInSegment(PlannedChestSegment segment, int fromWaypoint) =>
         segment.CheckpointsByWaypointIndex.Keys.Count(k => k >= fromWaypoint);
+
+    private void LogActivityWait(RunContext run, string reason)
+    {
+        long now = run.NowMs;
+        if (_handoffWaitReason != reason)
+        {
+            _handoffWaitReason = reason;
+            _handoffWaitSince = now;
+            return;
+        }
+        if (now - _handoffWaitSince < 1500 || now - _handoffWaitLogged < 1500) return;
+        _handoffWaitLogged = now;
+        run.Log.Add("dailyChests.wait", $"{_activeCheckpoint?.ChestId} stage=Activity reason={reason} wait={(now - _handoffWaitSince) / 1000.0:F1}s");
+    }
 
     private StepResult Finish(RunContext run)
     {

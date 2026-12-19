@@ -13,6 +13,8 @@ internal sealed class InputLoop : IDisposable
     private const int HotkeyId = 0x4150;
     private const int ShotKeyId = HotkeyId + 1;
     private const uint ShotKey = 0x77; // F8
+    private const int QuickCaptureKey = 0x7A; // F11
+    private const long QuickCaptureDebounceMs = 80;
     private const uint HotkeyMessage = 0x312;
     private const int MaxHoldMs = 2000;
     private readonly Lock _gate = new();
@@ -21,6 +23,7 @@ internal sealed class InputLoop : IDisposable
     private readonly Thread _thread;
     private readonly Action _emergency;
     private readonly Action? _screenshot;
+    private readonly Action? _quickCapture;
     private volatile bool _shotRegistered;
     public bool ScreenshotKeyReady => _shotRegistered;
     private readonly NativeInput _native = new();
@@ -37,7 +40,8 @@ internal sealed class InputLoop : IDisposable
     private Client _client;
     private InputSettings _channels = new();
     private int _stopKey;
-    private bool _down, _foreground;
+    private bool _down, _quickCaptureDown, _foreground;
+    private long _lastQuickCaptureMs;
     private volatile int _heldCount;
     private volatile bool _registered;
     private long _lastActionMs;
@@ -49,10 +53,11 @@ internal sealed class InputLoop : IDisposable
     public long LastActionMs => Interlocked.Read(ref _lastActionMs);
     internal static bool ShiftDown() => GetAsyncKeyState(0x10) < 0;
 
-    public InputLoop(Action onEmergency, string stopKey, Action? screenshot)
+    public InputLoop(Action onEmergency, string stopKey, Action? screenshot, Action? quickCapture = null)
     {
         _emergency = onEmergency;
         _screenshot = screenshot;
+        _quickCapture = quickCapture;
         _configuredStop = NativeInput.Key(stopKey);
         _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "APAP input" };
         _thread.Start();
@@ -201,8 +206,9 @@ internal sealed class InputLoop : IDisposable
                 }
 
                 if (next.HasValue) continue;
-                // QS_HOTKEY + MWMO_INPUTAVAILABLE. Deadlines do not depend on another frame.
-                uint delay = _heldCount > 0 ? 4u : !_registered && _stopKey != 0 ? 8u : uint.MaxValue;
+                // Poll stop & F11 quick-capture keys periodically even when RegisterHotKey succeeded, because
+                // held modifiers (e.g. Ctrl while descending or Shift/WASD/Space) suppress plain WM_HOTKEY delivery.
+                uint delay = _heldCount > 0 ? 4u : (_stopKey != 0 || _quickCapture != null) ? 16u : uint.MaxValue;
                 if (MsgWaitForMultipleObjectsEx(1, ref signal, delay, 0x80, 4) == uint.MaxValue)
                 {
                     _native.Fault();
@@ -247,12 +253,27 @@ internal sealed class InputLoop : IDisposable
     private bool StopPressed()
     {
         bool stop = false;
-        if (_stopKey != 0 && !_registered)
+        if (_stopKey != 0)
         {
-            // If another application registered the shortcut, sample only the selected stop key.
+            // Always sample the physical stop key so F10 works even while Ctrl/Shift/Space/WASD are held.
             bool previous = _down;
             _down = GetAsyncKeyState(_stopKey) < 0;
             stop = _down && !previous;
+        }
+        if (_quickCapture != null && _stopKey != QuickCaptureKey)
+        {
+            // Sample physical F11 independently of held Ctrl/Shift/Space/WASD for rapid-fire sample capture.
+            bool prevCap = _quickCaptureDown;
+            _quickCaptureDown = GetAsyncKeyState(QuickCaptureKey) < 0;
+            if (_quickCaptureDown && !prevCap && !stop)
+            {
+                long now = Now;
+                if (now - _lastQuickCaptureMs >= QuickCaptureDebounceMs)
+                {
+                    _lastQuickCaptureMs = now;
+                    _quickCapture.Invoke();
+                }
+            }
         }
         while (PeekMessageW(out var message, -1, HotkeyMessage, HotkeyMessage, 1))
         {

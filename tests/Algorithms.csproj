@@ -32,6 +32,8 @@
     <Compile Include="../src/Plugins/DailyChests/DailyChestLedger.cs" Link="DailyChests/DailyChestLedger.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestCheckpointPolicy.cs" Link="DailyChests/ChestCheckpointPolicy.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestCatalogModels.cs" Link="DailyChests/ChestCatalogModels.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestTerrainSampler.cs" Link="DailyChests/ChestTerrainSampler.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.cs" Link="DailyChests/ChestRoutePlanner.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCavePlanner.cs" Link="DailyChests/ChestCavePlanner.cs"/>
   </ItemGroup>
 </Project>

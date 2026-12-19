@@ -51,7 +51,7 @@ public sealed partial class GameSession : IDisposable
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool enableScanner = true)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
@@ -70,8 +70,9 @@ public sealed partial class GameSession : IDisposable
         if (needMap && assets.MapPath != null)
         {
             Locator = assets.OpenLocator(settings);
-            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
-                read: text, locale: settings.GameLocale);
+            if (enableScanner)
+                Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
+                    read: text, locale: settings.GameLocale);
         }
     }
 

@@ -144,6 +144,11 @@ public sealed class DailyChestLedger : IDailyChestLedger
         }
     }
 
+    public void ClearCycle(DateOnly cycleDate)
+    {
+        lock (_gate) _byCycle.Remove(cycleDate);
+    }
+
     public string ExportJson(DateOnly cycleDate)
     {
         ChestLedgerEntry[] entries;

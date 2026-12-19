@@ -17,10 +17,76 @@ internal static partial class Program
     private static void Close(double actual, double expected, string test) =>
         Check(Math.Abs(actual - expected) < 1e-7, test);
 
+    private static void OverlayPins()
+    {
+        Check(OverlayEdge.Project(20, 40, 320, 16, 24) == null && OverlayEdge.Project(0, 0, 320, 16, 24) == null, "visible pins stay in place");
+        Check(OverlayEdge.Project(0, -288, 320, 16, 24) == (0, -144), "north edge relative to player");
+        Check(OverlayEdge.Project(-288, 144, 320, 16, 24) == (-144, 72), "preserve bearing at west edge");
+        var diagonal = OverlayEdge.Project(500, 500, 320, 16, 24)!.Value;
+        Close(diagonal.X, 136 + 8 / Math.Sqrt(2), "icon inside rounded corner");
+        Close(diagonal.X, diagonal.Y, "corner preserves diagonal bearing");
+        string? Region(params string[] keys) => OverlayRegion.Read(keys, false);
+        Check(Region("mapSwitch", "mapName.sprout-valley") == "sprout-valley", "browse valley over selected city");
+        Check(Region("mapSwitch", "mapName.felis") == "felis", "browse city over selected valley");
+        Check(Region("worldTitle", "felisCard", "mapName.felis") == null, "world card is not a region title");
+        Check(Region("mapSwitch", "mapName.felis", "mapName.sprout-valley") == null, "conflicting regions suppress pins");
+        Check(Region("mapSwitch", "mapTools") == "", "missing title requires terrain verification");
+        var trail = new PatrolTrail();
+        var first = trail.Read(1, 1, 2, [new(1, 1), new(2, 2)]);
+        Check(first == trail.Read(1, 1, 2, []), "unchanged trail reuses snapshot");
+        Check(first == trail.Read(1, 1, 3, [new(2, 2, true)]), "stationary pulse keeps the same rendered path");
+        Check(trail.Read(1, 1, 4, [new(2, 2), new(2, 2, true), new(3, 3)]).Length == 3 && first.Length == 2,
+            "rolling samples append without duplicating pulse or mutating published trail");
+        Check(trail.Read(1, 1, 9, [new(4, 4)]).Length == 1, "missing history breaks trail");
+        Check(trail.Read(1, 2, 1, [new(5, 5)]).Single().X == 5, "next patrol round clears trail");
+        Check(trail.Read(2, 2, 1, [new(6, 6)]).Single().X == 6, "next run clears trail");
+        Discovery Pin(long id, string kind, string? review = null) => new(id, DateTimeOffset.UnixEpoch,
+            kind, new(250, 400), "felis", "mini", "", review);
+        var found = new DiscoverySnapshot([
+            Pin(1, "discovery.egg"), Pin(2, "discovery.special"), Pin(3, "discovery.egg", "caught"),
+            Pin(4, "discovery.special", "falsePositive"), Pin(5, "discovery.special") with { Detail = "encounter|unknown" },
+            Pin(6, "discovery.egg") with { MapId = "sprout-valley" }, Pin(7, "discovery.egg") with { Position = new(-1, 25) }
+        ], new Dictionary<long, DiscoveryMeasurement>());
+        var atlas = new AtlasInfo("felis");
+        var day = DiscoverySnapshot.ScanDay(DateTimeOffset.UnixEpoch);
+        Check(found.OverlayPins(atlas, true, true, day).Select(d => d.Id).SequenceEqual([1L, 2L]), "overlay filters reviews and locations");
+        Check(found.OverlayPins(atlas, true, false, day).Single().Id == 1, "only eggs");
+        Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
+        Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
+        Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
+        var node = new WikiPoint("test", "felis", "kibo", "ABC", 3541.572, 6129.9524);
+        var pos = node.Position(atlas);
+        Check(Math.Abs(pos.X / atlas.MetersPerPixel - 3541.57) < .01 && Math.Abs(pos.Y / atlas.MetersPerPixel - 2062.05) < .01, "wiki to atlas orientation");
+        var wiki = new WikiMap("1", default, [node, node with { Id = "2", Layer = "chest" }, node with { Map = "sprout-valley" }]);
+        Check(wiki.Select(atlas, ["kibo"], null, [], true).Single() == node, "all species on active atlas");
+        Check(!wiki.Select(atlas, ["kibo"], null, ["test"], true).Any(), "hide completed wiki point");
+        Check(wiki.Select(atlas, ["kibo", "chest"], [], ["2"], false).Single().Id == "2", "empty slots keep non-species layers");
+        var mixed = wiki with { Points = [node, node with { Id = "group", Name = "小浮蝶、幻蝶", Pets = ["1", "2"] }, node with { Id = "single", Name = "浮蝶" }] };
+        var slots = WikiMap.Slots([" ABC ", "", "abc", "浮蝶"]);
+        Check(slots.Length == 8 && slots[2] == "" && slots[3] == "浮蝶", "dedup keeps slot numbers");
+        Check(mixed.Select(atlas, ["kibo"], slots, [], true).Select(p => p.Id).SequenceEqual(["test", "single"]), "union without partial matches");
+        Check(mixed.Select(atlas, ["kibo"], ["幻蝶", "小浮蝶"], [], true).Single().Id == "group", "shared spawn once");
+        Check(mixed.Select(atlas, ["kibo"], ["幻蝶"], [], true).Single().Pets is ["2"], "only selected portrait on shared spawn");
+        Check(mixed.SpeciesNames().Length == 4 && WikiMap.Suggestions(["小浮蝶", "浮云", "浮", "浮蝶"], "浮", ["浮云"]).SequenceEqual(["浮", "浮蝶", "小浮蝶"]), "exact prefix substring and exclude taken");
+        var rows = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("""
+            [{"id":"a","category":"capturable_kibo","displayName":"A","map":{"lng":5,"lat":1}},
+             {"id":"a:path:0","category":"kibo_spawn","displayName":"A","map":{"lng":4,"lat":1},
+              "capture":{"entries":[{"petId":"500313"},{"petId":500313},{"petId":"../bad"},{"petId":"500123"}]}},
+             {"id":"b","category":"egg","displayName":"story","map":{"lng":4,"lat":1}},
+             {"id":"c","category":"chest","displayName":"invalid","map":{"lng":-1,"lat":1}}]
+            """);
+        var spawn = WikiDownload.Parse("felis", rows, default, default, default).Single();
+        Check(spawn.Id == "felis/a:path:0", "exclude parent, story eggs and invalid coordinates");
+        Check(spawn.Pets!.SequenceEqual(["500313", "500123"]), "unique valid portrait IDs in source order");
+        Check(WikiMap.Icon("daily_chest") == "chest" && WikiMap.Icon("fixed_egg") == WikiMap.Icon("refresh_egg") &&
+            WikiMap.Icon("kibo_puzzle") == "kibo-puzzle", "shared and hyphenated wiki markers");
+    }
+
     public static void Main()
     {
         DailyChestsLogic();
         ChestPerceptionAndFlightChecks();
+        OverlayPins();
         CpuScheduling();
         InteractionMatching();
         ConvertRoutes();

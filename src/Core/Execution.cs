@@ -158,12 +158,12 @@ public sealed class RunContext
     }
 
     private WorldPoint? _last;
-    internal TrackPoint[] Track(out long count)
+    internal TrackPoint[] Track(out long count, long knownCount)
     {
         lock (_gate)
         {
             count = _measuredCount;
-            return _track.ToArray();
+            return count == knownCount ? [] : _track.ToArray();
         }
     }
 }
@@ -209,11 +209,17 @@ public sealed partial class Engine : IAsyncDisposable
         lock (_gate) return !string.IsNullOrEmpty(id) && Active && _jobs.Skip(_flow == null ? _index : 0).Any(j => j.RouteId == id);
     }
 
-    public RunView View()
+    private Job? CurrentJob => _flow is { Phase.Length: > 0 } or { Step.Length: 0 } ? null : _jobs.ElementAtOrDefault(_index);
+    public string? ActivePlugin { get { lock (_gate) return Active ? CurrentJob?.Plugin : null; } }
+
+    public RunView View() => View(true, true);
+
+    // Polling consumers can skip the pending queue and unchanged measurement history.
+    public RunView View(bool includeQueue, bool includeTrack, long knownCount = -1, long knownRun = -1)
     {
         lock (_gate)
         {
-            var job = _flow is { Phase.Length: > 0 } or { Step.Length: 0 } ? null : _jobs.ElementAtOrDefault(_index);
+            var job = CurrentJob;
             var live = job == null && _flow != null ? new ProgressView(_flow.Phase == "" ? "task.starting" : _flow.Phase) :
                 _run?.Live ?? new();
             if (_state != RunState.Running)
@@ -232,8 +238,8 @@ public sealed partial class Engine : IAsyncDisposable
             long count = 0;
             return new(_run?.Id ?? 0, _state, job?.Plugin ?? (_flow == null ? "" : "wait"), job?.RouteId ?? "",
                 job == null ? "" : _label, job == null ? 0 : _count,
-                _round, job?.Rounds ?? 0, Active && _flow == null ? _jobs[(_index + 1)..] : [],
-                live, job == null ? [] : _run?.Track(out count) ?? [], count, _flow);
+                _round, job?.Rounds ?? 0, includeQueue && Active && _flow == null ? _jobs[(_index + 1)..] : [],
+                live, job == null || !includeTrack ? [] : _run?.Track(out count, _run.Id == knownRun ? knownCount : -1) ?? [], count, _flow);
         }
     }
 

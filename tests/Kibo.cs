@@ -15,6 +15,13 @@ internal static partial class Program
 
         var a = Sample(1, 100, 208);
         var b = Sample(2, 103);
+        var reset = new DateTimeOffset(2026, 12, 16, 4, 0, 0, TimeSpan.FromHours(8));
+        var beforeReset = reset.AddTicks(-1);
+        Check(Ids(a, b with { Item = b.Item with { Time = beforeReset } }).Length == 1, "midnight keeps the same scan day");
+        var refreshed = KiboResources.Group([a with { Item = a.Item with { Time = beforeReset, Review = "caught" } },
+            b with { Item = b.Item with { Time = reset } }]);
+        Check(refreshed.Rows.Count == 2 && refreshed.OverlayPins(new("felis"), true, true,
+            DiscoverySnapshot.ScanDay(reset)).Single().Id == 2, "04:00 rescan survives previous collection");
         var farm = b with { Item = b.Item with { Plugin = "farm" } };
         Check(Ids(a, farm).Length == 2, "farm evidence must survive a nearby patrol fix");
         var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };

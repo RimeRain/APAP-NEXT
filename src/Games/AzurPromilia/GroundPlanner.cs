@@ -26,6 +26,7 @@ public sealed class GroundPlanner
             for (int i = 0; i < polygon.Length; i++) walls.Add((polygon[i], polygon[(i + 1) % polygon.Length]));
         foreach (var line in _flight ? [] : route.Roads ?? [])
             for (int i = 1; i < line.Length; i++) roads.Add((line[i - 1], line[i]));
+        _navMesh?.AddGroundLines(atlas, walls, roads);
         if (walls.Count > 0) _walls = new(walls.ToArray());
         if (roads.Count > 0) _roads = new(roads.ToArray());
     }
@@ -85,6 +86,9 @@ public sealed class GroundPlanner
 
     private bool OnRoad(WorldPoint p, double radius) => _roads?.Touches(p, p, radius) == true;
 
+    private bool CanStand(WorldPoint p) =>
+        _navMesh == null || _navMesh.IsWalkable(_atlas, p) || _navMesh.HasOutsideLines(_atlas, p);
+
     // A balanced bounding volume hierarchy shared by hard intersections and road proximity queries.
     // Long segments belong to one leaf even when they cross the entire atlas.
     private sealed class Segments
@@ -142,37 +146,40 @@ public sealed class GroundPlanner
 
         var planStart = start;
         var planGoal = goal;
+        bool NoBarrier(WorldPoint p, WorldPoint q) =>
+            !(obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) && _walls?.Touches(p, q) != true;
+        bool CanSnap(WorldPoint p, WorldPoint q) => _atlas.Contains(q) && NoBarrier(p, q);
+        bool allowOutside = _navMesh != null &&
+            (_navMesh.HasOutsideLines(_atlas, start) || _navMesh.HasOutsideLines(_atlas, goal));
         if (_navMesh != null)
         {
-            if (!_navMesh.IsWalkable(_atlas, planStart))
+            if (!CanStand(planStart))
             {
-                if (_navMesh.SnapWalkable(_atlas, planStart, 10) is not { } snappedStart) return [];
+                if (_navMesh.SnapWalkable(_atlas, planStart, 10, CanSnap) is not { } snappedStart) return [];
                 planStart = snappedStart;
             }
-            if (!_navMesh.IsWalkable(_atlas, planGoal))
+            if (!CanStand(planGoal))
             {
-                if (_navMesh.SnapWalkable(_atlas, planGoal, 10) is not { } snappedGoal) return [];
+                if (_navMesh.SnapWalkable(_atlas, planGoal, 10, CanSnap) is not { } snappedGoal) return [];
                 planGoal = snappedGoal;
             }
         }
 
-        bool Traversable(WorldPoint p, WorldPoint q)
-        {
-            if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
-            if (_walls?.Touches(p, q) == true) return false;
-            return _navMesh == null || _navMesh.SegmentWalkable(_atlas, p, q);
-        }
+        bool Traversable(WorldPoint p, WorldPoint q, bool shortcut = false) =>
+            NoBarrier(p, q) && (_navMesh == null || _navMesh.CheckSegment(_atlas, p, q, shortcut, allowOutside));
 
-        bool LineClear(WorldPoint p, WorldPoint q)
+        WorldPoint[] WithEndpoints(List<WorldPoint> path)
         {
-            if (obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) return false;
-            if (_walls?.Touches(p, q) == true) return false;
-            return _navMesh == null || _navMesh.SegmentLineOfSight(_atlas, p, q);
+            // Replacing a snapped endpoint after simplification can cut straight through a wall.
+            if (planStart != start) path.Insert(0, start);
+            if (planGoal != goal) path.Add(goal);
+            return [.. path];
         }
 
         bool hasRoads = _roads != null || _navMesh != null;
         double distance = planStart.DistanceTo(planGoal);
-        if ((!hasRoads || distance < 5) && LineClear(planStart, planGoal)) return [start, goal];
+        if ((!hasRoads || distance < 5) && Traversable(planStart, planGoal, true))
+            return WithEndpoints([planStart, planGoal]);
 
         double width = _atlas.Width * _atlas.MetersPerPixel;
         double height = _atlas.Height * _atlas.MetersPerPixel;
@@ -185,7 +192,8 @@ public sealed class GroundPlanner
             double top = Math.Max(0, Math.Min(planStart.Y, planGoal.Y) - size);
             double right = Math.Min(width, Math.Max(planStart.X, planGoal.X) + size);
             double bottom = Math.Min(height, Math.Max(planStart.Y, planGoal.Y) + size);
-            double cell = Math.Max(_navMesh?.CellMeters ?? 1, Math.Max(right - left, bottom - top) / 550);
+            double baseCell = _navMesh == null ? 1 : _navMesh.CellMeters * _navMesh.Scale * _atlas.MetersPerPixel;
+            double cell = Math.Max(baseCell, Math.Max(right - left, bottom - top) / 550);
             int cols = (int)Math.Ceiling((right - left) / cell);
             int rows = (int)Math.Ceiling((bottom - top) / cell);
 
@@ -194,7 +202,7 @@ public sealed class GroundPlanner
             int first = Index(planStart), last = Index(planGoal);
             WorldPoint Center(int index) => index == first ? planStart : index == last ? planGoal :
                 new(left + (index % cols + .5) * cell, top + (index / cols + .5) * cell);
-            if (first == last) return Traversable(planStart, planGoal) ? [start, goal] : [];
+            if (first == last) return Traversable(planStart, planGoal) ? WithEndpoints([planStart, planGoal]) : [];
 
             var open = new PriorityQueue<int, double>();
             var came = new int[rows * cols];
@@ -230,7 +238,7 @@ public sealed class GroundPlanner
                         for (int c = b + 1; c < points.Count; c++)
                         {
                             bool cRoad = OnRoad(points[c], cell * 1.3) || (_navMesh?.IsRoad(_atlas, points[c]) == true);
-                            if (cRoad != useRoad || !LineClear(points[a], points[c])) break;
+                            if (cRoad != useRoad || !Traversable(points[a], points[c], true)) break;
                             if (useRoad && Geometry.Distance(points[b], points[a], points[c]) > cell) break;
                             var mid = Geometry.Lerp(points[a], points[c], .5);
                             if (useRoad && !OnRoad(mid, cell * 1.3) && _navMesh?.IsRoad(_atlas, mid) != true) break;
@@ -239,9 +247,7 @@ public sealed class GroundPlanner
                         simplified.Add(points[b]);
                         a = b;
                     }
-                    simplified[0] = start;
-                    simplified[^1] = goal;
-                    return [.. simplified];
+                    return WithEndpoints(simplified);
                 }
 
                 int x = index % cols, y = index / cols;
@@ -256,7 +262,8 @@ public sealed class GroundPlanner
                     if (!_atlas.Contains(q) || !Traversable(p, q)) continue;
                     if (weight[next] == 0)
                     {
-                        double w = _navMesh != null ? _navMesh.StepCostMultiplier(_atlas, q) : 1;
+                        double w = _navMesh == null || allowOutside && _navMesh.HasOutsideLines(_atlas, q)
+                            ? 1 : _navMesh.StepCostMultiplier(_atlas, q);
                         if (OnRoad(q, cell * 1.3)) w = Math.Min(w, roadWeight);
                         weight[next] = w;
                     }

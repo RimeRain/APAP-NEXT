@@ -73,6 +73,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         return asset == null ? null : _tiles.RenderOverview(asset.Value.Path, asset.Value.Atlas);
     }
     private volatile Dictionary<string, string> _runMaps = [];
+    private volatile Dictionary<string, Route> _patrolRoutes = [];
     public string Root => _root;
 
     public string? IconPath(string name)
@@ -145,6 +146,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
         StartQuickCaptureWriter();
+        LoadOverlay();
     }
 
     private void Emergency()
@@ -204,7 +206,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (!_deviceBound || _engine.Active) return;
         _exploration = null;
-        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        BindIdle();
         _deviceBound = false;
     }
 
@@ -229,6 +231,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
             HatchVisit = hatchVisit,
+            OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
+            Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
             RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName,
@@ -266,7 +270,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (preview && !_closed && _settings.ShowPreview && !_engine.Active)
             {
-                _device.Configure(_settings.Device, previewOnly: true);
+                _device.Configure(_settings.Device, previewOnly: !_overlayOptions.Enabled);
                 _deviceBound = true;
                 _exploration = null;
             }
@@ -510,6 +514,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
+            _patrolRoutes = routes;
             var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
                 && routes.TryGetValue(job.RouteId, out var route)
                 ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options)) }
@@ -544,7 +549,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _settings = next;
         _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
         if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
-        _device.Configure(new DeviceOptions(StopKey: next.Device.StopKey));
+        BindIdle();
         _log.Add("settings.saved");
         return next;
     }
@@ -559,6 +564,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             _intent++;
             _engine.Stop();
         }
+        _overlayStop.Cancel();
+        await _overlayTask.ConfigureAwait(false);
+        _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally
         {

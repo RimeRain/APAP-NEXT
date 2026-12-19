@@ -36,8 +36,8 @@ internal static partial class Program
 
         byte[] apnv = BuildSyntheticApnv(100, gw, cell, xmin, zmin, 0f, 0.1f, 0f, 0.1f, tags, gq, oq, [tree]);
         byte[] apgr = BuildSyntheticApgr(100, gw, cell, xmin, zmin,
-            roadPts: [(-20f, -20f, 10f), (20f, -20f, 10f)], // row=15, col=15..25 -> mx=-20..20, my=-20
-            gatePts: [(-30f, -30f), (-30f, -10f)]);         // air wall along col=12.5 -> col=13
+            roadPts: [(-10f, 10f, -10f), (10f, 10f, -10f)], // row=15, col=15..25
+            gatePts: [(-14f, -14f), (-14f, -4f)]);          // air wall along col=13
 
         var mesh = NavMeshPack.Parse("sprout-valley", apnv, scale, 0, 0, apgr);
         Check(mesh.SceneId == 100 && mesh.GridWidth == gw && mesh.TreeCount == 1 && mesh.HasGraphOverlay, "navmesh metadata decoded");
@@ -87,6 +87,7 @@ internal static partial class Program
         Check(fenced.Find(start, goal).Length == 0 && fenced.Find(start, wall).Length == 0,
             "flight still respects explicit exclusion zones");
         Check(flight.Find(start, new(-1, -1)).Length == 0, "flight cannot leave the atlas");
+        FelisNavigation();
 
         // Corrupt header rejected cleanly.
         bool rejected = false;
@@ -95,6 +96,60 @@ internal static partial class Program
         Check(rejected, "corrupt APNV rejected");
         Check(NavMeshPack.TryLoadForMap(Path.Combine(Path.GetTempPath(), "apap-nonexistent-" + Guid.NewGuid().ToString("N")), "felis") == null,
             "missing local mesh returns null");
+    }
+
+    private static void FelisNavigation()
+    {
+        var atlas = new AtlasInfo("felis", "1", 8192, 8192, .256348, HasImage: true);
+        WorldPoint At(double x, double z) =>
+            new((4096 + (x - 600) * 3.2768) * .256348, (4096 - (z - 600) * 3.2768) * .256348);
+        byte[] tags = new byte[1600];
+        tags[20 * 40 + 36] = 255;
+        var terrain = BuildSyntheticApnv(101, 40, 2, 560, 560, 0, .1f, 0, .1f, tags,
+            Enumerable.Repeat((ushort)2467, 1600).ToArray(), new ushort[1600], []);
+        var graph = BuildSyntheticApgr(101, 40, 2, 560, 560,
+            [(580, 246, 610), (620, 249, 610)], [(604, 590), (604, 650), (660, 650)],
+            [(578, 231, 588, 2, 0)]);
+        var mesh = NavMeshPack.Parse("felis", terrain, graph);
+        Check(mesh.IsRoad(atlas, At(584, 610)) && !mesh.IsRoad(atlas, At(584, 590)),
+            "Felis roads use scene XZ, north up and nonzero origin");
+        Check(mesh.StepCostMultiplier(atlas, At(578, 588)) > 2, "micro obstacles ignore elevation for horizontal placement");
+        Check(!mesh.IsWalkable(atlas, At(604, 620)) && !mesh.IsWalkable(atlas, At(604, 638)),
+            "an air wall leaving the mesh blocks cells up to its edge");
+        mesh.ReadRoads("[{\"pts\":[[20,35,245],[45,48,248]]}]"u8.ToArray());
+        List<(WorldPoint A, WorldPoint B)> walls = [], roads = [];
+        mesh.AddGroundLines(atlas, walls, roads);
+        Check(walls.Count == 2 && walls[0].A == At(604, 590) && walls[1].B == At(660, 650),
+            "continuous walls retain off-grid ends");
+        Check(roads.Count == 1 && roads[0].A == new WorldPoint(4116 * .256348, 4061 * .256348),
+            "sketched roads use centre-relative pixels without applying the scene transform twice");
+
+        var start = At(596, 598);
+        var goal = At(614, 598);
+        var route = new Route("g", "g", atlas.Id, atlas.Version, 1, [new(start.X, start.Y), new(goal.X, goal.Y)]);
+        var planner = new GroundPlanner(atlas, route, mesh);
+        bool ClearPath(WorldPoint[] path) => path.Length >= 3 && path.Zip(path.Skip(1), planner.Clear).All(ok => ok);
+        Check(!planner.Clear(start, goal) && ClearPath(planner.Find(start, goal)), "Felis ground detours around walls");
+        Check(ClearPath(planner.Find(At(604.5, 598), start)), "near-wall snapping stays on the original side");
+        Check(planner.Find(At(604, 598), start).Length == 0, "snapping cannot bypass a wall at the endpoint");
+        Check(!planner.Clear(At(654, 645), At(654, 656)) && ClearPath(planner.Find(At(654, 645), At(654, 656))),
+            "ground detours around off-grid wall sections");
+        Check(!mesh.CheckSegment(atlas, At(624, 600), At(644, 600), true, true) &&
+            !mesh.CheckSegment(atlas, At(644, 600), At(624, 600), false, true),
+            "mixed segments still check the covered terrain in either direction");
+        Check(new GroundPlanner(atlas, route with { Flight = true }, mesh).Find(start, goal).SequenceEqual([start, goal]),
+            "Felis air travel ignores ground-only walls and roads");
+        var across = NavMeshPack.Parse("felis", terrain, BuildSyntheticApgr(101, 40, 2, 560, 560,
+            [], [(604, 550), (604, 650)]));
+        Check(!across.IsWalkable(atlas, At(604, 600)) && new GroundPlanner(atlas, route, across).Find(start, goal).Length == 0,
+            "walls spanning the mesh cannot be bypassed via unexplored terrain");
+        bool Reject(string id)
+        {
+            try { _ = NavMeshPack.Parse(id, terrain, BuildSyntheticApgr(100, 40, 2, 560, 560, [], [])); }
+            catch (DataError ex) when (ex.Key == "nav.meshInvalid") { return true; }
+            return false;
+        }
+        Check(Reject("sprout-valley") && Reject("felis"), "mesh and overlay scene IDs must both match the atlas");
     }
 
     private static byte[] BuildSyntheticApnv(
@@ -152,7 +207,8 @@ internal static partial class Program
 
     private static byte[] BuildSyntheticApgr(
         uint sceneId, int gw, float cell, float xmin, float zmin,
-        (float Mx, float My, float Y)[] roadPts, (float Mx, float My)[] gatePts)
+        (float X, float Elevation, float Z)[] roadPts, (float X, float Z)[] gatePts,
+        (float X, float Elevation, float Z, float Radius, float Kind)[]? obstacles = null)
     {
         using var raw = new MemoryStream();
         using (var w = new BinaryWriter(raw, System.Text.Encoding.UTF8, leaveOpen: true))
@@ -165,12 +221,16 @@ internal static partial class Program
             w.Write(1u); // n_roads
             w.Write((byte)0);
             w.Write((ushort)roadPts.Length);
-            foreach (var (mx, my, y) in roadPts) { w.Write(mx); w.Write(my); w.Write(y); }
-            w.Write(0u); // n_obs
+            foreach (var (x, elevation, z) in roadPts) { w.Write(x); w.Write(elevation); w.Write(z); }
+            w.Write((uint)(obstacles?.Length ?? 0));
+            foreach (var (x, elevation, z, radius, kind) in obstacles ?? [])
+            {
+                w.Write(x); w.Write(elevation); w.Write(z); w.Write(radius); w.Write(kind);
+            }
             w.Write(1u); // n_gates
             w.Write((byte)0);
             w.Write((ushort)gatePts.Length);
-            foreach (var (mx, my) in gatePts) { w.Write(mx); w.Write(my); }
+            foreach (var (x, z) in gatePts) { w.Write(x); w.Write(z); }
         }
         byte[] comp;
         using (var ms = new MemoryStream())

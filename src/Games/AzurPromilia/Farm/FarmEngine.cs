@@ -301,6 +301,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         _advancingBeforeLoss = false;
         _lastFixAt = 0;
+        ResetSteering();
         _script.Clear();
         _keys.Forget();
         _vision.ResetConfirm();
@@ -489,7 +490,8 @@ public sealed partial class FarmEngine : IDisposable
         // compared with the rotation the compass shows for them, once the camera has had time to follow.
         if (_turnDx != 0 && now - _turnLastAt >= 200)
         {
-            if (fused is { } turned && _calibration.Observe(_turnDx, Geometry.Turn(_turnFrom, turned)) &&
+            if (!glitch && _yaw is { } turned && now - _turnLastAt <= 600 &&
+                _calibration.Observe(_turnDx, Geometry.Turn(_turnFrom, turned)) &&
                 Math.Abs(_calibration.PixelsPerDegree - _loggedPpd) >= 0.5)
                 run.Log.Add("farmShiny.yawCalibrated", (_loggedPpd = _calibration.PixelsPerDegree).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
             _turnDx = 0;
@@ -497,17 +499,24 @@ public sealed partial class FarmEngine : IDisposable
         _appliedDx = 0;
         if (fused is { } smooth)
         {
-            var command = _steering.Compute(_steerHere, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
+            var command = _airborne
+                ? _steering.Fly(_steerHere, target, smooth, glitch ? null : _yaw, now, _calibration.PixelsPerDegree)
+                : _steering.Compute(_steerHere, target, _smoother.Update(smooth), dt, _calibration.PixelsPerDegree);
             yawError = command.YawErrorDeg;
             if (command.MouseDx != 0)
             {
                 _appliedDx = Math.Clamp(command.MouseDx, -420, 420);
                 run.Send(new(InputKind.Turn, Value: _appliedDx));
+                if (glitch || _yaw is null || (_turnDx != 0 && Math.Sign(_turnDx) != Math.Sign(_appliedDx)))
+                    _turnDx = 0;
+                else
+                {
+                    if (_turnDx == 0) _turnFrom = _yaw.Value;
+                    _turnDx += _appliedDx;
+                    _turnLastAt = now;
+                }
             }
             holdingForward = command.Forward;
-            if (_turnDx == 0 && fused is { } start) _turnFrom = start;
-            _turnDx += _appliedDx;
-            _turnLastAt = now;
         }
         _keys.Move(run, holdingForward, !_airborne && !_landed && _settings.AlwaysSprint);
         bool climbing = _airborne && holdingForward && _cruiseClimbMs > 0;
@@ -636,6 +645,7 @@ public sealed partial class FarmEngine : IDisposable
     private void ResetSteering()
     {
         _steering.Reset();
+        _turnDx = 0;
         _smoother.Reset();
         _glitchStreak = 0;
         _cameraLockStreak = 0;

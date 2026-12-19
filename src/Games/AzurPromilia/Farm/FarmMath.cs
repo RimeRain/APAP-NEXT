@@ -78,11 +78,37 @@ public sealed record SteeringCommand(int MouseDx, double BearingDeg, double YawE
 /// <summary>PD camera steering: a turn is only sent outside the deadband; forward needs the target inside the gate.</summary>
 public sealed class FarmSteering(FarmSettings settings)
 {
+    private long? _lastFlightTurn;
+
+    // Flight responds with a delay. Let one correction settle before issuing another.
+    public SteeringCommand Fly(WorldPoint position, WorldPoint target, double yaw, double? camera,
+        long now, double pixelsPerDegree)
+    {
+        double bearing = Geometry.Bearing(position, target);
+        double error = Geometry.Turn(yaw, bearing);
+        double correction = error;
+        if (camera is { } raw)
+        {
+            double remaining = Geometry.Turn(raw, bearing);
+            if (Math.Sign(remaining) != Math.Sign(error)) correction = Math.Abs(remaining - error) > 180 ? remaining : 0;
+            else if (Math.Abs(remaining) < Math.Abs(error)) correction = remaining;
+        }
+        int dx = 0;
+        if (Math.Abs(correction) >= settings.SteeringDeadbandDeg + 1 &&
+            (_lastFlightTurn is not { } last || now - last >= 200))
+        {
+            dx = (int)Math.Round(Math.Clamp(0.45 * correction, -24, 24) * pixelsPerDegree);
+            if (dx != 0) _lastFlightTurn = now;
+        }
+        return new(dx, bearing, error, Math.Abs(error) <= settings.ForwardGateDeg);
+    }
+
     private double _previousErrorDeg;
     private bool _hasPrevious;
 
     public void Reset()
     {
+        _lastFlightTurn = null;
         _previousErrorDeg = 0;
         _hasPrevious = false;
     }

@@ -22,10 +22,10 @@ public sealed partial class FarmEngine
         {
             case MountPhase.Check:
                 if (_flying) return Mounted(run, now);
-                ShortPress(run, now);
+                TripleJump(run, now);
                 return FarmStep.Running;
             case MountPhase.Verify:
-                // A short press calls the last mount. It has a second to show the flight keys.
+                // Allow the flight HUD to appear after the third jump.
                 if (_flying) return Settled();
                 if (now - _mountAt < 1050) return FarmStep.Running;
                 var afterTap = Wheel();
@@ -33,15 +33,16 @@ public sealed partial class FarmEngine
                 return NoMount(run, now);
             case MountPhase.AfterEscape:
                 _mountAttempt++;
-                ShortPress(run, now);
+                if (_flying) return Mounted(run, now);
+                TripleJump(run, now);
                 return FarmStep.Running;
             case MountPhase.Confirm:
                 if (_flying) return Mounted(run, now);
                 if (now - _mountAt < 750) return FarmStep.Running;
                 if (!_fromLong) return NoMount(run, now);
-                // A slot was chosen and nothing took off: try the short presses once more.
+                // A slot was chosen and nothing took off: repeat the jump sequence.
                 (_fromLong, _mountAttempt) = (false, 1);
-                ShortPress(run, now);
+                TripleJump(run, now);
                 return FarmStep.Running;
             case MountPhase.LongHold:
                 _probes = 0;
@@ -67,11 +68,12 @@ public sealed partial class FarmEngine
         }
     }
 
-    private void ShortPress(RunContext run, long now)
+    private void TripleJump(RunContext run, long now)
     {
-        run.Send(Tap("mount", 55));
-        _script.Wait(350);
-        _mountAt = now + 405;
+        const int gap = 180;
+        for (int i = 0; i < 3; i++) _script.Add(Tap("jump", 55), i < 2 ? gap : 350);
+        _script.Tick(now, run);
+        _mountAt = now + 2 * gap + 350;
         _mountPhase = MountPhase.Verify;
     }
 

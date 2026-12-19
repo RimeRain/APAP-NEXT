@@ -67,6 +67,17 @@ internal static partial class Program
         steering.Compute(new(0, 0), new(100, 0), 70, 0.055, 12.5);
         Check(steering.Compute(new(0, 0), new(100, 0), 80, 0.055, 12.5).MouseDx < 0, "a shrinking error brakes the turn");
 
+        SteeringCommand Fly(double yaw, double camera, long now) =>
+            steering.Fly(new(0, 0), new(100, 0), yaw, camera, now, 12.5);
+        Check(Fly(70, 70, 0).MouseDx > 0 && Fly(80, 80, 55).MouseDx == 0,
+            "flight waits for camera response instead of braking in reverse");
+        Check(Fly(80, 80, 200).MouseDx is > 0 and < 100, "flight shrinks the next correction");
+        Check(Fly(80, 92, 400).MouseDx == 0 && Fly(80, 88, 420).MouseDx == 0,
+            "lagging motion cannot turn past a camera already on target");
+        Check(Fly(100, 101, 450).MouseDx < 0, "flight can turn left after a confirmed crossing");
+        steering.Reset();
+        Check(Fly(271, 269, 460).MouseDx != 0, "opposite headings straddling 180 still turn");
+
         var smoother = new AngleSmoother();
         Close(smoother.Update(350), 350, "first sample passes through");
         Check(smoother.Update(10) is > 358 and < 360, "smoothing averages across north");

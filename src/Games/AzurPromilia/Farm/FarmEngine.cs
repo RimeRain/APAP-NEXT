@@ -226,6 +226,8 @@ public sealed partial class FarmEngine : IDisposable
             if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
         if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
+        if (_mode == Mode.Travel && scene.Flying && _landingScan == null)
+            _game.Hud.Observe(frame, scene, run, token, _keys.Forward && !_keys.Climb);
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null);
         if (watch)
         {

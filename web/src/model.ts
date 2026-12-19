@@ -1,4 +1,12 @@
 export type Point = { x: number; y: number; z?: number | null }
+/** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
+export type SpatialFix = Readonly<{
+  mapId: string; capturedMs: number; position: Readonly<Pick<Point, 'x' | 'y'>>
+  headingDeg?: number | null; cameraDeg?: number | null; mounted: boolean; flying: boolean
+  horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
+  panelSpeed?: number | null; panelCapturedMs?: number | null
+  groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
+}>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
 export type Waypoint = Point & {
@@ -181,6 +189,7 @@ export type Snapshot = {
     inputErrors: number
     heldCount: number
   }
+  spatial?: SpatialFix | null
   pose?: Point | null
   poseMs: number
   mounted: boolean

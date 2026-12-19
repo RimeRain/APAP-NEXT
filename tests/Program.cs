@@ -98,6 +98,8 @@ internal static partial class Program
 
     public static void Main()
     {
+        MotionChecks();
+        TerrainChecks();
         OverlayPins();
         CpuScheduling();
         InteractionMatching();

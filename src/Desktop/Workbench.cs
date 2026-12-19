@@ -248,7 +248,10 @@ internal sealed partial class Workbench : IAsyncDisposable
             RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "explore" ? _text(state.RouteName) : state.RouteName,
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
-            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
+            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
+            Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
+                live.Spatial is { } fix && Environment.TickCount64 - fix.CapturedMs is >= 0 and <= 1000 ? fix : null,
+            live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
@@ -394,7 +397,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _engine.RefreshControls();
                 return;
             }
-            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode, GameDevice.ShiftDown);
             _exploration = activity;
             _device.Configure(settings.Device);
             _deviceBound = true;

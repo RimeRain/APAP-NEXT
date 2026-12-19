@@ -3,10 +3,24 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>Single in-flight crop. Only the control loop may commit a completed reading.</summary>
-internal sealed class FlightHud(ReadText read, string locale, FlightSpeed speed, Func<bool>? sprint)
+public sealed class FlightHud(ReadText read, string locale, FlightSpeed? speed, Func<bool>? sprint)
 {
     private long _blockedUntil, _next, _foodAt, _at, _capture;
     private Task<int>? _pending;
+    private (int Speed, long At)? _panel;
+    private long _discardThrough = -1;
+
+    public void ClearPanel()
+    {
+        _panel = null;
+        _discardThrough = _at;
+    }
+
+    public (int Speed, long At)? Panel(long now, bool flying)
+    {
+        if (!flying) ClearPanel();
+        return _panel is { } p && now - p.At is >= 0 and <= 3500 && p.At >= _blockedUntil ? p : null;
+    }
 
     public void Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool cruising)
     {
@@ -20,13 +34,17 @@ internal sealed class FlightHud(ReadText read, string locale, FlightSpeed speed,
         int X(int x) => area.Center.X + (int)Math.Round((x - 960) * scale);
         int Y(int y) => area.Y + (int)Math.Round(y * scale);
         double food = Food(frame, X(1118), Y(836));
-        speed.Food(food);
+        speed?.Food(food);
         if (_pending is { IsCompleted: true } result)
         {
             _pending = null;
             if (result.IsCompletedSuccessfully && _capture == frame.CaptureId && _at >= _blockedUntil && now - _at < 2500 &&
-                result.Result is > 0 and var panel && speed.Observe(_at, panel, DateTimeOffset.UtcNow))
-                run.Log.Add("nav.flightSpeed", $"panel={panel} base={speed.Estimate?.Base} stacking={speed.Estimate?.Stacking}");
+                result.Result is > 0 and var panel)
+            {
+                if (_at > _discardThrough) _panel = (panel, _at);
+                if (speed != null && speed.Observe(_at, panel, DateTimeOffset.UtcNow))
+                    run.Log.Add("nav.flightSpeed", $"panel={panel} base={speed.Estimate?.Base} stacking={speed.Estimate?.Stacking}");
+            }
         }
         if (!cruising || food != 1 || _pending != null || now < _next || frame.Retain() is not { } copy) return;
         _at = now;

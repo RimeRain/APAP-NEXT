@@ -32,6 +32,7 @@ public sealed partial class GameSession : IDisposable
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
     internal FlightSpeed Speed { get; }
+    public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
     public string TargetMap { get; }
     private readonly KiboSite[] _teleports;
@@ -75,7 +76,8 @@ public sealed partial class GameSession : IDisposable
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
-        Hud = new(text, settings.GameLocale, Speed, sprint);
+        Hud = new(text, settings.GameLocale, fight ? null : Speed, sprint);
+        Spatial = new(assets);
         TargetMap = assets.Atlas.Id;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
@@ -96,6 +98,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        Spatial.Reset();
+        Hud.ClearPanel();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
         ClearBossEvidence();
@@ -148,10 +152,12 @@ public sealed partial class GameSession : IDisposable
         if (!_disengaged)
         {
             run.Release();
+            Spatial.Reset();
+            Hud.ClearPanel();
             Discontinuity++;
             _disengaged = true;
         }
-        run.Update(run.Live with { Status = reason, Pose = null, HeadingDeg = null, CameraDeg = null,
+        run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
             Confidence = 0, Prediction = null, Rejoin = null });
     }
 

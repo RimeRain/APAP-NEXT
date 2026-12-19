@@ -131,7 +131,7 @@ public sealed class Farm : IActivity
             if (_camp != null || soft > 0 || hard > 0 || anchor.Station?.Inner != null || anchor.Station?.Outer != null)
             {
                 var distance = _game.MeasureFence(frame, scene, anchor.Position, run, cancel);
-                if (distance is {} meters && run.Live.Pose is {} pos && FarmStation.Outside(anchor.Station?.Outer,hard,anchor.Position,pos))
+                if (distance is {} meters && run.Live.Spatial?.Position is {} pos && FarmStation.Outside(anchor.Station?.Outer,hard,anchor.Position,pos))
                 {
                     run.Release();
                     run.Status("farm.boundary");
@@ -143,7 +143,7 @@ public sealed class Farm : IActivity
                     run.Log.Add("farm.noRespawn", camp.Subject);
                     return FinishCamp(run);
                 }
-                if (distance is {} offset && run.Live.Pose is {} here && FarmStation.Outside(anchor.Station?.Inner,soft,anchor.Position,here))
+                if (distance is {} offset && run.Live.Spatial?.Position is {} here && FarmStation.Outside(anchor.Station?.Inner,soft,anchor.Position,here))
                 {
                     run.Log.Add("farm.back", offset.ToString("F1"));
                     _until = 0;
@@ -166,7 +166,7 @@ public sealed class Farm : IActivity
                     if (run.NowMs >= visit.NextProbe)
                     {
                         bool probe = visit.Waiting ? run.NowMs >= visit.Due : _game.BossInView;
-                        if ((visit.Waiting || probe) && distance.HasValue && run.Live.Pose is { } measured &&
+                        if ((visit.Waiting || probe) && distance.HasValue && run.Live.Spatial?.Position is { } measured &&
                             visit.Area.AtBoss(anchor.Position, measured, visit.Site, _bosses))
                             _game.ProbeBoss(frame, scene, run, measured, ref visit.Turns, probe, cancel);
                         visit.NextProbe = run.NowMs + (probe ? 1200 : 450);

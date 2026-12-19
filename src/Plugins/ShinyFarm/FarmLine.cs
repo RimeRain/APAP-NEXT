@@ -20,6 +20,7 @@ internal sealed class FarmLine : IActivity
     private FarmEngine? _engine;
     private bool _checked, _missingPicture;
     private Func<bool>? _saveFind;
+    private Task<bool>? _saving;
 
     public string Label => _route.Name;
     public string MapId => _route.MapId;
@@ -59,10 +60,15 @@ internal sealed class FarmLine : IActivity
         { GoalOffset = goalOffset };
         engine.SpecialFound += (frame, hit, at) =>
         {
-            string picture = shots.Keep(frame, FarmShots.Found);
-            _missingPicture = picture.Length == 0;
-            _saveFind = () => _journal.FoundSpecial(FarmBatch.Id, route.Id, DiscoveryVision.Special,
-                hit.Channel, at, picture, route.MapId);
+            // Input is already released. AdvanceAsync keeps the frame alive until this write finishes.
+            _saving = Task.Run(() =>
+            {
+                string picture = shots.Keep(frame, FarmShots.Found);
+                _missingPicture = picture.Length == 0;
+                _saveFind = () => _journal.FoundSpecial(FarmBatch.Id, route.Id, DiscoveryVision.Special,
+                    hit.Channel, at, picture, route.MapId);
+                return _saveFind();
+            });
         };
         // A failed mount is only worth a picture while the developer option is on.
         engine.MountFailure += frame =>
@@ -88,14 +94,16 @@ internal sealed class FarmLine : IActivity
                 return StepResult.Done;
             }
         }
-        var step = _saveFind == null ? await _engine!.Step(frame, run, cancel).ConfigureAwait(false) : FarmStep.Shiny;
+        var step = _saving == null && _saveFind == null ? await _engine!.Step(frame, run, cancel).ConfigureAwait(false) : FarmStep.Shiny;
         switch (step)
         {
             case FarmStep.Running:
                 return StepResult.Continue;
             case FarmStep.Shiny:
+                bool saved = await (_saving ?? Task.Run(_saveFind!)).ConfigureAwait(false);
+                _saving = null;
                 if (_missingPicture) run.Warn("farmShiny.pictureFailed");
-                if (_saveFind?.Invoke() != true)
+                if (!saved)
                 {
                     run.Status("storage.writeFailed");
                     return StepResult.Review;

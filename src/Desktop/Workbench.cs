@@ -571,7 +571,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             _processTuning.Dispose();
             SaveHomeIndex();
             SaveTurn(flush: true);
-            SaveHomeIndex();
             _shots.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();

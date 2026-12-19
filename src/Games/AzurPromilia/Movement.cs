@@ -4,7 +4,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor }
+public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
 public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration)
@@ -45,13 +45,19 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     // Where this route was blocked so far. Memory only: neither the route file nor the stored map change.
     private readonly List<WorldPoint> _obstructions = [];
     private bool _escapeLeft;
+    private FlightProgress? _flight;
 
     public void Reset(bool newTarget = false, bool keepMotion = false)
     {
         _path = null;
         _passed = false;
-        if (newTarget) _recovery = 0;
-        if (newTarget) _stuck.Reset();
+        if (newTarget)
+        {
+            _recovery = 0;
+            _stuck.Reset();
+            _flight = null;
+        }
+        else SuspendFlight();
         _attemptDistance = 0;
         if (keepMotion) return;
         _script.Clear();
@@ -67,6 +73,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _anchor = null;
     }
 
+    internal void SuspendFlight() => _flight?.Suspend();
     internal double Speed => Math.Max(_speed, settings.MoveMetersPerSecond);
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
@@ -102,11 +109,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     }
 
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
-        RunContext run, CancellationToken token)
+        RunContext run, CancellationToken token, bool verticalActive = false)
     {
         long now = run.NowMs;
         var goal = target.Position;
         double distance = p.DistanceTo(goal);
+        var flight = target.Travel == Travel.Air && scene.Flying && !verticalActive
+            ? _flight ??= new FlightProgress() : null;
+        if (flight != null) flight.Measure(frame.CapturedMs);
+        else SuspendFlight();
         var old = _previous;
         double elapsed = Math.Clamp((frame.CapturedMs - _lastAt) / 1000d, 0, 4);
         double delta = old?.DistanceTo(p) ?? 0;
@@ -163,6 +174,25 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             if (_path == null) return DriveResult.NoPath;
             aim = _path.Path[1];
             run.Status("nav.rejoin");
+        }
+
+        var action = flight?.Observe(p, _path.Remaining(p), settings.MoveMetersPerSecond) ?? FlightAction.Continue;
+        if (action != FlightAction.Continue)
+            run.Log.Add("nav.flightProgress", $"point={run.Live.GoalIndex + 1} remaining={distance:F1}m active={flight?.ActiveMs}ms action={action}");
+        if (action == FlightAction.Reanchor) return DriveResult.Reanchor;
+        if (action == FlightAction.Timeout)
+        {
+            Halt(run, true, releaseAll: true);
+            return DriveResult.TimedOut;
+        }
+        if (action == FlightAction.Replan)
+        {
+            // Reacquire the bearing after the reverse tap. Do not climb on a horizontal loop.
+            Halt(run, true, releaseAll: true);
+            Reset();
+            _brakeUntil = now + 320;
+            run.Update(run.Live with { Status = "nav.flightReplan", Rejoin = null, Prediction = null });
+            return DriveResult.Moving;
         }
 
         if (_lastForward is { } since && _moving && since.DistanceTo(p) >= 1.4)

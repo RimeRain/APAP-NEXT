@@ -126,6 +126,10 @@ public sealed class PathCursor(WorldPoint[] path)
     public double Deviation { get; private set; }
     public WorldPoint Foot { get; private set; }
 
+    // Following a fence around a bend may temporarily increase straight-line distance.
+    internal double Remaining(WorldPoint p) =>
+        p.DistanceTo(Path[Segment + 1]) + Geometry.Length(Path.AsSpan(Segment + 1));
+
     public WorldPoint Aim(WorldPoint p, double lookAhead, double forwardReach)
     {
         if (Path.Length < 2) return Path.Length == 0 ? p : Path[0];

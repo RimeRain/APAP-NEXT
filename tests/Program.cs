@@ -411,6 +411,7 @@ internal static partial class Program
         KiboAssociations(new());
         PartyRotation();
         FarmMath();
+        FlightProgressChecks();
         Console.WriteLine($"{_passed} checks passed");
     }
 

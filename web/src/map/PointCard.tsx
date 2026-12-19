@@ -107,13 +107,7 @@ export function usePointCard(map: L.Map | undefined, select: (item: Discovery) =
   return { card, close, events }
 }
 
-export function PointCard({ map, card, items, close, locate }: {
-  map: L.Map; card: Card; items: Discovery[]; close: () => void; locate: (point: Point) => void
-}) {
-  const { item, expanded } = card
-  const found = 'position' in item
-  const mark = found ? items.find(d => d.id === item.id) : undefined
-  const point = found ? displayPoint(mark ?? item) : item
+export function usePointAnchor(map: L.Map, point: Point, found: boolean, close: () => void) {
   const box = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const node = box.current
@@ -149,6 +143,17 @@ export function PointCard({ map, card, items, close, locate }: {
     place()
     return () => { observer.disconnect(); map.off('move zoom resize', place).off('moveend', checkAnchor) }
   }, [map, point.x, point.y, found])
+  return box
+}
+
+export function PointCard({ map, card, items, close, locate }: {
+  map: L.Map; card: Card; items: Discovery[]; close: () => void; locate: (point: Point) => void
+}) {
+  const { item, expanded } = card
+  const found = 'position' in item
+  const mark = found ? items.find(d => d.id === item.id) : undefined
+  const point = found ? displayPoint(mark ?? item) : item
+  const box = usePointAnchor(map, point, found, close)
   if (found && !mark) return null
   const title = found ? t(item.kind) : item.category || t('kibo.' + item.kind)
   return <aside ref={box} className={'point-card' + (expanded ? ' pinned' : '')} role={expanded ? 'region' : 'tooltip'}

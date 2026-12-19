@@ -1338,6 +1338,7 @@
   "farmShiny.checkedCount": "已勾选 {n} 条",
   "farmShiny.noLines": "还没有刷闪S线路",
   "farmShiny.noLinesHint": "刷闪S线路是带传送入口的飞行线路，由 tools/Import-FarmLines.py 写入个人线路目录。它们与巡航、刷闪的线路分开，不出现在那两页的列表里。",
+  "farmShiny.catch": "已捕捉",
   "farmShiny.held": "发现过特殊奇波，已搁置",
   "farmShiny.loop": "刷闪S循环",
   "farmShiny.rounds": "刷闪S循环次数",
@@ -1377,5 +1378,5 @@
   "key.skillR": "R 技能",
   "layer.farmShiny": "刷闪S发现的特殊奇波",
   "farmShiny.lineInfo": "停靠点 {stops} 个（各清理一次） · 通过点 {passes} 个（直接飞越）",
-  "farmShiny.showAll": "定位可见线路",  "farmShiny.checkAll": "勾选本图全部",  "farmShiny.clearAll": "清空本图勾选",  "farmShiny.raise": "提前这条线路",  "farmShiny.lineTip": "{name} · {n} 个战斗点",  "farmShiny.rangeHint": "琥珀色为已勾选线路，紫色为已出闪线路，特殊奇波图标标出发现位置。虚线圈为提前接战范围（{engage} 米），实心圈为落地战斗范围（{leash} 米）。"
+  "farmShiny.showAll": "定位可见线路",  "farmShiny.checkAll": "勾选本图全部",  "farmShiny.clearAll": "清空本图勾选",  "farmShiny.raise": "提前这条线路",  "farmShiny.lineTip": "{name} · {n} 个战斗点",  "farmShiny.rangeHint": "琥珀色为已勾选线路，紫色为待捕捉线路。点击特殊奇波图标，选择“已捕捉”即可解锁线路。虚线圈为提前接战范围（{engage} 米），实心圈为落地战斗范围（{leash} 米）。"
 }

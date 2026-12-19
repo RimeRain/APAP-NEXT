@@ -57,7 +57,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     <ViewBoundary>
       <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
         reviewMap={id => setReview({ map: id })} ed={editing ? ed : undefined}
-        route={hidden || shiny ? undefined : route} preview={preview} finds={records.events}
+        route={hidden || shiny ? undefined : route} preview={preview} records={records}
         hovered={page === 'map' && panelOpen ? hovered : ''}
         panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(open => !open)} />
     </ViewBoundary>

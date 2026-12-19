@@ -9,7 +9,8 @@ import {
   MapPinPlus, MapPinned, PanelRightClose, PanelRightOpen, Settings2,
 } from 'lucide-react'
 import { request, useActive, useRunId, useRunningMap, useRunningPlugin, useSnapshot } from '../bridge'
-import type { Atlas, LineEvent, Point, Route } from '../model'
+import type { FoundEvents } from '../FarmShinyRecords'
+import type { Atlas, Point, Route } from '../model'
 import type { KiboSite } from '../kibo'
 import { KiboLayers, KiboSites, useKibo, type CatalogState } from './KiboCatalog'
 import { mapName, pointLabel, t } from '../text'
@@ -81,12 +82,12 @@ type CanvasProps = {
   visible: boolean
   ed?: Editor
   route?: Route
-  finds: LineEvent[]
+  records: FoundEvents
   preview: Preview
   panelOpen?: boolean
   onTogglePanel?: () => void
 }
-export function MapCanvas({ finds, atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
+export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
   const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today, page } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
@@ -252,7 +253,7 @@ export function MapCanvas({ finds, atlas, visible, reviewing, reviewMap, hovered
     <div className={'canvas' + (cursor ? ' picking' : '')}>
       <div ref={box} className="map-surface" aria-label={t('map.title')} />
       {map && atlas && active && <>
-        {shiny ? <FarmShinyDrawing map={map} atlas={atlas} layers={layers} finds={finds}/> : <>
+        {shiny ? <FarmShinyDrawing map={map} atlas={atlas} layers={layers} records={records}/> : <>
         <Drawing map={map} atlas={atlas} route={route} plan={preview.plan} ed={ed} layers={layers} />
         {!ed && !marking && <KiboSites map={map} data={catalog} events={events} selected={site?.id}/>}
         {!ed && <PatrolDrawing hovered={hovered} map={map} atlas={atlas} layers={layers} route={route} selected={discovery?.id} events={events}/>}

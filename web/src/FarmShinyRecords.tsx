@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { request, useRunningPlugin } from './bridge'
 import type { LineEvent } from './model'
+import { report } from './ui'
 import { t, time } from './text'
 
 const shot = (name: string) => 'https://atlas.next.invalid/found.jpg?name=' + encodeURIComponent(name)
@@ -25,8 +26,11 @@ export function useFoundEvents(enabled = true) {
     void update()
     return () => { live = false; clearTimeout(timer) }
   }, [enabled, running, version])
-  function settle(id: number, state: 'caught' | 'false') {
-    void request('resolveLine', { id, state }).then(() => refresh(n => n + 1), () => {})
+  async function settle(id: number, state: 'caught' | 'false') {
+    const saved = await request('resolveLine', { id, state })
+    if (saved) setEvents(old => old?.map(row => row.id === id ? { ...row, state } : row))
+    refresh(n => n + 1)
+    return saved
   }
   function forget(id: number) {
     void request('forgetLine', { id }).then(() => refresh(n => n + 1), () => {})
@@ -53,8 +57,8 @@ export function FarmShinyRecords({ records, lineName, limit = 6 }: {
         onError={event => { event.currentTarget.hidden = true }} />}
       <span>{t('wf.foundOn', { line: lineName(e.line) ?? e.line, time: time(e.time, true), channel: t(e.note) })}</span>
       {e.state ? <small>{t(e.state === 'caught' ? 'wf.caught' : 'wf.falseAlarm')}</small> : <>
-        <button onClick={() => records.settle(e.id, 'caught')}>{t('wf.markCaught')}</button>
-        <button onClick={() => records.settle(e.id, 'false')}>{t('wf.markFalse')}</button>
+        <button onClick={() => records.settle(e.id, 'caught').catch(report)}>{t('wf.markCaught')}</button>
+        <button onClick={() => records.settle(e.id, 'false').catch(report)}>{t('wf.markFalse')}</button>
       </>}
       <button title={t('wf.forget')} aria-label={t('wf.forget')} onClick={() => records.forget(e.id)}><Trash2 size={14} /></button>
     </li>)}

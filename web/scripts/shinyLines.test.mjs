@@ -10,6 +10,9 @@ test('shiny map combines checked and found routes without leaking patrol, false 
     find, { ...find, state: 'caught' }, { ...find, line: 'patrol', scope: 'patrol' },
     { ...find, line: 'false', state: 'false' }, { ...find, line: 'other' }, { ...find, line: 'hidden' },
   ])
-  assert.deepEqual(rows.map(({ line, events }) => [line.id, events.length]), [['selected', 0], ['found', 2]])
+  assert.deepEqual(rows.map(({ line, events }) => [line.id, events.length]), [['selected', 0], ['found', 1]])
+  const caught = { ...find, state: 'caught' }
+  assert.deepEqual(shinyLines(routes, [routes[1]], [], 'a', [caught]), [{ line: routes[1], events: [] }])
+  assert.deepEqual(shinyLines(routes, [], [], 'a', [caught]), [])
   assert.deepEqual(shinyLines(routes, [], [], 'a', []), [])
 })

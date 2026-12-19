@@ -4,7 +4,7 @@ export function shinyLines(routes: Summary[], checked: Summary[], hidden: string
   const selected = new Set(checked.map(line => line.id))
   const found = new Map<string, LineEvent[]>()
   for (const event of finds) {
-    if (event.scope !== 'farm_shiny' || event.kind !== 'found' || event.state === 'false') continue
+    if (event.scope !== 'farm_shiny' || event.kind !== 'found' || event.state !== '') continue
     const events = found.get(event.line) ?? []
     events.push(event)
     found.set(event.line, events)

@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
+import { Check, X } from 'lucide-react'
+import type { FoundEvents } from '../FarmShinyRecords'
+import { IconButton, useAction } from '../ui'
+import { DiscoveryIcon } from './DiscoveryIcon'
+import { usePointAnchor } from './PointCard'
 import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
 import type { Atlas, LineEvent, Route } from '../model'
 import { useWorkspace } from '../workspace'
@@ -13,13 +18,26 @@ const AMBER = '#d9892b', FOUND = '#9245cf'
 /** Asking the map to show every line of the batch: the panel raises it, the drawing answers it. */
 export const FIT_FARM_SHINY = 'apap:fit-farm-shiny'
 
-export function FarmShinyDrawing({ map, atlas, layers, finds }: {
-  map: L.Map; atlas: Atlas; layers: Layers; finds: LineEvent[]
+export function FarmShinyDrawing({ map, atlas, layers, records }: {
+  map: L.Map; atlas: Atlas; layers: Layers; records: FoundEvents
 }) {
   const { farmShiny: { routes, checked, hidden } } = useWorkspace()
   const group = useGroup(map)
+  const finds = records.events
+  const [selected, select] = useState<number>()
   const lines = useMemo(() => shinyLines(routes, checked, hidden, atlas.id, layers.farmShiny ? finds : []),
     [routes, checked, hidden, atlas.id, layers.farmShiny, finds])
+  const current = selected == null ? undefined : lines.find(row => row.events.some(e => e.id === selected))
+  const find = current?.events.find(e => e.id === selected)
+  useEffect(() => {
+    if (selected == null) return
+    const close = () => select(undefined)
+    if (!find) { close(); return }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    map.on('click', close)
+    window.addEventListener('keydown', escape)
+    return () => { map.off('click', close); window.removeEventListener('keydown', escape) }
+  }, [map, selected, find])
   // A read line is kept until its revision changes.
   const cache = useRef(new Map<string, Route>())
 
@@ -35,7 +53,8 @@ export function FarmShinyDrawing({ map, atlas, layers, finds }: {
           if (!event.position) continue
           const title = t('wf.foundOn', { line: line.name, time: time(event.time, true), channel: t(event.note) })
           pin(group, event.position, discoverySymbol('special', true), title,
-            { interactive: true, zIndexOffset: 920, riseOnHover: true }, 32)
+            { interactive: true, keyboard: true, bubblingMouseEvents: false, zIndexOffset: 920, riseOnHover: true }, 32)
+            .on('click', () => select(event.id))
         }
         let path = cache.current.get(line.id)
         if (!path || path.revision !== line.revision) {
@@ -78,5 +97,26 @@ export function FarmShinyDrawing({ map, atlas, layers, finds }: {
     return () => window.removeEventListener(FIT_FARM_SHINY, fit)
   }, [map, lines])
 
-  return null
+  return current && find?.position ? <CatchCard key={find.id} map={map} event={find} name={current.line.name}
+    close={() => select(undefined)} catchFind={() => records.settle(find.id, 'caught')}/> : null
+}
+
+function CatchCard({ map, event, name, close, catchFind }: {
+  map: L.Map; event: LineEvent; name: string; close: () => void; catchFind: () => Promise<boolean>
+}) {
+  const box = usePointAnchor(map, event.position!, true, close)
+  const { busy, run } = useAction()
+  return <aside ref={box} className="point-card pinned" role="region" aria-label={t('discovery.special')}>
+    <section className="point-content">
+      <div className="finding-kind">
+        <DiscoveryIcon kind="special"/><strong className="fill">{t('discovery.special')}</strong>
+        <IconButton icon={X} label={t('common.close')} onClick={close}/>
+      </div>
+      <strong className="point-name">{name}</strong>
+      <small>{time(event.time, true)}</small>
+      <button className="button primary" disabled={busy} onClick={() => run(async () => {
+        if (await catchFind()) close()
+      })}><Check size={16}/>{t('farmShiny.catch')}</button>
+    </section>
+  </aside>
 }

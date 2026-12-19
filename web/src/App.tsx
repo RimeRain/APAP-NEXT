@@ -2,7 +2,7 @@ import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
-  LayoutGrid, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
+  LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
@@ -11,6 +11,7 @@ import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon }
 import Dashboard from './Dashboard'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
+const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
 const Plugins = lazy(() => import('./Plugins'))
 const Tools = lazy(() => import('./Tools'))
 const Workflow = lazy(() => import('./Workflow'))
@@ -54,6 +55,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
         {!hidden.includes('farm') && item('farm', 'farm', Swords)}
+        {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
         {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
         {item('plugins', 'plugins', Puzzle)}
@@ -185,6 +187,7 @@ function Shell() {
           </div>
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
             {page === 'home' && <Dashboard />}
+            {page === 'dailyChests' && <DailyChestsWorkspace />}
             {page === 'history' && <DiscoveryMap />}
             {page === 'workflow' && <Workflow />}
             {page === 'tools' && <Tools />}

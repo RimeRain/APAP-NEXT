@@ -1,6 +1,6 @@
 import type { Job, Snapshot, Summary } from './model'
 
-export const kinds = ['farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'shutdown'] as const
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
@@ -17,9 +17,67 @@ export type Row = {
   id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
   recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean
+  loopSource?: LoopSource
 }
 export type Plan = { id: string; name: string; rows: Row[] }
 export type Library = { plans: Plan[]; selected: string }
+// The farm batch keeps its own lines and its own loop, apart from the patrol page and apart from the farm task.
+/** Where a sub-task takes its loop from: its own settings, or the workflow's. */
+export type LoopSource = 'task' | 'workflow'
+export type FarmLoop = { rounds: number; multi: boolean; cooldownMin: number }
+export const farmShinyRoutesKey = 'farmShiny.routes.v1'
+export const farmShinyLoopKey = 'farmShiny.loop.v1'
+export const defaultFarmLoop: FarmLoop = { rounds: 1, multi: false, cooldownMin: 10 }
+export const farmLoopLimits = {
+  rounds: { min: 0, max: 999 },
+  cooldownMin: { min: 0.5, max: 1440 },
+}
+
+export function readChecked(text: string | null): string[] {
+  try {
+    const ids: unknown = JSON.parse(text || '[]')
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? [...new Set(ids)] : []
+  } catch { return [] }
+}
+
+export function readFarmLoop(text: string | null): FarmLoop {
+  try {
+    const raw = JSON.parse(text || 'null')
+    const { rounds, multi, cooldownMin } = { ...defaultFarmLoop, ...(raw && typeof raw === 'object' ? raw : {}) }
+    return {
+      rounds: Number.isInteger(rounds) && rounds >= farmLoopLimits.rounds.min && rounds <= farmLoopLimits.rounds.max
+        ? rounds : defaultFarmLoop.rounds,
+      multi: typeof multi === 'boolean' ? multi : defaultFarmLoop.multi,
+      cooldownMin: typeof cooldownMin === 'number' && cooldownMin >= farmLoopLimits.cooldownMin.min &&
+        cooldownMin <= farmLoopLimits.cooldownMin.max ? cooldownMin : defaultFarmLoop.cooldownMin,
+    }
+  } catch { return { ...defaultFarmLoop } }
+}
+
+/**
+ * The loop the farm batch runs with. On its own settings it is the rounds of its page, and the refresh
+ * cooldown between rounds when the lines are looped across. On the workflow's settings the task has no
+ * loop of its own: one round, and the workflow repeats it.
+ */
+export function farmJobLoop(loop: FarmLoop, source: LoopSource): { rounds: number; intervalSec: number } {
+  if (source === 'workflow') return { rounds: 1, intervalSec: 0 }
+  return { rounds: loop.rounds, intervalSec: loop.multi ? Math.round(loop.cooldownMin * 60) : 0 }
+}
+
+/** The farm batch: the lines checked on its page, one batch for each map that has checked lines. */
+export function farmJobs(lines: Summary[], loop: FarmLoop, mapId?: string, source: LoopSource = 'task'): Job[] {
+  const byMap = new Map<string, string[]>()
+  for (const line of lines)
+    if (!line.previewOnly && (!mapId || line.mapId === mapId)) byMap.set(line.mapId, [...(byMap.get(line.mapId) ?? []), line.id])
+  const { rounds, intervalSec } = farmJobLoop(loop, source)
+  const jobs: Job[] = []
+  for (const [farmMap, named] of byMap) {
+    const job: Job = { plugin: 'farm_shiny', routeId: '', lines: named, farmMap, rounds, resume: false, category: 'daily' }
+    jobs.push(intervalSec > 0 ? { ...job, intervalSec } : job)
+  }
+  return jobs
+}
+
 type Branch = { id: string; else: boolean; rules: Rule[] }
 type Step = Pick<Row, 'bindings' | 'rules' | 'binding' | 'when' | 'target' | 'id' | 'repeats' | 'gap' | 'skip' | 'seconds' | 'confirm'> & { count: number; path?: Branch[] }
 export type Schedule = { plan: string; name: string; clock: string; shutdown: number; groups: { rounds: number; gap: number; steps: Step[] }[] }
@@ -87,6 +145,7 @@ export function valid(data: Library): boolean {
         range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
+      (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
       Array.isArray(r.recipes) && r.recipes.length > 0 && r.recipes.every(n => range(n, 0, 6)) &&
@@ -120,7 +179,8 @@ export function insert(list: Row[], item: Row, target = ''): Row[] {
 export function runnable(r: Row): boolean {
   return r.enabled && (!['loop','condition'].includes(r.kind) || r.body.some(runnable) || !!r.alternate?.some(runnable))
 }
-export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = []) {
+export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
+  farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
   const available = new Set<string>()
   const jobs: Job[] = []
   const workflow: Schedule = { plan: plan.id, name: plan.name, clock, shutdown: 0, groups: [] }
@@ -137,6 +197,17 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
           deathRetryCount:r.deathRetryCount,
           smart:r.smart, soft:r.soft, hard:r.hard, collect:r.collect ?? (r.smart === undefined), axis: r.axis, delay: r.delay, cooldown: r.cooldown, dwell: r.dwell })))
+        break
+      }
+      case 'farm_shiny': {
+        // The farm batch is what its page has checked. It loops on its own settings unless the row says the
+        // workflow's loop is used: then it runs one round here and the workflow repeats it.
+        const batch = farmJobs(farmShiny?.lines ?? [], farmShiny?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')
+        if (!batch.length) throw new Error('wf.noFarmShinyLines')
+        // An unbounded inner loop never finishes a step. The workflow's own repeats carry the looping.
+        if ((r.loopSource ?? 'task') === 'task' && (farmShiny?.loop ?? defaultFarmLoop).rounds === 0)
+          throw new Error('wf.farmShinyUnbounded')
+        jobs.push(...batch)
         break
       }
       case 'patrol': {
@@ -186,7 +257,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? job.category : job.plugin
   const item = row(kind)
-  return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+  return { ...item, ...(job.plugin === 'farm_shiny' && { map: job.farmMap, loopSource: 'task' as const }), enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
@@ -195,8 +266,11 @@ export function fromJob(job: Job): Row {
 }
 
 export function appendJobs(data: Library, jobs: Job[]): Library {
+  // The page submits one selection split by map. A single dynamic row keeps its rounds together.
+  const items = jobs.length > 1 && jobs.every(job => job.plugin === 'farm_shiny')
+    ? [{ ...jobs[0], farmMap: undefined }] : jobs
   return { ...data, plans: data.plans.map(plan => plan.id !== data.selected ? plan : {
-    ...plan, rows: jobs.reduce((rows, job) => insert(rows, fromJob(job)), plan.rows)
+    ...plan, rows: items.reduce((rows, job) => insert(rows, fromJob(job)), plan.rows)
   }) }
 }
 
@@ -214,7 +288,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'autoVisit', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

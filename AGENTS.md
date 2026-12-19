@@ -4,7 +4,10 @@
 
 - `src/Core` 维护通用执行、帧、导航、数据存储和工坊。系统捕获、输入与急停统一走 `src/Windows`。游戏规则在 `src/Games/AzurPromilia`，目标、进度和完成条件在各自的 `src/Plugins`。桌面与网页只做展示和命令桥接。
 - 贡献者和 AI Agent 新增或修改可自动执行的模块时，必须先读[工作流接入规范](docs/工作流接入规范.md)，按表声明输入、输出和错误范围。模块只报告自身结果，由工作流按用户设置决定失败后是否继续。提交前逐项核对并说明验证结果。
+- 受阻处理与转向估计各只有一份：卡死检测、脱困阶梯、按时序下发按键和多帧确认在 `src/Games/AzurPromilia/Base/`，转向估计是挂在 `GameSession.Calibration` 上的 `TurnCalibration`。玩法只调用并传参，不另写一套。线路带用途：普通线路给巡航和刷闪用，刷闪S 的线路是单独一类，能否运行只在 `RoutePurpose.Accepts` 判定，前端取线路走 `routesFor`。分层见[基础模块](docs/基础模块.md)。
+- 改 `GameSession`/`Positioning`/识别、输入、单位换算或任务进度之前，先查[坑点与约定](docs/坑点与约定.md)：会话的 `acceptTeleport` 与 `BlockedReason`、传送过渡与落点先验、OCR 逐帧不稳、绑定表与键名的边界、转向灵敏度冷启动、每张图各自的比例，都在那里成条。
+
 - 以当前画面和实测位置判断进展。先重认、再局部修正，必要时重定位或跳过坏点。输入回执只做诊断。人工暂停、停止和急停优先。持键释放独立于帧和 UI。
 - 改动前先查共享实现。按已出现的问题简化逻辑。保持 C# nullable 和 TypeScript strict。界面文案放 `web/src/*zh*.json`，游戏内文字规则放 `content/games/azur-promilia/visual/<语种>`。
-- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图底图、截图、运行记录和账号配置不进入版本库或发布包。随库与随包内置的资源目录限于 `content/games/azur-promilia/` 下的 `visual/common/discovery/profile-v1.bin`（更新时核对来源和 `tools/verify.ps1` 的 SHA-256）、`icons/`、`kibo/v1/`、`models/zh-CN/` 和 `tools/verify.ps1` 列出的 19 条默认航线（`routes/`），用户数据目录中的同名文件优先覆盖内置资源。
+- `tests/` 及前端离线测试只覆盖纯逻辑。识别、页面、输入、恢复用真实画面或授权实机验证，记录证据范围。个人路线、地图底图、截图、运行记录和账号配置不进入版本库或发布包。随库与随包内置的资源目录限于 `content/games/azur-promilia/` 下的 `visual/common/discovery/profile-v1.bin`（更新时核对来源和 `tools/verify.ps1` 的 SHA-256）、`farm_shiny/` 与 `visual/zh-CN/farm_shiny/`（刷闪S 的识别模板，不带字的两张在前者）、`icons/`、`kibo/v1/`、`models/zh-CN/` 和 `tools/verify.ps1` 列出的 19 条默认航线（`routes/`）。`routes/local/` 是只随本机的线路目录，不进仓库，不要把其中的文件加进版本控制，用户数据目录中的同名文件优先覆盖内置资源。
 - 在仓库根目录用 PowerShell 7.4+ 运行 `./tools/build.ps1 -CheckOnly`。去掉参数生成独立发布目录与 ZIP。每次合入前按 [apap-review](.agents/skills/apap-review/SKILL.md) 逐项核查，区分构建、算法、实图与实机结论。

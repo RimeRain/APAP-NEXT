@@ -7,11 +7,21 @@ type QueueMemory = { jobs: Job[]; issue: string }
 
 function parseJob(value: unknown): Job | undefined {
   if (!value || typeof value !== 'object') return
-  const { plugin, routeId, rounds, resume, category, recipe, quantity, recipes, preferHighQuality, loop, intervalSec } = value as Record<string, unknown>
+  const { plugin, routeId, rounds, resume, category, recipe, quantity, recipes, preferHighQuality, loop, intervalSec, lines, farmMap } =
+    value as Record<string, unknown>
+  if (plugin === 'farm_shiny' && Array.isArray(lines) && lines.length > 0 && lines.length <= maxJobs &&
+      typeof rounds === 'number' && Number.isInteger(rounds) && rounds >= 0 && rounds <= 999 &&
+      new Set(lines).size === lines.length && typeof resume === 'boolean' &&
+      lines.every(id => typeof id === 'string' && id.trim()) && !loop && (typeof routeId !== 'string' || !routeId.trim()) &&
+      (intervalSec == null || typeof intervalSec === 'number' && Number.isInteger(intervalSec) && intervalSec >= 0 && intervalSec <= 86400)) {
+    // The farm batch names its lines and may loop on its own.
+    const batch: Job = { plugin: 'farm_shiny', routeId: '', lines: [...lines as string[]], ...(typeof farmMap === 'string' ? { farmMap } : {}), rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
+    return intervalSec ? { ...batch, intervalSec: intervalSec as number } : batch
+  }
   if (typeof rounds !== 'number' || !Number.isInteger(rounds) || rounds < 1 || rounds > 999 ||
       typeof resume !== 'boolean') return
-  if (plugin === 'patrol' && typeof routeId === 'string' && routeId.trim()) {
-    // A workshop patrol can carry an empty reward category.
+  if ((plugin === 'patrol' || plugin === 'farm') && typeof routeId === 'string' && routeId.trim()) {
+    // A workshop patrol or farm line can carry an empty reward category.
     return { plugin, routeId, rounds, resume, category: category === 'mail' ? 'mail' : 'daily' }
   }
   if (plugin === 'rewards' && !routeId && (category === 'daily' || category === 'mail')) {
@@ -64,5 +74,6 @@ export function parseQueue(raw: string | null): QueueMemory {
 // Do not mutate the plan when a map pack is offline, a route goes missing or a run starts.
 export function availableJobs(jobs: Job[], routes: Summary[]) {
   const available = new Set(routes.filter(route => !route.previewOnly).map(route => route.id))
-  return jobs.filter(job => job.plugin !== 'patrol' || available.has(job.routeId))
+  // A farm batch is available when at least one of its lines is.
+  return jobs.filter(job => !['patrol', 'farm', 'farm_shiny'].includes(job.plugin) || (job.lines ? job.lines.some(id => available.has(id)) : available.has(job.routeId)))
 }

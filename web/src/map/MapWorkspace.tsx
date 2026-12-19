@@ -1,6 +1,7 @@
 import { TerrainMap } from './TerrainMap'
 import History from '../History'
 import { FarmPanel } from './FarmPanel'
+import { FarmShinyPanel } from './FarmShinyPanel'
 import { useEffect, useState } from 'react'
 import { useRunningMap, useRunningRoute } from '../bridge'
 import type { Atlas, Route, Summary } from '../model'
@@ -60,6 +61,6 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     {reviewing ? <History key={historyTarget.group} review={review} setReview={setReview} /> : editing ? <>
       <EditorPanel ed={ed} preview={preview} />
       <EditorDialog ed={ed} />
-    </> : page === 'farm' ? <FarmPanel route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
+    </> : page === 'farm' ? <FarmPanel route={route}/> : page === 'farm_shiny' ? <FarmShinyPanel atlas={atlas} route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
   </div></TerrainMap>
 }

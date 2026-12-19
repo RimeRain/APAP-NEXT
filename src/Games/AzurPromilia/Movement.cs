@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
@@ -32,12 +33,25 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private bool _moving;
     private long _lastAdvance;
     private WorldPoint? _anchor;
+    // The same numbers as the farm engine: 3.2 s of commanded movement without 1.8 m of measured progress.
+    // Halts report a pause, so the window runs on across the short pulses used near a goal.
+    // Turning in place is judged by the turn counter above, not here.
+    private readonly StuckDetector _stuck = new();
+    private readonly ActionScript _script = new();
+    private readonly KeyActions _keys = new(
+        (key, ms) => new(InputKind.Hold, settings.Bindings[key], ms),
+        (key, ms) => new(InputKind.Tap, settings.Bindings[key], ms),
+        key => new(InputKind.Release, settings.Bindings[key]));
+    // Where this route was blocked so far. Memory only: neither the route file nor the stored map change.
+    private readonly List<WorldPoint> _obstructions = [];
+    private bool _escapeLeft;
 
     public void Reset(bool newTarget = false, bool keepMotion = false)
     {
         _path = null;
         _passed = false;
         if (newTarget) _recovery = 0;
+        if (newTarget) _stuck.Reset();
         _attemptDistance = 0;
         if (keepMotion) return;
         _previous = _lastForward = null;
@@ -58,6 +72,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     public void Halt(RunContext run, bool worldVisible, bool releaseAll = false)
     {
         if (_moving || releaseAll) run.Release();
+        _script.Clear();
+        if (_moving) _stuck.Pause(run.NowMs / 1000d);
         if (_moving)
         {
             if (worldVisible)
@@ -73,10 +89,11 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _pulseUntil = 0;
     }
 
-    private void NewPath(WorldPoint p, WorldPoint target, RunContext run, CancellationToken token,
-        WorldPoint? obstacle = null)
+    private void NewPath(WorldPoint p, WorldPoint target, RunContext run, CancellationToken token)
     {
-        var line = planner.Find(p, target, token, obstacle);
+        var line = planner.Find(p, target, token, _obstructions);
+        // A remembered obstacle must not turn a reachable target into a dead end.
+        if (line.Length <= 1 && _obstructions.Count != 0) line = planner.Find(p, target, token);
         _path = line.Length > 1 ? new PathCursor(line) : null;
         _replanAt = run.NowMs;
         run.Update(run.Live with { Rejoin = line, Prediction = null });
@@ -106,6 +123,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         else if (!_passed && distance > target.Radius && now - _lastAdvance > 4300)
             return Recover(p, goal, goal, target.Travel == Travel.Air, run, token);
 
+        _previous = p;
+        _lastAt = frame.CapturedMs;
+        // A recovery rung owns the input until it has played out.
+        if (_script.Busy)
+        {
+            _script.Tick(now, run);
+            return DriveResult.Moving;
+        }
         double maxStep = 2 + elapsed * Math.Max(_speed, settings.MoveMetersPerSecond) * 2;
         bool reached = planner.Reaches(target, p, old, maxStep);
         bool crossed = reached && target.Kind == WaypointKind.Pass;
@@ -115,8 +140,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             run.Status("nav.passed");
             return DriveResult.Arrived;
         }
-        _previous = p;
-        _lastAt = frame.CapturedMs;
         _passed |= crossed;
         if (frame.CapturedMs < _brakeUntil) return DriveResult.Moving;
         if (reached || _passed)
@@ -254,35 +277,50 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         return DriveResult.Moving;
     }
 
+    // The rungs come from the shared ladder. In the air the point is given up once they are used up;
+    // on the ground a target that stays blocked falls back to an anchor.
     private DriveResult Recover(WorldPoint p, WorldPoint aim, WorldPoint goal, bool flying, RunContext run, CancellationToken token)
     {
         Halt(run, false);
         _recovery++;
         _lastAdvance = run.NowMs;
         _recoveryUntil = run.NowMs + 680;
+        if (flying)
+        {
+            if (RecoveryLadder.SkipsWaypoint(true, StuckSeverity.Mild, _recovery)) return DriveResult.Blocked;
+            run.Release();
+            // From the third blocked flight on the escape sidesteps, to a different side each time.
+            var routine = RecoveryLadder.Flight(_recovery, _escapeLeft);
+            _escapeLeft = !_escapeLeft;
+            run.Status(_recovery <= 2 ? "nav.stuckFlight" : "nav.stuckFlightSide");
+            _script.Play(routine, _keys);
+            _stuck.RecoveryCompleted();
+            _path = null;
+            return DriveResult.Moving;
+        }
+        // On the ground the first two rungs come from the same table as the farm engine: a running
+        // double jump, then back off and jump to the side. Only then is the target re-planned around
+        // the remembered obstacle, and after that left to an anchor.
         run.Status("nav.stuck");
-        if (flying && _recovery <= 2)
+        if (_recovery <= 2)
         {
-            // A cliff can block an otherwise clear 2D route. Release auto-run, then climb in bounded steps.
-            run.Send(new(InputKind.Tap, settings.Bindings["backward"], 60));
-            int climb = _recovery == 1 ? 620 : 1100;
-            run.Send(new(InputKind.Hold, settings.Bindings["jump"], climb));
-            _recoveryUntil = run.NowMs + climb + 200;
+            _script.Play(RecoveryLadder.Ground(_recovery == 1 ? StuckSeverity.Mild : StuckSeverity.Moderate), _keys,
+                holdForward: true);
+            _stuck.RecoveryCompleted();
             _path = null;
             return DriveResult.Moving;
         }
-        if (_recovery == 1)
-        {
-            run.Send(new(InputKind.Hold, settings.Bindings["backward"], 420));
-            _path = null;
-            return DriveResult.Moving;
-        }
-        if (_recovery == 2)
+        if (_recovery == 3)
         {
             var obstruction = Geometry.Offset(p, Geometry.Bearing(p, aim), 2.6);
-            NewPath(p, goal, run, token, obstruction);
+            if (!_obstructions.Any(o => o.DistanceTo(obstruction) < 1.4))
+            {
+                if (_obstructions.Count == 8) _obstructions.RemoveAt(0);
+                _obstructions.Add(obstruction);
+            }
+            NewPath(p, goal, run, token);
             if (_path != null) return DriveResult.Moving;
         }
-        return _recovery <= 3 ? DriveResult.Reanchor : DriveResult.Blocked;
+        return _recovery <= 4 ? DriveResult.Reanchor : DriveResult.Blocked;
     }
 }

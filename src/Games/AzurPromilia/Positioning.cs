@@ -40,6 +40,7 @@ public sealed class Positioning(GameSession game)
     private int _dismissals;
     private int _mapCycles;
     private WorldPoint? _anchor;
+    private WorldPoint? _landing;
     private Waypoint? _boss;
     private WorldPoint? _mapSeed;
     private WorldPoint? _recoveryFix;
@@ -72,8 +73,15 @@ public sealed class Positioning(GameSession game)
     public bool InTransit(long now) => _landingUntil > now && (_confirmingTeleport || _continuity.Landing);
     internal bool LandingExpired(long now) => now >= _landingUntil;
     public int Failures => _continuity.Failures;
+    /// <summary>How far the last try for the anchor got. It goes into the log of a task that gives up.</summary>
+    public string AnchorAttempts =>
+        $"pans={_pans} zooms={_zoomAttempts} markers={_teleportTries} buttons={_teleportClickTries} misses={_registrationMisses}";
 
-    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false)
+    /// <param name="requireTeleport">The line is entered through its teleport every time. A player who happens to stand
+    /// near the start is still teleported: the start of a line is where its teleport puts the player, and the
+    /// previous line may have ended right there.</param>
+    public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false,
+        double landingToleranceM = 24)
     {
         _needMap = true;
         _closing = _confirmingTeleport = _requestedDetail = _triedOtherLayer = false;
@@ -88,6 +96,8 @@ public sealed class Positioning(GameSession game)
         _projected = _priorTarget = null;
         _searchedAtlas = false;
         _anchor = anchor;
+        _landing = anchor.HasValue ? departure?.Position ?? anchor : null;
+        _continuity.LandingToleranceM = landingToleranceM;
         _boss = anchor != null && !string.IsNullOrWhiteSpace(departure?.BossName) ? departure : null;
         _node = _boss == null && anchor is { } pin ? game.TeleportAt(pin) : null;
         _mapSeed = hint;
@@ -113,10 +123,10 @@ public sealed class Positioning(GameSession game)
             _checkedOrigin = true;
             var local = game.Locator.LocateMini(frame, scene, null, true, token);
             if (local is { Ambiguous: false, Score: >= .60, Position: { } current } &&
-                current.DistanceTo(_boss?.Position ?? origin) < 8 && game.IsCurrent(frame))
+                current.DistanceTo(_landing ?? origin) < 8 && game.IsCurrent(frame))
             {
                 initial = local;
-                _continuity.Reset(_boss?.Position ?? origin);
+                _continuity.Reset(_landing ?? origin);
                 _anchor = null;
                 _needMap = false;
                 _mapSeed = current;
@@ -134,7 +144,7 @@ public sealed class Positioning(GameSession game)
         {
             _confirmingTeleport = _needMap = _requestedDetail = false;
             Teleported = true;
-            _mapSeed = _boss?.Position ?? _anchor;
+            _mapSeed = _landing ?? _anchor;
             _anchor = null;
             _continuity.Reset(_mapSeed);
             game.Navigation.Reset();
@@ -212,9 +222,13 @@ public sealed class Positioning(GameSession game)
                     if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
                     // Starting a retry while the previous target is still open must not trap the route.
                     if (_dismissals++ >= 2 || !game.IsCurrent(frame)) return LocationState.Unavailable;
+                    // The reason goes into the log: the view, the button, the title and the name read from the panel.
+                    run.Log.Add("nav.reselect", $"{(view is null ? "noview" : $"off={view.Unproject(frame.Content.Center).DistanceTo(_anchor!.Value):F1}m")} " +
+                        $"button={scene.Hits.ContainsKey("teleport")} title={scene.Hits.ContainsKey("teleportTitle")} " +
+                        $"named={scene.PanelLabels.Any(label => label.Contains(TextMatch.Compact(_boss?.BossName ?? ""), StringComparison.Ordinal))} " +
+                        $"labels={string.Join(';', scene.PanelLabels.Take(6))}");
                     _requestedDetail = false;
                     _detailSeenAt = 0;
-                    run.Log.Add("nav.reselect", $"map={view != null} title={scene.Hits.ContainsKey("teleportTitle")} button={scene.Hits.ContainsKey("teleport")} offset={view?.Unproject(frame.Content.Center).DistanceTo(_anchor.Value):F1}");
                     game.Key(run, scene, "menu", 650);
                     return LocationState.Observing;
                 }
@@ -287,7 +301,7 @@ public sealed class Positioning(GameSession game)
         token.ThrowIfCancellationRequested();
         if (!game.IsCurrent(frame)) return LocationState.Observing;
         var check = _continuity.Check(scene, frame.CapturedMs, frame.CaptureId, game.Discontinuity,
-            fix, game.Settings.MoveMetersPerSecond, tolerateMissing);
+            fix, game.Settings.MoveMetersPerSecond, tolerateMissing, game.Fights);
         if (check == PositionCheck.Accept)
         {
             _recoveryFix = null;
@@ -387,6 +401,7 @@ public sealed class Positioning(GameSession game)
 
         if (_anchor is { } anchor)
         {
+            _registrationMisses = 0;
             var target = fix.Project(anchor);
             var box = fix.Viewport.Intersect(frame.Content);
             if (box.Width < 40 || box.Height < 40) return LocationState.Unavailable;

@@ -1,0 +1,260 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia.Base;
+
+namespace Apap.Games.AzurPromilia.Farm;
+
+public sealed partial class FarmEngine
+{
+    // ---- Mounting ----
+
+    private void StartMount(RunContext run, long now, Next next)
+    {
+        (_mode, _mountNext) = (Mode.Mount, next);
+        (_mountAttempt, _longAttempt, _longDone, _fromLong) = (1, 0, false, false);
+        (_mountStartedAt, _mountPhase) = (now, MountPhase.Check);
+        _keys.Stop(run);
+    }
+
+    private FarmStep Mount(RunContext run, long now)
+    {
+        if (_script.Tick(now, run)) return FarmStep.Running;
+        switch (_mountPhase)
+        {
+            case MountPhase.Check:
+                if (_flying) return Mounted(run, now);
+                ShortPress(run, now);
+                return FarmStep.Running;
+            case MountPhase.Verify:
+                // A short press calls the last mount. It has a second to show the flight keys.
+                if (_flying) return Settled();
+                if (now - _mountAt < 1050) return FarmStep.Running;
+                var afterTap = Wheel();
+                if (afterTap is { Slot: > 0 } open) return Choose(now, open, false);
+                return NoMount(run, now);
+            case MountPhase.AfterEscape:
+                _mountAttempt++;
+                ShortPress(run, now);
+                return FarmStep.Running;
+            case MountPhase.Confirm:
+                if (_flying) return Mounted(run, now);
+                if (now - _mountAt < 750) return FarmStep.Running;
+                if (!_fromLong) return NoMount(run, now);
+                // A slot was chosen and nothing took off: try the short presses once more.
+                (_fromLong, _mountAttempt) = (false, 1);
+                ShortPress(run, now);
+                return FarmStep.Running;
+            case MountPhase.LongHold:
+                _probes = 0;
+                _mountPhase = MountPhase.LongProbe;
+                return FarmStep.Running;
+            case MountPhase.LongProbe:
+                // The wheel only opens once the key is released, so it is looked for over the next second and a half.
+                var opened = Wheel();
+                if (opened is { Slot: > 0 } slot) return Choose(now, slot, true);
+                if (opened is not null) return MountFailed(run, "farmShiny.noFlyingMount");
+                if (++_probes < 7)
+                {
+                    _script.Wait(200);
+                    return FarmStep.Running;
+                }
+                if (_longAttempt >= 2) return MountFailed(run, "farmShiny.mountFailed");
+                _longAttempt++;
+                _script.Wait(250);
+                LongPress(now);
+                return FarmStep.Running;
+            default:
+                return Mounted(run, now);
+        }
+    }
+
+    private void ShortPress(RunContext run, long now)
+    {
+        run.Send(Tap("mount", 55));
+        _script.Wait(350);
+        _mountAt = now + 405;
+        _mountPhase = MountPhase.Verify;
+    }
+
+    private FarmStep Settled()
+    {
+        _script.Wait(260);
+        _mountPhase = MountPhase.Settled;
+        return FarmStep.Running;
+    }
+
+    private FarmStep NoMount(RunContext run, long now)
+    {
+        if (_mountAttempt < 3)
+        {
+            // Step away from whatever blocks the mount: backwards first, then sideways.
+            run.Send(Hold(_mountAttempt == 1 ? "backward" : "right", 520));
+            _script.Wait(640);
+            _mountPhase = MountPhase.AfterEscape;
+            return FarmStep.Running;
+        }
+        // Without the wheel title the wheel cannot be read, so the three presses are trusted.
+        if (_vision.Templates.WheelHeader is null) return Mounted(run, now);
+        if (_longDone) return MountFailed(run, "farmShiny.mountFailed");
+        (_longDone, _longAttempt) = (true, 1);
+        LongPress(now);
+        return FarmStep.Running;
+    }
+
+    private void LongPress(long now)
+    {
+        _script.Add(Hold("mount", 800), 800);
+        _mountPhase = MountPhase.LongHold;
+    }
+
+    private FarmStep Choose(long now, Wheel slot, bool fromLong)
+    {
+        // The wheel is laid out in 1080p coordinates.
+        var at = new Pixel(_content.X + (int)Math.Round(slot.CentreX * _content.Width / 1920.0),
+            _content.Y + (int)Math.Round(slot.CentreY * _content.Height / 1080.0));
+        int wait = fromLong ? 460 : 320;
+        _script.Add(new(InputKind.Click, From: at), wait);
+        _mountAt = now + wait;
+        _fromLong = fromLong;
+        _mountPhase = MountPhase.Confirm;
+        return FarmStep.Running;
+    }
+
+    private Wheel? Wheel()
+    {
+        var picture = _vision.Frame1080;
+        return picture is null ? null : MountWheel.Read(picture, _vision.Templates);
+    }
+
+    private FarmStep Mounted(RunContext run, long now)
+    {
+        bool recovery = _mountNext == Next.RecoveryClimb;
+        (_airborne, _notFlyingStreak, _slotTwo) = (true, 0, false);
+        _flightDashAt = _scanSwitchAt = now;
+        _stuck.Reset();
+        ResetSteering();
+        // The height now is assumed to be that of the last point dealt with. The stretch ahead ends at
+        // its next combat point: the rise to its highest point decides how long to climb before setting off.
+        var (peak, along, _) = FarmPath.FlightProfile(_points, _index, _lastHere);
+        double? target = peak ?? _points[_index].HeightM;
+        double reach = along > 1 ? along : _lastHere is { } from ? from.DistanceTo(_points[_index].Position) : 0;
+        _launchHeight = _lastHeight;
+        double?[] known = [target, _launchHeight];
+        _plannedPeak = known.Any(height => height.HasValue) ? known.Max() : null;
+        var climb = FarmPath.PlanClimb(_settings, _launchHeight, target, recovery ? RecoveryLadder.MountHopS : null, reach);
+        _cruiseClimbMs = (int)Math.Round(climb.CruiseS * 1000);
+        _climbInFlight = false;
+        return StartClimb(run, now, climb);
+    }
+
+    /// <summary>Holds the climb key for the planned time. A long climb taps sprint 130 ms in, and again 6.1 s later.</summary>
+    private FarmStep StartClimb(RunContext run, long now, ClimbPlan climb)
+    {
+        int hold = (int)Math.Round(climb.HoldS * 1000);
+        (_mode, _climbStartedAt, _climbUntil) = (Mode.Climb, now, now + hold);
+        _climbDashes.Clear();
+        if (climb.Dash && hold >= 650)
+        {
+            _climbDashes.Enqueue(now + 130);
+            if (hold - 205 >= 6200) _climbDashes.Enqueue(now + 6305);
+        }
+        _keys.SetClimb(run, true);
+        run.Status("farmShiny.climb");
+        return FarmStep.Running;
+    }
+
+    private FarmStep Climb(RunContext run, long now)
+    {
+        _keys.Refresh(run);
+        while (_climbDashes.Count > 0 && now >= _climbDashes.Peek())
+        {
+            _climbDashes.Dequeue();
+            run.Send(Tap("sprint", 75));
+        }
+        if (now < _climbUntil) return FarmStep.Running;
+        _keys.SetClimb(run, false);
+        if (_mountNext == Next.RecoveryClimb) _mode = Mode.Recover;
+        else if (_climbInFlight)
+        {
+            // A climb on the way does not count against the point's time limit.
+            (_mode, _climbInFlight, _lastTickAt) = (Mode.Travel, false, now);
+            _pointStartedAt += now - _climbStartedAt;
+        }
+        else
+        {
+            _mode = Mode.Travel;
+            ResetPoint(now);
+        }
+        return FarmStep.Running;
+    }
+
+    private FarmStep MountFailed(RunContext run, string key)
+    {
+        run.Release();
+        _keys.Forget();
+        run.Log.Add(key);
+        if (_picture is { } picture) MountFailure?.Invoke(picture);
+        if (_mountNext == Next.RecoveryClimb)
+        {
+            _mode = Mode.Recover;
+            return FarmStep.Running;
+        }
+        // Try again two seconds later. The attempt does not count against the point's time limit.
+        _mountRetryAt = run.NowMs + 2000;
+        _pointStartedAt += run.NowMs - _mountStartedAt;
+        _mode = Mode.Travel;
+        return FarmStep.Running;
+    }
+
+    // ---- Landing ----
+
+    private void StartLand(RunContext run, long now, Next next, Target? target, int zone)
+    {
+        (_mode, _landNext, _landTarget, _landZone) = (Mode.Land, next, target, zone);
+        _landPhase = LandPhase.Watch;
+        _landTries = 0;
+        _keys.Stop(run);
+        _script.Clear();
+        FirstSlot(now, 100);
+        // Everything else that is still down goes up before the mount is released.
+        _script.Add(new(InputKind.ReleaseAll), 50);
+    }
+
+    private FarmStep Land(RunContext run, long now)
+    {
+        if (_script.Tick(now, run)) return FarmStep.Running;
+        if (_landPhase == LandPhase.Settle)
+        {
+            _airborne = false;
+            if (_landNext == Next.FightHere)
+            {
+                _landed = true;
+                StartFight(run, now, _points[_index].Position, null, false);
+            }
+            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, _landTarget, true);
+            return FarmStep.Running;
+        }
+        // Up to three short presses, each given 650 ms to take effect.
+        if (!_flying || _landTries >= 3)
+        {
+            _script.Wait(220);
+            _landPhase = LandPhase.Settle;
+            return FarmStep.Running;
+        }
+        if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
+        _landTries++;
+        run.Send(Tap("mount", 55));
+        _landAt = now + 55;
+        _script.Wait(110);
+        return FarmStep.Running;
+    }
+
+    /// <summary>Returns to the first party slot before landing, waiting out the limit between slot switches.</summary>
+    private void FirstSlot(long now, int settleMs)
+    {
+        int limit = _slotTwo ? (int)Math.Max(0, 1200 - (now - _scanSwitchAt)) : 0;
+        if (limit > 0) _script.Wait(limit);
+        _script.Add(Slot(0), settleMs);
+        _slotTwo = false;
+        _scanSwitchAt = now + limit;
+    }
+}

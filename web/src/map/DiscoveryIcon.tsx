@@ -7,6 +7,11 @@ export type Category = typeof categories[number]
 export function markerType(mark: Discovery): Category {
   return mark.kind === 'discovery.egg' ? 'egg' : mark.kind === 'discovery.special' ? 'special' : 'manual'
 }
+// A special kibo found by the farm batch carries its line in its source. It belongs to the special
+// layer and to the layer of the batch, so either one can hide it.
+export function fromFarmShiny(mark: Discovery) {
+  return mark.kind === 'discovery.special' && mark.source.startsWith('farm_shiny:')
+}
 export function portrait(kind: Category) {
   return 'https://atlas.next.invalid/icons/' + kind + '.webp'
 }

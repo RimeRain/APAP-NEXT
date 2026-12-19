@@ -15,11 +15,13 @@ import { KiboLayers, KiboSites, useKibo, type CatalogState } from './KiboCatalog
 import { mapName, pointLabel, t } from '../text'
 import { Dialog, Field, IconButton, notify, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
-import { boundsOf, colors, defaults, Drawing, fitAtlas, fitPoints, fitTrack, latLng, LiveDrawing, RouteTrack, type Layers as LayerState } from './Drawing'
+import { boundsOf, colors, CooldownRings, defaults, Drawing, fitAtlas, fitPoints, fitTrack, latLng, LiveDrawing, RouteTrack,
+  type Layers as LayerState } from './Drawing'
 import { EditHint, EditTools } from './EditorPanel'
 import type { Editor } from './useEditor'
 import type { Preview } from './usePlan'
 import { DiscoveryFilters, PatrolDrawing } from './PatrolDrawing'
+import { FarmShinyDrawing } from './FarmShinyDrawing'
 import { ExploreControls, ExploreStatus } from './ExploreControls'
 import './canvas.css'
 
@@ -54,7 +56,7 @@ function LayerMenu({ layers, set, editing, catalog, choose }: {
     {!editing && <KiboLayers data={catalog} locate={choose}/>}
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
-      !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'manual', 'coverage', 'measured'].includes(key)).map(key =>
+      !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'farmShiny', 'manual', 'coverage', 'measured'].includes(key)).map(key =>
         <label key={key} className="check" title={key === 'coverage' ? t('layer.coverageHint') : undefined}>
           <input type="checkbox" checked={layers[key]} onChange={e => set({ ...layers, [key]: e.target.checked })} />
           <span className="fill">{t('layer.' + key)}{key === 'coverage' && <small className="coverage-legend">{t('map.rangeLegend')}</small>}</span>
@@ -286,6 +288,8 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
       </div>
       <div className="map-top-right">
         {!ed && taskActive && liveVisible && <MeasuredMark mark={setPosition}/>}
+        {map && taskActive && liveVisible && <CooldownRings map={map} layers={layers} />}
+        {map && atlas && !ed && page === 'farm_shiny' && <FarmShinyDrawing map={map} atlas={atlas} layers={layers} />}
         {!ed && <IconButton className="float" icon={MapPinPlus} label={t('map.mark')} disabled={!map}
           active={marking} onClick={() => { setFollow(false); mark(!marking); setMenu(undefined) }} />}
         <button className="float layer-toggle" aria-expanded={menu === 'layers'}

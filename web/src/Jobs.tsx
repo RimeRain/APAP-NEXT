@@ -43,16 +43,18 @@ export function StateTag({ snapshot }: { snapshot?: Snapshot }) {
 export function Progress({ data, preview = false }: { data: Snapshot; preview?: boolean }) {
   const relief = useRelief()
   const current = Math.min(data.goalIndex, data.goalCount)
-  const route = preview && data.plugin === 'patrol' ? data.routeId : undefined
+  const route = preview && (data.plugin === 'patrol' || data.plugin === 'farm') ? data.routeId : undefined
   return <div className="run-progress" data-preview-route={route} tabIndex={route ? 0 : undefined}>
     <div className="caption">
       <b className="line">{data.routeName || t('task.' + data.plugin)}</b>
       {data.rounds > 0 && <small>{t('task.roundInfo', { n: data.round, all: data.rounds })}</small>}
+      {data.rounds === 0 && data.round > 0 && <small>{t('task.roundInfo', { n: data.round, all: '∞' })}</small>}
     </div>
     {data.plugin === 'mill' && <small>{t('home.count', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
     {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })} · {t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
+    {data.plugin === 'farm_shiny' && <small>{t(data.status)}</small>}
     {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />

@@ -1,0 +1,190 @@
+using Apap.Games.AzurPromilia.Farm;
+using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
+
+namespace Apap.Algorithms;
+
+internal static partial class Program
+{
+    private static void FarmMath()
+    {
+        var settings = new FarmSettings();
+        var steering = new FarmSteering(settings);
+        var straight = steering.Compute(new(0, 0), new(0, -100), 0, 0.055, 12.5);
+        Check(straight.MouseDx == 0 && straight.Forward && straight.BearingDeg == 0, "no turn when aimed");
+        var turn = steering.Compute(new(0, 0), new(100, 0), 0, 0.055, 12.5);
+        Check(turn.MouseDx == 450 && !turn.Forward && turn.YawErrorDeg == 90, "a turn is capped and forward waits");
+        // A fresh approach: the derivative term has no history yet.
+        steering.Reset();
+        Check(steering.Compute(new(0, 0), new(60, -40), 0, 0.055, 12.5) is { Forward: true, MouseDx: 450 }, "forward inside the gate");
+        Check(steering.Compute(new(0, 0), new(100, 0), 88, 0.055, 12.5) is { MouseDx: 0, Forward: true }, "deadband skips tiny turns");
+        // North is zero: an error of two degrees across the wrap is still inside the deadband.
+        Check(steering.Compute(new(0, 0), new(-10, -100), 356.5, 0.055, 12.5).MouseDx == 0, "bearing wraps at north");
+        steering.Reset();
+        steering.Compute(new(0, 0), new(100, 0), 70, 0.055, 12.5);
+        Check(steering.Compute(new(0, 0), new(100, 0), 80, 0.055, 12.5).MouseDx < 0, "a shrinking error brakes the turn");
+
+        var smoother = new AngleSmoother();
+        Close(smoother.Update(350), 350, "first sample passes through");
+        Check(smoother.Update(10) is > 358 and < 360, "smoothing averages across north");
+        smoother.Reset();
+        Close(smoother.Update(90), 90, "reset forgets the history");
+
+        var stuck = new StuckDetector();
+        Check(stuck.Update(new(0, 0), true, 0, 100) == StuckSeverity.None && stuck.Update(new(0, 0), true, 3.1, 100) == StuckSeverity.None,
+            "a move needs the whole window to count as stuck");
+        Check(stuck.Update(new(0.5, 0), true, 3.2, 100) == StuckSeverity.Mild && stuck.ConsecutiveRecoveries == 1,
+            "no progress for the window raises mild");
+        Check(stuck.Update(new(0.5, 0), true, 6.0, 100) == StuckSeverity.None, "the window starts over after a blockage");
+        Check(stuck.Update(new(0.5, 0), true, 6.4, 100) == StuckSeverity.Moderate && stuck.ConsecutiveRecoveries == 2, "second blockage");
+        stuck.RecoveryCompleted();
+        Check(stuck.Update(new(0.5, 0), true, 7, 100) == StuckSeverity.None && stuck.ConsecutiveRecoveries == 2, "a recovery re-anchors only");
+        Check(stuck.Update(new(9, 0), true, 7.1, 91.9) == StuckSeverity.None && stuck.ConsecutiveRecoveries == 0,
+            "closing on the target clears the streak");
+        Check(stuck.Update(new(9, 0), false, 7.1, 50) == StuckSeverity.None, "a turn in place anchors first");
+        Check(stuck.Update(new(9, 0), false, 10.2, 50) == StuckSeverity.Mild, "turning without moving uses the shorter window");
+
+        // A caller may use other numbers and judge turns itself, as a steering that only reports while moving does.
+        var patrolStuck = new StuckDetector(2.4, 0, 1.4);
+        Check(patrolStuck.Update(new(0, 0), true, 0, 100) == StuckSeverity.None &&
+            patrolStuck.Update(new(1, 0), true, 2.3, 99) == StuckSeverity.None, "a shorter window waits like the default one");
+        Check(patrolStuck.Update(new(1, 0), true, 2.4, 99) == StuckSeverity.Mild, "the window is a parameter");
+        patrolStuck.RecoveryCompleted();
+        Check(patrolStuck.Update(new(1, 0), true, 2.5, 99) == StuckSeverity.None && patrolStuck.ConsecutiveRecoveries == 1,
+            "a finished rung re-anchors and keeps the streak");
+        Check(patrolStuck.Update(new(1, 0), false, 30, 99) == StuckSeverity.None && patrolStuck.ConsecutiveRecoveries == 1,
+            "a zero turn window never counts a turn in place");
+        Check(patrolStuck.Update(new(2.5, 0), true, 30.1, 97.5) == StuckSeverity.None && patrolStuck.ConsecutiveRecoveries == 1,
+            "moving again after a turn re-anchors first");
+        Check(patrolStuck.Update(new(4, 0), true, 30.5, 96) == StuckSeverity.None && patrolStuck.ConsecutiveRecoveries == 0,
+            "measured progress towards the target clears the streak");
+        patrolStuck.Reset();
+        Check(patrolStuck.ConsecutiveRecoveries == 0 && patrolStuck.Update(new(4, 0), true, 40, 96) == StuckSeverity.None,
+            "a new target clears the streak and re-anchors");
+        Check(patrolStuck.Update(new(4, 0), true, 42.3, 96) == StuckSeverity.None &&
+            patrolStuck.Update(new(4, 0), true, 42.5, 96) == StuckSeverity.Mild && patrolStuck.ConsecutiveRecoveries == 1,
+            "standing still is stuck once the whole window has passed");
+
+        // A caller that moves in short pulses reports each pause; the window only counts the time it commanded a move.
+        var pulses = new StuckDetector(2.4, 0, 1.4);
+        pulses.Update(new(0, 0), true, 10, 50);
+        pulses.Pause(11);
+        Check(pulses.Update(new(0, 0), true, 13.3, 50) == StuckSeverity.None,
+            "a reported pause is left out: 3.3 s have passed, but only 1 s of move");
+        Check(pulses.Update(new(0, 0), true, 15, 50) == StuckSeverity.Mild, "2.7 s of move is stuck");
+        pulses.Reset();
+        pulses.Update(new(0, 0), true, 0, 50);
+        pulses.Pause(0.5);
+        pulses.Pause(0.7);
+        pulses.Update(new(0, 0), true, 1, 50);
+        Check(pulses.Update(new(0, 0), true, 2.8, 50) == StuckSeverity.None && pulses.Update(new(0, 0), true, 3, 50) == StuckSeverity.Mild,
+            "a pause is counted once, from its first report until the next move");
+        Check(new StuckDetector().Update(new(0, 0), true, 0, 50) == StuckSeverity.None, "an untouched detector anchors on its first update");
+
+
+        Check(RecoveryLadder.Flight(1, false) is { StopFirst: false, LeadSeconds: 0.05, TailSeconds: 0.06 } &&
+            RecoveryLadder.Flight(1, false).Moves.SequenceEqual([new RecoveryMove(RecoveryMoveKind.Back, 0.45),
+                new RecoveryMove(RecoveryMoveKind.Climb, 1.3, Dash: true)]), "first flight rung backs off and climbs with a dash");
+        Check(RecoveryLadder.Flight(2, false).Moves[1] == new RecoveryMove(RecoveryMoveKind.Climb, 2.0, Dash: true), "second flight rung climbs longer");
+        Check(RecoveryLadder.Flight(3, true).Moves.SequenceEqual([new RecoveryMove(RecoveryMoveKind.Back, 0.55),
+            new RecoveryMove(RecoveryMoveKind.Strafe, 0.65, Left: true), new RecoveryMove(RecoveryMoveKind.Climb, 1.2)]),
+            "third flight rung sidesteps first");
+        Check(RecoveryLadder.Ground(StuckSeverity.Mild) is { StopFirst: false } &&
+            RecoveryLadder.Ground(StuckSeverity.Mild).Moves[0].Kind == RecoveryMoveKind.ForwardJump, "mild ground blockage keeps moving");
+        Check(RecoveryLadder.Ground(StuckSeverity.Severe) is { StopFirst: true } &&
+            RecoveryLadder.Ground(StuckSeverity.Severe).Moves[1] == new RecoveryMove(RecoveryMoveKind.ForwardStrafe, 0.36),
+            "hard ground blockage stops, backs off and jumps to the right");
+        Check(RecoveryLadder.TurnStall().Moves[0] == new RecoveryMove(RecoveryMoveKind.Forward, 0.55), "turn stall pushes forward briefly");
+        Check(RecoveryLadder.SkipsWaypoint(true, StuckSeverity.Mild, 4) && !RecoveryLadder.SkipsWaypoint(true, StuckSeverity.Severe, 3) &&
+            RecoveryLadder.SkipsWaypoint(false, StuckSeverity.Severe, 0) && !RecoveryLadder.SkipsWaypoint(false, StuckSeverity.Moderate, 5),
+            "four blocked flights or one severe ground blockage skip the point");
+
+        FarmWaypoint[] points = [new(new(0, 0), false), new(new(30, 0), false), new(new(60, 0), true), new(new(90, 0), false), new(new(95, 0), true)];
+        Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 48) == 2, "nearest combat point inside the early engage radius");
+        Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 35) == -1, "a combat point beyond the radius is not engaged early");
+        Check(FarmPath.NearestCombatZone(points, 4, new(95, 0), 48) == 4, "the combat point being approached counts");
+        FarmWaypoint[] longer = [.. points, new(new(120, 0), false), new(new(130, 0), true)];
+        Check(FarmPath.NearestCombatZone(longer, 6, new(60, 0), 48) == 4, "a combat point more than three behind is not engaged");
+        Check(FarmPath.ChainEnd(points, 0) == 2 && FarmPath.ChainEnd(points, 2) == 2 && FarmPath.ChainEnd(points, 3) == 4, "flight chain ends at a combat point");
+        Check(FarmPath.ShouldAdvanceTransit(new(30, 0), points[1], points[2], true) && FarmPath.ShouldAdvanceTransit(new(30, 9), points[1], points[2], true),
+            "a transit point passes inside ten and a half metres in the air");
+        Check(!FarmPath.ShouldAdvanceTransit(new(30, 9), points[1], points[2], false), "on the ground the transit tolerance is tighter");
+        Check(FarmPath.ShouldAdvanceTransit(new(40, 4), points[1], points[2], true) && !FarmPath.ShouldAdvanceTransit(new(18, 3), points[1], points[2], true),
+            "beyond the tolerance, a transit point only passes once its foot is behind");
+        var cleared = new HashSet<int>();
+        Check(FarmPath.AdvancePassed(points, 1, new(92, 0), cleared) == 2, "an uncleared combat point ends the look ahead");
+        Check(FarmPath.AdvancePassed(points, 1, new(31, 0), cleared) == 2, "a transit point within reach moves on to the next");
+        cleared.Add(2);
+        Check(FarmPath.AdvancePassed(points, 1, new(62, 0), cleared) == 3, "a cleared combat point within reach is passed");
+        Close(FarmPath.EffectiveTimeout(25, 100), 16 + 100 / 6.5, "timeout grows with distance");
+        Close(FarmPath.EffectiveTimeout(40, 0), 40, "a longer point limit is kept");
+        Close(FarmPath.EffectiveTimeout(25, 1000), 65, "timeout is capped");
+        Check(FarmPath.ArrivalRadius(points[2], true, false, settings) == 10 && FarmPath.ArrivalRadius(points[1], true, false, settings) == 6.5 &&
+            FarmPath.ArrivalRadius(points[2], false, true, settings) == 4.5 && FarmPath.ArrivalRadius(points[2], false, false, settings) == 6.5,
+            "arrival radius by air, ground and landing");
+        var led = FarmPath.Lead(new(100, 100), 10, 0, 150, 30);
+        Close(led.X, 101.5, "a position is led forward by the measured velocity");
+        led = FarmPath.Lead(new(100, 100), 10, 0, 900, 30);
+        Close(led.X, 106, "a lead never looks further than 600 ms ahead");
+        led = FarmPath.Lead(new(100, 100), 90, 0, 300, 30);
+        Close(led.X, 109, "a lead is capped at the craft's speeds");
+        led = FarmPath.Lead(new(100, 100), 0, 0, 300, 30);
+        Close(led.X, 100, "a standstill is not led");
+        Close(led.Y, 100, "a standstill holds the point");
+        led = FarmPath.Lead(new(100, 100), double.NaN, 5, 300, 30);
+        Close(led.X, 100, "a broken velocity is not led");
+        led = FarmPath.Lead(new(100, 100), 10, 0, -5, 30);
+        Close(led.X, 100, "no lead for a stale clock");
+        Check(FarmPath.FlightScanSlot(false, 50, 100) is null && FarmPath.FlightScanSlot(true, 50, 100) == 1 &&
+            FarmPath.FlightScanSlot(false, 150, 100) == 2 && FarmPath.FlightScanSlot(true, 150, 100) == 1, "party slot alternates far from the target");
+
+        bool glitch = true;
+        Check(FarmPath.FuseYaw(30, 10, null, new(0, 0), true, true, 0, 0, out glitch) == 30 && !glitch, "camera is used when nothing moved");
+        Check(FarmPath.FuseYaw(30, 10, new(0, 0), new(0, -5), true, false, 0, 0, out glitch) == 30 && !glitch, "motion only steers in the air");
+        Check(FarmPath.FuseYaw(10, null, new(0, 0), new(0, -5), true, true, 0, 0, out _) is { } blended && blended > 2.9 && blended < 3.1,
+            "motion outweighs the camera in the air");
+        Check(FarmPath.FuseYaw(80, 10, new(0, 0), new(0, -5), true, true, 0, 0, out glitch) == 0 && glitch, "a camera far from the motion is a glitch");
+        Check(FarmPath.FuseYaw(80, 10, null, new(0, 0), false, false, 0, 0, out glitch) == 10 && glitch, "a camera jump without a turn is ignored");
+        Check(FarmPath.FuseYaw(80, 10, null, new(0, 0), false, false, 200, 0, out glitch) == 80 && !glitch, "a camera jump after a turn is real");
+        Check(FarmPath.FuseYaw(null, 10, null, new(0, 0), false, false, 0, 0, out _) == 10, "the last trusted bearing fills a missing camera");
+
+        var confirm = new ConfirmTracker(4, 3);
+        Check(new[] { true, false, true, true, true, false }.Select(confirm.ConfirmCurrent)
+            .SequenceEqual([false, false, false, true, true, false]), "a confirmed window still requires a current hit");
+        confirm.Reset();
+        Check(!confirm.Push(true) && !confirm.Push(true) && confirm.Push(true) && confirm.Push(false) && !confirm.Push(false),
+            "three of four frames confirm");
+        confirm.Reset();
+        Check(!confirm.Push(true) && !confirm.Push(true), "reset empties the window");
+
+        // Heights are never measured: the engine climbs by the difference between recorded heights.
+        FarmWaypoint[] heights =
+        [
+            new(new(0, 0), true, HeightM: 166.2), new(new(0, 30), true, HeightM: 166.4), new(new(0, 60), true, HeightM: 171.8),
+            new(new(0, 90), true, HeightM: 159.8), new(new(0, 120), false, HeightM: 156.9), new(new(0, 150), false, HeightM: 155.5),
+            new(new(0, 180), true, HeightM: 154.3),
+        ];
+        var profile = FarmPath.FlightProfile(heights, 0, null);
+        Check(profile.PeakM == 166.2 && profile.DistanceM == 0 && profile.End == 0, "a stretch starts at a combat point ends there");
+        profile = FarmPath.FlightProfile(heights, 4, new(0, 100));
+        Check(profile.PeakM == 156.9 && profile.DistanceM == 20 && profile.End == 6, "transit points reach to the next combat point");
+        profile = FarmPath.FlightProfile(heights, 3, new(0, 85));
+        Check(profile.PeakM == 159.8 && profile.DistanceM == 5, "distance is measured to the highest point");
+        Check(FarmPath.FlightProfile(points, 1, new(0, 0)).PeakM is null, "a line without heights has no profile");
+
+        var big = FarmPath.PlanClimb(settings, 119, 163, null, 30);
+        Close(big.HoldS, 51 / 7.0, "a steep step is held for the rise plus seven metres");
+        Check(big.Dash && big.CruiseS == 0, "a long climb uses a dash and nothing while flying");
+        var small = FarmPath.PlanClimb(settings, 166.4, 171.8, null, 30);
+        Check(small is { HoldS: 0.6, Dash: false } && Math.Abs(small.CruiseS - 8.25 / 4.8) < 1e-9, "a small rise hops, then climbs while flying");
+        Check(FarmPath.PlanClimb(settings, 165.4, 166.2, null, 0) is { HoldS: 0.65, CruiseS: 0.0 }, "level ground only lifts off");
+        Check(FarmPath.PlanClimb(settings, 100, 100, null, 80) is { CruiseS: 0.55 }, "a long level stretch gets a short climb");
+        Check(FarmPath.PlanClimb(settings, null, null, 0.75, 10) is { HoldS: 0.75, CruiseS: 0.0 }, "a minimum hop applies without heights");
+        Check(FarmPath.PlanClimb(settings, 120, 100, null, 80) is { CruiseS: 0.0 }, "nothing is climbed towards a lower point");
+        Check(FarmPath.PlanClimb(settings, 119, 163, null, 200).CruiseS == 5.5, "a high point far away is climbed while flying, capped");
+        Close(FarmPath.Descent(7.9), 0, "short drops are left to the landing");
+        Close(FarmPath.Descent(8), 0.45, "descent has a minimum");
+        Close(FarmPath.Descent(20.1), 14.1 / 14, "descent grows with the drop");
+        Close(FarmPath.Descent(43), 1.25, "descent is capped");
+    }
+}

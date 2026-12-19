@@ -211,6 +211,12 @@ internal static partial class Program
         Check(sequence.Validate(3) == 8, "count repeated steps plus shutdown");
         Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");
         Check(sequence.Passes().Select(p => p.Gap).SequenceEqual([3, 3, 12, 3, 3, 2, 0]), "gap between passes");
+        var looped = new Workflow("plan", "test", "", [new(3, 10,
+            [new("a", 1, 1, 0, false, 0, false), new("b", 0, 1, 0, false, 5, false)])], 0);
+        Check(looped.Validate(1) == 6, "rounds of a loop do not add passes");
+        Check(looped.Passes().Select(p => p.First).SequenceEqual([true, false, true, false, true, false]), "every round starts with its first pass");
+        Check(looped.Passes().Select(p => p.Gap).SequenceEqual([0, 10, 0, 10, 0, 0]), "gap only between rounds");
+        Check(sequence.Passes().Select(p => p.Round).SequenceEqual([1, 1, 1, 2, 2, 2, 1]), "every pass knows the round it belongs to");
         Check(sequence.NextStart(new(2026, 12, 31, 10, 0, 0)) == new DateTime(2027, 1, 1, 8, 15, 0), "schedule tomorrow");
         Check(sequence.NextStart(new(2026, 12, 31, 8, 0, 0)) == new DateTime(2026, 12, 31, 8, 15, 0), "schedule today");
         try { sequence.Validate(2); Check(false, "reject short queue"); }
@@ -376,6 +382,7 @@ internal static partial class Program
         BossStart();
         KiboAssociations(new());
         PartyRotation();
+        FarmMath();
         Console.WriteLine($"{_passed} checks passed");
     }
 
@@ -385,6 +392,35 @@ internal static partial class Program
         var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
             { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
         var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
+        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && RoutePurpose.Accepts(sample, "farm") &&
+            !RoutePurpose.Accepts(sample, "farm_shiny"),
+            "a line that states no purpose runs with the patrol and the farm task, and not with the farm batch");
+        var farmLine = sample with { Purpose = RoutePurpose.FarmShiny };
+        Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
+            !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),
+            "a line of the farm batch runs with the farm batch only");
+        // A line is known by the identifier it was made with, and by its name only when it has none.
+        Check(sample.Identity == "name:" + sample.Name, "a line made here has no identifier and is known by its name");
+        var identified = sample with { SourceId = "farm:abc" };
+        Check(identified.Identity == "id:farm:abc" && identified with { Name = "renamed" } is { Identity: "id:farm:abc" } &&
+            identified with { Id = "somewhere-else" } is { Identity: "id:farm:abc" },
+            "the identity of a line ignores its stored id and its name once it has an identifier");
+        Check(sample with { SourceId = "" } is { Identity: var byName } && byName == "name:" + sample.Name,
+            "an empty identifier is no identifier");
+        // What a line holds does not depend on which copy it is.
+        string key = sample.ContentKey();
+        var elsewhere = sample with { Id = "elsewhere", Revision = 9, BaseHash = "abc", SourceId = "farm:x" };
+        Check(key == elsewhere.ContentKey(), "the content key ignores the id, the revision, the stored hash and the identifier");
+        var renamed = sample with { Name = "renamed" };
+        var moved = sample with { Points = [.. sample.Points.Select((p, i) => i == 0 ? p with { X = p.X + 1 } : p)] };
+        Check(key != renamed.ContentKey() && key != moved.ContentKey(), "the content key changes with the name and with a point");
+        foreach (var (line, what) in new[] { ((sample with { Purpose = "egg" }), "an unknown purpose"),
+            ((new Route("b", "walk", atlas.Id, "1", 1, points, Purpose: RoutePurpose.FarmShiny)), "a batch line that is not flown") })
+        {
+            bool refused = false;
+            try { line.Checked(atlas); } catch (DataError ex) when (ex.Key == "route.purpose") { refused = true; }
+            Check(refused, what + " is rejected");
+        }
         Check(sample.CanContinueMoving(1), "fly through an aligned smooth segment");
         var hover = sample with { Points = [points[0], points[1] with { AltitudeMode = AltitudeMode.Stop }, points[2]] };
         Check(!hover.CanContinueMoving(1), "stop before a stationary change");
@@ -537,7 +573,9 @@ internal static partial class Program
         Check(planner.Find(new(50, 50), new(0, 0)).Length == 0, "blocked start");
         Check(planner.Find(new(50, 90), new(35, 30)).Length == 0, "fence corner");
         Check(planner.Find(new(5, 5), new(15, 5)).Length == 2, "straight");
-        Check(planner.Find(new(5,5), new(15,5), obstruction: new(10,5)).Length > 2, "transient obstacle");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10, 5)]).Length > 2, "transient obstacle");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10,5), new(11,4.5)]).Length > 2, "remembered obstacles");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(5,40)]).Length == 2, "distant obstacle is free");
         Check(planner.Connect(new(5,5),new(15,5, Layer:1)).Length == 0, "no floor jump");
         Check(planner.Connect(new(5,5),new(15,5, Travel:Travel.Air)).Length == 0, "no guessed altitude");
         Check(!Route.GroundLeg(new(2,3,Layer:1),new(5,3,Layer:1),0), "skipped layer is not a landing");

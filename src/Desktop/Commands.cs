@@ -2,6 +2,7 @@ using Apap.Games.AzurPromilia;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -89,6 +90,8 @@ internal sealed partial class Workbench
                 if (file != null) _chosenExe = file;
                 return file;
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
+            case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
+                body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "batches":
@@ -244,6 +247,10 @@ internal sealed partial class Workbench
                         ReadString(body, "state"));
                 case "deleteMark":
                     return _journal.DeleteMark(body.GetProperty("id").GetInt64());
+                case "resolveLine":
+                    return _journal.ResolveLine(body.GetProperty("id").GetInt64(), ReadString(body, "state"));
+                case "forgetLine":
+                    return _journal.Forgetline(body.GetProperty("id").GetInt64());
                 case "diagnostics":
                     if (file != null)
                     {

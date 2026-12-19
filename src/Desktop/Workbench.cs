@@ -1,8 +1,11 @@
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Base;
+using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
 namespace Apap.Desktop;
@@ -30,6 +33,8 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
+    private readonly FarmShots _shots;
+    private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly GameDevice _device;
     private readonly GameProcessTuning _processTuning;
     private readonly Engine _engine;
@@ -82,6 +87,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text)
     {
         _root = Directory.CreateDirectory(root).FullName;
+        _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         if (File.Exists(IndexFile))
         {
@@ -216,9 +222,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         bool include = withPreview && settings.ShowPreview;
         var device = _device.Status;
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
+        object[] cleared;
+        lock (_control)
+        {
+            long now = Environment.TickCount64;
+            _cleared.RemoveAll(spot => spot.Until <= now);
+            cleared = _cleared.Select(spot => new { spot.At.X, spot.At.Y, spot.MapId, RemainingMs = spot.Until - now }).ToArray();
+        }
         return new
         {
-            Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
+            Cleared = cleared, Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
@@ -330,13 +343,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
-    private static readonly PluginSpec[] Plugins = [Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch];
 
     private static void ValidateJob(Job job)
     {
-        if (job == null || job.Rounds is < 1 or > 999) throw new DataError("error.job");
+        if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
+            job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
+        if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
+            job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
@@ -389,28 +405,39 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
-        var blocked = new Dictionary<string, DataError>();
+        var blocked = new Dictionary<Job, DataError>();
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         workflow?.Validate(jobs.Length);
         foreach (var job in jobs)
         {
             ValidateJob(job);
-            if (workflow != null && job.Loop) throw new DataError("error.job");
-            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id) continue;
+            if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
+            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id) continue;
+            // A patrol job or a farm job names one line. A farm batch names the lines of its batch, and they stay on one map.
+            string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];
             try
             {
-                var stored = _library.Get(job.RouteId);
-                if (!byMap.TryGetValue(stored.MapId, out var atlas))
-                    byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
-                if (atlas.MapPath == null) throw new DataError("atlas.required");
-                var route = stored.Checked(atlas.Atlas);
-                if (route.PreviewOnly) throw new DataError("route.previewOnly");
-                routes[route.Id] = route;
+                string? map = null;
+                foreach (string id in named)
+                {
+                    var stored = _library.Get(id);
+                    if (!byMap.TryGetValue(stored.MapId, out var atlas))
+                        byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
+                    if (atlas.MapPath == null) throw new DataError("atlas.required");
+                    var route = stored.Checked(atlas.Atlas);
+                    if (route.PreviewOnly) throw new DataError("route.previewOnly");
+                    // The single gate that binds a task to a line: each task runs lines of its own purpose only.
+                    if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
+                    if (map != null && map != route.MapId) throw new DataError("error.job");
+                    map = route.MapId;
+                    routes[route.Id] = route;
+                }
             }
-            catch (DataError error) { blocked[job.RouteId] = error; }
+            catch (DataError error) { blocked[job] = error; }
         }
         workflow?.ValidateRules(jobs, Plugins);
-        if (workflow == null && jobs.All(j => (j.Plugin == Patrol.Spec.Id || j.Plugin == Farm.Spec.Id) && blocked.ContainsKey(j.RouteId))) throw blocked.Values.First();
+        // A plain queue in which nothing can start reports its first reason instead of starting.
+        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey(job))) throw blocked.Values.First();
         var calibration = _turn;
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
@@ -426,7 +453,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         IActivity Create(Job job)
         {
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
-            if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
+            if (blocked.TryGetValue(job, out var error)) throw error;
+            if (job.Plugin == FarmBatch.Spec.Id)
+            {
+                Route[] lines = [.. job.Lines!.Select(id => routes[id])];
+                var map = lines[0].MapId;
+                return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
+                    () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
+                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true),
+                    _journal, _shots, at => SpotCleared(at, map, job.IntervalSec));
+            }
             var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol,
@@ -470,6 +506,19 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
+    }
+
+    /// <summary>The full path of a picture kept when a special kibo was found, or null when there is none.</summary>
+    public string? FoundImage(string name) => _shots.PathOf(name);
+
+    private void SpotCleared(WorldPoint at, string mapId, int intervalSec)
+    {
+        lock (_control)
+        {
+            if (intervalSec <= 0) return;
+            _cleared.Add((at, mapId, Environment.TickCount64 + intervalSec * 1000L));
+            if (_cleared.Count > 64) _cleared.RemoveAt(0);
+        }
     }
 
     private static Settings ReadSettings(Settings candidate)
@@ -522,6 +571,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             _processTuning.Dispose();
             SaveHomeIndex();
             SaveTurn(flush: true);
+            SaveHomeIndex();
+            _shots.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);
             _log.Dispose();
         }

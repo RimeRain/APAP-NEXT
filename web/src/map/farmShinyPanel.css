@@ -1,0 +1,22 @@
+@import '../plugins.css';
+.farm-shiny-panel { background: var(--panel) }
+.farm-shiny-lines { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none }
+.farm-shiny-lines li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 26px }
+.farm-shiny-lines label { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.farm-shiny-lines label .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left }
+.farm-shiny-lines .line[aria-current='true'] { color: var(--green-text); font-weight: 600 }
+.farm-shiny-empty { color: var(--muted) }
+.farm-shiny-panel .wf-found img { max-width: 96px }
+.farm-shiny-tools { display: flex; align-items: center; gap: 2px; flex: none }
+.farm-shiny-tools .link { padding: 2px }
+.farm-shiny-order { color: var(--green-text); font-size: 12px }
+.farm-shiny-actions { display: flex; flex-wrap: wrap; gap: 4px 14px }
+.farm-shiny-actions .link { display: inline-flex; align-items: center; gap: 4px }
+.farm-shiny-panel .button.primary { height: 43px }
+/* The last events of the batch, under its progress. */
+.farm-shiny-panel .log-list { background: var(--wash); border-radius: 8px; font-size: 12px; }
+.farm-shiny-panel .log-list > li { padding: 5px 10px; }
+.farm-shiny-panel .log-list small { margin-top: 1px; }
+/* A combat point of a line of the batch; amber when the line is checked. */
+.leaflet-container .farm-shiny-stop { width: 9px; height: 9px; border-radius: 50%; background: #8b93a3; border: 2px solid white; box-shadow: 0 0 0 1px #0006 }
+.leaflet-container .farm-shiny-stop.on { background: #d9892b; box-shadow: 0 0 0 1px #b86a14 }

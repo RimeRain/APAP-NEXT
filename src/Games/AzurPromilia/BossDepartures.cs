@@ -44,8 +44,22 @@ internal static class DepartureCheck
             return false;
         if (string.IsNullOrWhiteSpace(bossName)) return scene.Hits.ContainsKey("teleportTitle");
         // A boss panel doesn't carry a normal node title. Require a fresh pin selection,
-        // the exact destination name, and the actual transport button, never a challenge/track action.
-        return selected && scene.Hits.ContainsKey("teleport") &&
-            scene.PanelLabels.Any(text => text.Contains(TextMatch.Compact(bossName), StringComparison.Ordinal));
+        // the destination name, and the actual transport button, never a challenge/track action.
+        // The OCR misreads one character of the name on some frames ("怯影之翼" read as "祛影之翼"):
+        // a name of three characters or more is still that name with one character wrong.
+        return selected && scene.Hits.ContainsKey("teleport") && scene.PanelLabels.Any(text => Names(text, TextMatch.Compact(bossName)));
+    }
+
+    private static bool Names(string text, string name)
+    {
+        int allowed = name.Length >= 3 ? 1 : 0;
+        for (int i = 0; i + name.Length <= text.Length; i++)
+        {
+            int wrong = 0;
+            for (int j = 0; j < name.Length && wrong <= allowed; j++)
+                if (text[i + j] != name[j]) wrong++;
+            if (wrong <= allowed) return true;
+        }
+        return false;
     }
 }

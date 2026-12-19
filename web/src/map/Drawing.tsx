@@ -15,8 +15,8 @@ import { validWaypoint, type Editor } from './useEditor'
 
 export const defaults = {
   image: true, path: true, features: true, points: true,
-  egg: true, special: true, manual: true, otherRoutes: true,
-  measured: true, coverage: true, prediction: true, rejoin: true, target: true, history: true,
+  egg: true, special: true, farmShiny: true, manual: true, otherRoutes: true,
+  measured: true, coverage: true, prediction: true, rejoin: true, target: true, history: true, cooldown: true,
 }
 export type Layers = typeof defaults
 export const mapPanes = {
@@ -392,4 +392,27 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
       stroke cover={false} color={colors.measured}/>}
     {createPortal(<PlayerCursor heading={heading} camera={camera}/>, glyph)}
   </>
+}
+
+// Combat points the farm batch cleared lately stay marked until the mobs are due back.
+export function CooldownRings({ map, layers }: { map: L.Map; layers: Layers }) {
+  const snapshot = useSnapshot()
+  const group = useGroup(map)
+  const spots = snapshot?.cleared ?? []
+  useEffect(() => {
+    if (!layers.cooldown) return
+    for (const spot of spots) {
+      if (spot.mapId !== snapshot?.mapId) continue
+      const left = spot.remainingMs
+      if (left <= 0) continue
+      L.circle(latLng(spot), { radius: 25, color: colors.target, weight: 1.5, opacity: .7, fillColor: colors.target, fillOpacity: .1, interactive: false }).addTo(group)
+      pin(group, spot, symbol('cooldown-pin', clock(left)), t('map.clearedSpot'), { interactive: false })
+    }
+    return () => { group.clearLayers() }
+  }, [group, spots, layers.cooldown, snapshot?.mapId])
+  return null
+}
+function clock(ms: number) {
+  const seconds = Math.ceil(ms / 1000)
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 }

@@ -77,6 +77,9 @@ public sealed class Patrol : IActivity
         cancel.ThrowIfCancellationRequested();
         if (arrival == Arrival.Approaching) return StepResult.Continue;
         if (arrival == Arrival.Unavailable) return StepResult.Unavailable;
+        // A flight point the ladder could not pass is left out and the route goes on. Losing the mount,
+        // a failed takeoff and a lost position still end the route.
+        if (arrival == Arrival.Skip && _levelFlight && run.FailureReason != "nav.stalled") return StepResult.Unavailable;
         return Commit(run, arrival == Arrival.Confirmed);
     }
 

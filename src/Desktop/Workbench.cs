@@ -408,6 +408,12 @@ internal sealed partial class Workbench : IAsyncDisposable
         var blocked = new Dictionary<Job, DataError>();
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         workflow?.Validate(jobs.Length);
+        if (jobs.Any(job => job.Plugin == FarmBatch.Spec.Id))
+        {
+            string[] scanKeys = ["1", "2", "3"];
+            GameDevice.CheckBindings(settings.Device.StopKey, scanKeys);
+            if (scanKeys.Intersect(settings.Bindings.Values).Any()) throw new DataError("settings.partyConflict");
+        }
         foreach (var job in jobs)
         {
             ValidateJob(job);

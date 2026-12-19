@@ -203,6 +203,7 @@
   "farmShiny.fly": "飞向下一个点",
   "farmShiny.run": "跑向下一个点",
   "farmShiny.pass": "掠过通过点",
+  "farmShiny.landingScan": "战斗点降落前悬停切人，检测特殊奇波",
   "farmShiny.landing": "降落接近战斗点",
   "farmShiny.spot": "战斗点就位，开始索敌",
   "farmShiny.engage": "发现目标奇波，开始接战",

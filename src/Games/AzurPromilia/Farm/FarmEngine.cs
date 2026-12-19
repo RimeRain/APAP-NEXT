@@ -109,6 +109,7 @@ public sealed partial class FarmEngine : IDisposable
     private long _mountAt, _mountStartedAt, _lostTickAt;
 
     private LandPhase _landPhase;
+    private LandingScan? _landingScan;
     private Next _landNext;
     private int _landTries, _landZone;
     private Target? _landTarget;
@@ -199,7 +200,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
-        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel) return FarmStep.Running;
+        if (frame.Sequence == _seen && (_mode is Mode.Fight or Mode.Travel || _landingScan != null)) return FarmStep.Running;
         _content = frame.Content;
         if (frame.Sequence != _seen)
         {
@@ -221,7 +222,7 @@ public sealed partial class FarmEngine : IDisposable
             if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
         if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
-        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight);
+        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null);
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
@@ -284,6 +285,7 @@ public sealed partial class FarmEngine : IDisposable
     {
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
+        _landingScan?.Resume(now);
         if (_mode == Mode.Fight)
         {
             long credit = Math.Max(0, now - _lastStepAt) + _combatGap.Reset(_lastStepAt);
@@ -443,7 +445,6 @@ public sealed partial class FarmEngine : IDisposable
             }
             if (_airborne)
             {
-                run.Status("farmShiny.landing");
                 StartLand(run, now, Next.FightHere, null, _index);
             }
             else

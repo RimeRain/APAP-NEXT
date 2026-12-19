@@ -8,6 +8,16 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
+        var landing = new LandingScan(100);
+        Check(landing.NextKey(1599) == null && landing.NextKey(1600) == "1",
+            "landing respects the last cruise switch");
+        Check(landing.NextKey(3099) == null && landing.NextKey(5000) == "2" && landing.NextKey(5001) == null,
+            "late frames never bunch landing switches");
+        landing.Resume(9000);
+        Check(landing.NextKey(10499) == null && landing.NextKey(10500) == "3" && landing.NextKey(12000) == "1",
+            "resume keeps the slot sequence and restores an observation interval");
+        Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextKey(15000) == null,
+            "observe the last slot before dismounting and never cycle twice");
         var gap = new CombatGap();
         Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
             "a 1774 ms cinematic must not exhaust the combat observation budget");

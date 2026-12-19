@@ -4,6 +4,25 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 internal enum TargetState { Visible, Wait, Rescan, Clear }
 
+// One pass per combat landing. A late frame never causes two switches to be sent together.
+internal sealed class LandingScan(long lastSwitchAt)
+{
+    private const int IntervalMs = 1500;
+    private static readonly string[] Keys = ["1", "2", "3", "1"];
+    private int _index;
+    private long _nextAt = lastSwitchAt + IntervalMs;
+
+    public bool Complete(long now) => _index == Keys.Length && now >= _nextAt;
+    public void Resume(long now) => _nextAt = now + IntervalMs;
+
+    public string? NextKey(long now)
+    {
+        if (_index == Keys.Length || now < _nextAt) return null;
+        _nextAt = now + IntervalMs;
+        return Keys[_index++];
+    }
+}
+
 internal static class FarmGuard
 {
     // A lingering combo is evidence of combat, not proof the target is still in view.

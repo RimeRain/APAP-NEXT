@@ -216,6 +216,16 @@ public sealed partial class FarmEngine
         _landTries = 0;
         _keys.Stop(run);
         _script.Clear();
+        // Nearby nameplates can start landing before the waypoint's arrival test runs.
+        if (next == Next.FightHere || zone >= 0)
+        {
+            run.Release();
+            _landingScan = new LandingScan(_scanSwitchAt);
+            _notFlyingStreak = 0;
+            _landTarget = null; // The pre-scan target will be stale after six seconds.
+            run.Status("farmShiny.landingScan");
+            return;
+        }
         FirstSlot(now, 100);
         // Everything else that is still down goes up before the mount is released.
         _script.Add(new(InputKind.ReleaseAll), 50);
@@ -223,6 +233,27 @@ public sealed partial class FarmEngine
 
     private FarmStep Land(RunContext run, long now)
     {
+        // Step has already checked this fresh frame for a special before any switch or dismount.
+        if (_landingScan is { } scan)
+        {
+            if (_flying)
+            {
+                _notFlyingStreak = 0;
+                if (scan.NextKey(now) is { } key)
+                {
+                    run.Send(new(InputKind.Tap, key, 45));
+                    run.Log.Add("farmShiny.landingScan", key);
+                    _scanSwitchAt = now;
+                    _slotTwo = key != "1";
+                }
+                if (!scan.Complete(now)) return FarmStep.Running;
+            }
+            else if (now - _scanSwitchAt < 1500 || ++_notFlyingStreak < 4) return FarmStep.Running;
+            _landingScan = null;
+            run.Status("farmShiny.landing");
+            if (!_flying && _slotTwo) FirstSlot(now, 100);
+            _script.Add(new(InputKind.ReleaseAll), 50);
+        }
         if (_script.Tick(now, run)) return FarmStep.Running;
         if (_landPhase == LandPhase.Settle)
         {

@@ -4,8 +4,8 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 public sealed partial class FarmEngine
 {
-    private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Residual, Depart }
-    private readonly ResidualSearch _residual = new();
+    private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Search, Depart }
+    private readonly LockSearch _search = new();
 
     /// <summary>How one fight at a spot ended.</summary>
     private enum Exit { Cleared, NoTarget, Leashed, TimedOut, LostTarget }
@@ -18,7 +18,6 @@ public sealed partial class FarmEngine
     private Target? _idleReference;
     private bool _startedInCombo, _everSawCombo, _confirmed;
     private int _round, _clearedRounds, _failedEngages, _hpFrames, _scanStep, _lockedStreak, _confirmTries;
-    private int _shifts;
     private int _absentTicks, _leashStreak;
     private bool _unlockedOnce, _hasScanYaw;
     private double _turned, _scanYaw;
@@ -26,7 +25,6 @@ public sealed partial class FarmEngine
     private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt;
     private long? _absentSince;
     private SkillReadiness _skills;
-    private bool _reacquiring;
     private long _encounterAt;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt;
 
@@ -37,12 +35,16 @@ public sealed partial class FarmEngine
         _keys.Stop(run);
         (_mode, _origin, _pending, _onTheWay) = (Mode.Fight, origin, target, onTheWay);
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
-        _shifts = 0;
         (_spotStartedAt, _fight) = (now, Stage.Round);
+        // A pre-landing observation is stale. Only a ground encounter can supply a live target.
+        if (target is null)
+        {
+            _search.Start(opening: true);
+            _fight = Stage.Search;
+        }
         _encounterAt = now;
         _reviewStartedAt = now;
         _combatGap.Restart();
-        _reacquiring = false;
         _skillCastAt = _lastRAt = _lastEAt = long.MinValue / 2;
         // A combat point begins on the first party slot.
         if (!onTheWay)
@@ -50,7 +52,7 @@ public sealed partial class FarmEngine
             run.Send(Slot(0));
             _script.Wait(130);
         }
-        run.Status("farmShiny.fight");
+        run.Status(target is null ? "farmShiny.opening" : "farmShiny.fight");
     }
 
     private FarmStep Fight(RunContext run, long now)
@@ -63,40 +65,49 @@ public sealed partial class FarmEngine
             Stage.Confirm => Confirm(run, now),
             Stage.Centre or Stage.SecondCentre => AfterCentre(),
             Stage.Lock => Lock(run, now),
-            Stage.Residual => CheckResidual(run, now),
+            Stage.Search => CheckLock(run, now),
             Stage.Depart => SpotDone(run, now),
             _ => CombatLoop(run, now),
         };
     }
 
-    private FarmStep CheckResidual(RunContext run, long now)
+    private FarmStep CheckLock(RunContext run, long now)
     {
         bool exhausted = _round >= _settings.MaxTargetsPerSpot ||
             now - _spotStartedAt >= (long)(_settings.SpotTotalTimeoutS * 1000);
         bool star = LockStar.Find(_vision.Frame1080!) != null;
-        bool target = !exhausted && (star || _residual.SawStar) && (_bar != null || Plates().Length > 0);
-        bool first = star && !_residual.SawStar;
-        var action = _residual.Observe(now, star, target, exhausted);
+        bool target = !exhausted && (star || _search.SawStar) && (_bar != null || Plates().Length > 0);
+        bool first = star && !_search.SawStar;
+        var action = _search.Observe(now, star, target, exhausted);
         if (first && !exhausted) run.Log.Add("farmShiny.residualLocked");
         switch (action)
         {
-            case ResidualAction.Probe:
+            case LockAction.Probe:
                 run.Send(new(InputKind.Press, "middle", 55));
-                run.Log.Add("farmShiny.residualProbe", _residual.Attempts.ToString());
+                run.Log.Add("farmShiny.residualProbe", _search.Attempts.ToString());
                 break;
-            case ResidualAction.Engage:
+            case LockAction.Engage:
                 _round++;
                 _startedInCombo = _combo;
                 run.Status("farmShiny.fight");
                 return BeginLoop(run, now);
-            case ResidualAction.Unlock:
+            case LockAction.UnlockThenScan:
+                run.Send(new(InputKind.Press, "middle", 55));
+                run.Log.Add("farmShiny.openingUnlock");
+                _script.Wait(150);
+                goto case LockAction.Scan;
+            case LockAction.Scan:
+                run.Status("farmShiny.openingScan");
+                _fight = Stage.Round;
+                break;
+            case LockAction.Unlock:
                 run.Send(new(InputKind.Press, "middle", 55));
                 run.Log.Add("farmShiny.residualUnlock");
                 // Let the press finish before SpotDone releases inputs or takes off.
                 _script.Wait(100);
                 _fight = Stage.Depart;
                 break;
-            case ResidualAction.Leave:
+            case LockAction.Leave:
                 run.Log.Add("farmShiny.residualLeave");
                 return SpotDone(run, now);
         }
@@ -129,7 +140,7 @@ public sealed partial class FarmEngine
                 if (delta > 0 && delta <= 135) _turned += delta;
                 // A camera that did not follow two turns in a row is locked: one middle click frees it.
                 _lockedStreak = !_unlockedOnce && Math.Abs(delta) < 5 ? _lockedStreak + 1 : 0;
-                if (_lockedStreak >= 2)
+                if (_lockedStreak >= 2 && _vision.Frame1080 is { } view && LockStar.Find(view) != null)
                 {
                     (_lockedStreak, _unlockedOnce) = (0, true);
                     run.Send(new(InputKind.Press, "middle", 55));
@@ -139,7 +150,6 @@ public sealed partial class FarmEngine
             (_scanYaw, _hasScanYaw) = (yaw, true);
         }
         if (_script.Busy) return FarmStep.Running;
-        if (_combo && !_reacquiring) return EngageOrLoop(run, now, _bar, true);
         Target[] plates = Plates();
         var idle = plates.Length > 0 ? plates[0] : (Target?)null;
         // A large, clear nameplate is engaged at once. Anything weaker is re-checked on a later frame.
@@ -160,7 +170,7 @@ public sealed partial class FarmEngine
         // The second hit counts when the combo counter shows, or when it lies near the first one.
         bool near = again is { } second && (_idleReference is not { } first ||
             Math.Abs(second.CenterX - first.CenterX) <= 380 && Math.Abs(second.CenterY - first.CenterY) <= 210);
-        if (_combo && (!_reacquiring || _bar != null)) return EngageOrLoop(run, now, again, true);
+        if (_combo && again != null) return EngageOrLoop(run, now, again, true);
         if (near && again is not null) return EngageOrLoop(run, now, again, false);
         if (++_confirmTries < 2)
         {
@@ -175,33 +185,12 @@ public sealed partial class FarmEngine
     private FarmStep TurnOrFinish(RunContext run, long now)
     {
         // Six turns cover a full circle. The twelfth step is the last either way.
-        if (_scanStep >= 5 && _turned >= 360 || _scanStep >= 11) return ScanEnded(run, now);
+        if (_scanStep >= 5 && _turned >= 360 || _scanStep >= 11) return SpotDone(run, now);
         _scanStep++;
         // 60 degrees, sent as six smaller moves so the camera keeps up.
         int step = (int)Math.Round(Math.Clamp(60 * _calibration.PixelsPerDegree, 360, 1400));
         for (int i = 0; i < 6; i++)
             _script.Add(new(InputKind.Turn, Value: step / 6 + (i == 5 ? step - step / 6 * 6 : 0)), i < 5 ? 8 : 115);
-        return FarmStep.Running;
-    }
-
-    /// <summary>
-    /// A full turn showed nothing. Before the spot is given up, the party steps aside and looks once more:
-    /// a trunk or a rock between the camera and the mobs hides a spot that is not empty. Two steps aside
-    /// at most, each towards a different side, and each far enough to clear what stood in the way.
-    /// </summary>
-    private const int ShiftSteps = 2, ShiftMs = 420;
-    private static readonly string[] ShiftKeys = ["backward", "right"];
-
-    private FarmStep ScanEnded(RunContext run, long now)
-    {
-        if (_shifts >= ShiftSteps || _onTheWay || now - _spotStartedAt >= (long)(_settings.SpotTotalTimeoutS * 1000))
-            return SpotDone(run, now);
-        // The first step back, the second sideways: whatever blocked the view is left behind.
-        run.Send(Hold(ShiftKeys[_shifts], ShiftMs));
-        _script.Wait(ShiftMs + 120);
-        _shifts++;
-        (_scanStep, _turned, _hasScanYaw, _unlockedOnce, _lockedStreak) = (0, 0, false, false, 0);
-        run.Status("farmShiny.shiftScan");
         return FarmStep.Running;
     }
 
@@ -236,6 +225,7 @@ public sealed partial class FarmEngine
     private FarmStep Lock(RunContext run, long now)
     {
         if (_combo && _bar != null) return EngageOrLoop(run, now, _bar, true);
+        if (_vision.Frame1080 is { } view && LockStar.Find(view) != null) return BeginLoop(run, now);
         run.Send(new(InputKind.Press, "middle", 55));
         _script.Wait(75);
         return BeginLoop(run, now + 75);
@@ -248,7 +238,6 @@ public sealed partial class FarmEngine
         (_everSawCombo, _confirmed) = (_startedInCombo, _startedInCombo);
         _hpFrames = _absentTicks = _leashStreak = 0;
         _absentSince = null;
-        _reacquiring = false;
         _gapCloseAt = now;
         return FarmStep.Running;
     }
@@ -339,7 +328,8 @@ public sealed partial class FarmEngine
             // Nothing confirmed the fight yet: keep attacking, but not for more than five seconds.
             if (now - _fightStartedAt >= 5000)
             {
-                if (_clearedRounds == 0) run.Send(new(InputKind.Press, "middle", 55));
+                if (_clearedRounds == 0 && _vision.Frame1080 is { } view && LockStar.Find(view) != null)
+                    run.Send(new(InputKind.Press, "middle", 55));
                 return LeaveFight(run, Exit.NoTarget);
             }
             if (now - _skillCastAt >= 650 && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
@@ -359,8 +349,8 @@ public sealed partial class FarmEngine
         if (exit == Exit.Cleared || _clearedRounds > 0 && exit is Exit.NoTarget or Exit.LostTarget)
         {
             if (exit == Exit.Cleared) _clearedRounds++;
-            _residual.Start();
-            _fight = Stage.Residual;
+            _search.Start();
+            _fight = Stage.Search;
             _script.Wait(170);
             run.Status("farmShiny.residual");
             return FarmStep.Running;
@@ -368,7 +358,6 @@ public sealed partial class FarmEngine
         switch (exit)
         {
             case Exit.LostTarget:
-                _reacquiring = true;
                 _script.Wait(100);
                 break;
             case Exit.NoTarget:

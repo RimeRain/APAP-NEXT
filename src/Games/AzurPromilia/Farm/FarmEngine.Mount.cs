@@ -209,9 +209,9 @@ public sealed partial class FarmEngine
 
     // ---- Landing ----
 
-    private void StartLand(RunContext run, long now, Next next, Target? target, int zone)
+    private void StartLand(RunContext run, long now, Next next, int zone)
     {
-        (_mode, _landNext, _landTarget, _landZone) = (Mode.Land, next, target, zone);
+        (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
         _landPhase = LandPhase.Watch;
         _landTries = 0;
         _keys.Stop(run);
@@ -222,7 +222,6 @@ public sealed partial class FarmEngine
             run.Release();
             _landingScan = new LandingScan(_scanSwitchAt, now);
             _notFlyingStreak = 0;
-            _landTarget = null; // The pre-scan target will be stale after six seconds.
             run.Status("farmShiny.landingScan");
             return;
         }
@@ -269,7 +268,7 @@ public sealed partial class FarmEngine
                 _landed = true;
                 StartFight(run, now, _points[_index].Position, null, false);
             }
-            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, _landTarget, true);
+            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true);
             return FarmStep.Running;
         }
         // Up to three short presses, each given 650 ms to take effect.

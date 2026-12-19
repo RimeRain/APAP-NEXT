@@ -23,28 +23,40 @@ internal static partial class Program
             "resume keeps the slot sequence and restores an observation interval");
         Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextKey(15000) == null,
             "observe the last slot before dismounting and never cycle twice");
-        var search = new ResidualSearch();
-        ResidualAction Probe(long ms, bool star = false, bool target = false, bool exhausted = false) =>
+        var search = new LockSearch();
+        LockAction Probe(long ms, bool star = false, bool target = false, bool exhausted = false) =>
             search.Observe(ms, star, target, exhausted);
-        Check(Probe(0) == ResidualAction.Probe && Probe(999, target: true) == ResidualAction.Wait &&
-            Probe(1000) == ResidualAction.Probe && Probe(2000) == ResidualAction.Probe &&
-            Probe(2999) == ResidualAction.Wait && Probe(3000) == ResidualAction.Leave && search.Attempts == 3,
+        Check(Probe(0) == LockAction.Probe && Probe(999, target: true) == LockAction.Wait &&
+            Probe(1000) == LockAction.Probe && Probe(2000) == LockAction.Probe &&
+            Probe(2999) == LockAction.Wait && Probe(3000) == LockAction.Leave && search.Attempts == 3,
             "Each of three probes gets a full second; a plate alone cannot lock");
         search.Start();
-        Check(Probe(0, true, true) == ResidualAction.Engage && search.Attempts == 0,
+        Check(Probe(0, true, true) == LockAction.Engage && search.Attempts == 0,
             "An existing lock goes directly to combat without toggling it");
         search.Start();
-        Check(Probe(0) == ResidualAction.Probe && Probe(1000, true) == ResidualAction.Wait &&
-            Probe(5999) == ResidualAction.Wait && Probe(6000, true) == ResidualAction.Unlock,
+        Check(Probe(0) == LockAction.Probe && Probe(1000, true) == LockAction.Wait &&
+            Probe(5999) == LockAction.Wait && Probe(6000, true) == LockAction.Unlock,
             "A flickering star never restarts the five-second deadline or triggers a retry");
         search.Start();
-        Check(Probe(10, true) == ResidualAction.Wait && Probe(5010) == ResidualAction.Leave,
+        Check(Probe(10, true) == LockAction.Wait && Probe(5010) == LockAction.Leave,
             "Never toggle an expired lock back on");
         search.Start();
         Probe(10, true);
         search.Delay(2000);
-        Check(Probe(7010, true, true) == ResidualAction.Engage && Probe(7011, true, true, true) == ResidualAction.Unlock,
+        Check(Probe(7010, true, true) == LockAction.Engage && Probe(7011, true, true, true) == LockAction.Unlock,
             "HUD gaps suspend recognition, but spot limits take precedence");
+        search.Start(opening: true);
+        Check(Probe(0) == LockAction.Probe && Probe(999) == LockAction.Wait &&
+            Probe(1000) == LockAction.Scan && search.Attempts == 1, "One opening probe before stationary rotation");
+        search.Start(opening: true);
+        Check(Probe(0, true) == LockAction.Wait && Probe(4999, true) == LockAction.Wait &&
+            Probe(5000, true) == LockAction.UnlockThenScan, "Release a visible lock before turning");
+        search.Start(opening: true);
+        Check(Probe(0, true) == LockAction.Wait && Probe(5000) == LockAction.Scan,
+            "No extra middle click when the opening lock vanished");
+        search.Start(opening: true);
+        Check(Probe(0) == LockAction.Probe && Probe(1000, true, true) == LockAction.Engage,
+            "A target at the end of the opening probe skips rotation");
         var gap = new CombatGap();
         Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
             "a 1774 ms cinematic must not exhaust the combat observation budget");

@@ -34,20 +34,21 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
     }
 }
 
-internal enum ResidualAction { Wait, Probe, Engage, Unlock, Leave }
+internal enum LockAction { Wait, Probe, Engage, Unlock, Leave, Scan, UnlockThenScan }
 
-internal sealed class ResidualSearch
+internal sealed class LockSearch
 {
     public int Attempts { get; private set; }
     public bool SawStar { get; private set; }
     private long _deadline;
 
-    public void Start() => (Attempts, SawStar, _deadline) = (0, false, 0);
+    private bool _opening;
+    public void Start(bool opening = false) => (Attempts, SawStar, _deadline, _opening) = (0, false, 0, opening);
     public void Delay(long ms) => _deadline += ms;
 
-    public ResidualAction Observe(long now, bool star, bool target, bool exhausted)
+    public LockAction Observe(long now, bool star, bool target, bool exhausted)
     {
-        if (exhausted) return star ? ResidualAction.Unlock : ResidualAction.Leave;
+        if (exhausted) return star ? LockAction.Unlock : LockAction.Leave;
         if (star && !SawStar)
         {
             SawStar = true;
@@ -55,15 +56,17 @@ internal sealed class ResidualSearch
         }
         if (SawStar)
         {
-            if (target && now <= _deadline) return ResidualAction.Engage;
-            if (now < _deadline) return ResidualAction.Wait;
-            return star ? ResidualAction.Unlock : ResidualAction.Leave;
+            if (target && now <= _deadline) return LockAction.Engage;
+            if (now < _deadline) return LockAction.Wait;
+            if (_opening) return star ? LockAction.UnlockThenScan : LockAction.Scan;
+            return star ? LockAction.Unlock : LockAction.Leave;
         }
-        if (Attempts > 0 && now < _deadline) return ResidualAction.Wait;
-        if (Attempts >= 3) return ResidualAction.Leave;
+        if (Attempts > 0 && now < _deadline) return LockAction.Wait;
+        if (_opening && Attempts > 0) return LockAction.Scan;
+        if (Attempts >= 3) return LockAction.Leave;
         Attempts++;
         _deadline = now + 1000;
-        return ResidualAction.Probe;
+        return LockAction.Probe;
     }
 }
 

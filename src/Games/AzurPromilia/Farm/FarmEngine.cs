@@ -112,7 +112,6 @@ public sealed partial class FarmEngine : IDisposable
     private LandingScan? _landingScan;
     private Next _landNext;
     private int _landTries, _landZone;
-    private Target? _landTarget;
     private long _landAt;
 
     private bool _lastEscape;
@@ -209,7 +208,7 @@ public sealed partial class FarmEngine : IDisposable
             if (!Departed || scene.Page != "ap.world" || scene.Overlay != null || !_vision.Prepare(frame))
             {
                 _vision.ResetConfirm();
-                if (_mode == Mode.Fight && _fight == Stage.Residual) return WaitForCombatView(run, "residual");
+                if (_mode == Mode.Fight && _fight == Stage.Search) return WaitForCombatView(run, "lock");
             }
             else if (_vision.Watch() is { Detected: true } hit) return Found(run, hit);
         }
@@ -229,7 +228,7 @@ public sealed partial class FarmEngine : IDisposable
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
-            if (_fight is Stage.Loop or Stage.Residual)
+            if (_fight is Stage.Loop or Stage.Search)
             {
                 _skills = _vision.Frame1080 is { } view ? SkillIcons.Read(view, decisionDue) : default;
                 if (!_skills.HudVisible) return WaitForCombatView(run, "skills");
@@ -238,7 +237,7 @@ public sealed partial class FarmEngine : IDisposable
             {
                 long gap = _combatGap.Reset(now);
                 _spotStartedAt += gap;
-                if (_fight == Stage.Residual) _residual.Delay(gap);
+                if (_fight == Stage.Search) _search.Delay(gap);
                 _fightStartedAt += gap;
                 (_absentTicks, _absentSince, _leashStreak, _hpFrames) = (0, null, 0, 0);
                 run.Log.Add("farmShiny.hudBack", $"gap={gap}ms total={_combatGap.MissingMs(now)}ms");
@@ -294,7 +293,7 @@ public sealed partial class FarmEngine : IDisposable
         {
             long credit = Math.Max(0, now - _lastStepAt) + _combatGap.Reset(_lastStepAt);
             _spotStartedAt += credit;
-            if (_fight == Stage.Residual) _residual.Delay(credit);
+            if (_fight == Stage.Search) _search.Delay(credit);
             _fightStartedAt += credit;
             _reviewStartedAt = now;
             _combatGap.Restart();
@@ -432,7 +431,7 @@ public sealed partial class FarmEngine : IDisposable
             {
                 _earlyStreak = _aggroStreak = 0;
                 run.Status(aggro ? "farmShiny.aggro" : "farmShiny.engage");
-                if (_airborne) StartLand(run, now, Next.FightOnTheWay, engage, zone);
+                if (_airborne) StartLand(run, now, Next.FightOnTheWay, zone);
                 else StartFight(run, now, zone >= 0 ? _points[zone].Position : _here, engage, true);
                 return FarmStep.Running;
             }
@@ -450,7 +449,7 @@ public sealed partial class FarmEngine : IDisposable
             }
             if (_airborne)
             {
-                StartLand(run, now, Next.FightHere, null, _index);
+                StartLand(run, now, Next.FightHere, _index);
             }
             else
             {

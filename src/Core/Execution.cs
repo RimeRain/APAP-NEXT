@@ -128,11 +128,10 @@ public sealed class RunContext
         if (_current.Status != key) Update(_current with { Status = key });
     }
 
-    public void Measure(SpatialFix spatial, double score, ProgressView? observation = null) =>
-        PublishMeasurement(spatial.Position, score, observation, spatial);
+    public void Measure(SpatialFix spatial, double score) => PublishMeasurement(spatial.Position, score, null, spatial);
 
-    // Map registration and special-marker review are point-only observations.
-    public void Measure(WorldPoint position, double score) => PublishMeasurement(position, score, null, null);
+    public void Measure(WorldPoint position, double score, ProgressView? observation = null) =>
+        PublishMeasurement(position, score, observation, null);
 
     private void PublishMeasurement(WorldPoint position, double score, ProgressView? observation, SpatialFix? spatial)
     {

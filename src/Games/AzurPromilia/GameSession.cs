@@ -77,7 +77,7 @@ public sealed partial class GameSession : IDisposable
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
         Hud = new(text, settings.GameLocale, fight ? null : Speed, sprint);
-        Spatial = new(assets);
+        Spatial = new(assets.Relief);
         TargetMap = assets.Atlas.Id;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;

@@ -65,7 +65,8 @@ public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph 
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
     internal KiboSite[] Teleports { get; init; } = [];
-    public TerrainGrid? Terrain { get; init; }
+    internal Lazy<TerrainGrid?>? Relief { get; init; }
+    public TerrainGrid? Terrain => Relief?.Value;
     internal string? TerrainCache { get; init; }
 
     public Vision.MapLocator OpenLocator(Settings settings) =>

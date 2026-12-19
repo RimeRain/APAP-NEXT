@@ -1,16 +1,22 @@
 using Apap.Core;
-using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
 public readonly record struct AltitudeReading(double? Z, double? VerticalSpeed);
 
-/// <summary>One writer per session. Uses accepted fixes only, never initiates image recognition.</summary>
-public sealed class SpatialTrack(GameAssets assets)
+[Flags]
+public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Panel = 8 }
+
+/// <summary>One writer per map and capture stream. Read never publishes trail points or starts OCR.</summary>
+public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
 {
-    private readonly MotionTrack _motion = new();
+    private MotionTrack? _motion;
     private long _sequence = -1, _capture;
     private SpatialFix? _last;
+    private SpatialFields _computed;
+    private bool _restart = true;
+
+    public SpatialFields Requested { get; set; }
 
     /// <summary>Optional synchronous estimator. The first sample after a break has restart=true.
     /// Return null components when uncalibrated; never substitute the terrain for the rider.</summary>
@@ -19,31 +25,38 @@ public sealed class SpatialTrack(GameAssets assets)
     public void Reset()
     {
         _last = null;
-        _motion.Reset();
+        _motion?.Reset();
+        _restart = true;
     }
 
-    public SpatialFix Measure(Frame frame, Scene scene, WorldPoint point, double score, RunContext run,
-        ProgressView? observation = null, (int Speed, long At)? panel = null)
+    public SpatialFix Read(long capture, long sequence, SpatialFix measurement, SpatialFields fields)
     {
-        long now = frame.CapturedMs;
-        if (_capture != frame.CaptureId || _last != null && (now < _last.CapturedMs || now - _last.CapturedMs > 1000))
+        if (_capture != capture || _last != null && measurement.CapturedMs - _last.CapturedMs is < 0 or > 1000)
             Reset();
-        if (_sequence != frame.Sequence || _last == null)
+        if (_sequence != sequence || _last == null)
         {
-            var movement = _motion.Observe(point, now);
-            var sample = new SpatialFix(assets.Atlas.Id, now, point, scene.HeadingDeg, scene.CameraDeg,
-                scene.Mounted, scene.Flying, movement.HorizontalSpeed, movement.Course, movement.IsMoving,
-                panel?.Speed, panel?.At, assets.Terrain?.Elevation(point));
-            if (Altimeter is { } estimate)
-            {
-                var altitude = estimate(sample, _last == null);
-                sample = sample with { Z = altitude.Z, VerticalSpeed = altitude.VerticalSpeed };
-            }
-            _last = sample;
-            _capture = frame.CaptureId;
-            _sequence = frame.Sequence;
+            if ((_computed & SpatialFields.Motion) == 0) _motion?.Reset();
+            _restart |= (_computed & SpatialFields.Altitude) == 0;
+            _computed = SpatialFields.None;
+            _last = measurement;
+            _capture = capture;
+            _sequence = sequence;
         }
-        run.Measure(_last, score, observation);
+        var needed = fields & ~_computed;
+        if ((needed & SpatialFields.Motion) != 0)
+        {
+            var m = (_motion ??= new()).Observe(_last.Position, _last.CapturedMs);
+            _last = _last with { HorizontalSpeed = m.HorizontalSpeed, CourseDeg = m.Course, IsMoving = m.IsMoving };
+        }
+        if ((needed & SpatialFields.Terrain) != 0)
+            _last = _last with { GroundZ = terrain?.Value?.Elevation(_last.Position) };
+        if ((needed & SpatialFields.Altitude) != 0 && Altimeter is { } estimate)
+        {
+            var altitude = estimate(_last, _restart);
+            _last = _last with { Z = altitude.Z, VerticalSpeed = altitude.VerticalSpeed };
+            _restart = false;
+        }
+        _computed |= fields;
         return _last;
     }
 }

@@ -45,6 +45,7 @@ public sealed class GroundTravel
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
+        if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
         _movement = new Movement(game.Settings, _planner, game.Calibration);

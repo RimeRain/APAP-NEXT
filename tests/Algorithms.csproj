@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/SpatialTrack.cs" Link="Spatial/SpatialTrack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/TerrainGrid.cs" Link="Spatial/TerrainGrid.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/FarmMath.cs" Link="FarmMath.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Stuck.cs" Link="Base/Stuck.cs"/>

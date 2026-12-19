@@ -12,6 +12,12 @@ public sealed class TerrainGrid
     private TerrainGrid(double width, double height, int cols, int rows, byte[] decimeters) =>
         (_width, _height, _cols, _rows, _decimeters) = (width, height, cols, rows, decimeters);
 
+    internal static TerrainGrid? Decode(AtlasInfo atlas, int cols, int rows, string encoded)
+    {
+        try { return Create(atlas, cols, rows, Convert.FromBase64String(encoded)); }
+        catch (FormatException) { return null; }
+    }
+
     internal static TerrainGrid? Create(AtlasInfo atlas, int cols, int rows, byte[] decimeters)
     {
         double width = atlas.Width * atlas.MetersPerPixel, height = atlas.Height * atlas.MetersPerPixel;

@@ -218,8 +218,8 @@ public sealed partial class GameSession
     {
         var fix = Locator?.LocateMini(frame, scene, center, false, cancel);
         if (fix?.Position is not { } pos || fix.Ambiguous || !IsCurrent(frame)) return null;
-        var measured = Spatial.Measure(frame, scene, pos, fix.Score, run);
-        return measured.Position.DistanceTo(center);
+        run.Measure(pos, fix.Score);
+        return pos.DistanceTo(center);
     }
 
     private bool WatchBattle(Frame frame, Scene scene, RunContext run, CancellationToken cancel)

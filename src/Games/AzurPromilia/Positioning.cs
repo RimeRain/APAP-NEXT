@@ -314,8 +314,16 @@ public sealed class Positioning(GameSession game)
             _recoveryFix = null;
             _lastAcceptedId = scene.FrameId;
             _mapCycles = 0;
-            game.Spatial.Measure(frame, scene, Position, fix!.Score, run,
-                panel: game.Hud.Panel(frame.CapturedMs, scene.Flying));
+            var fields = game.Spatial.Requested;
+            var panel = (fields & SpatialFields.Panel) != 0 ? game.Hud.Panel(frame.CapturedMs, scene.Flying) : null;
+            if ((fields & ~SpatialFields.Panel) == SpatialFields.None && panel == null)
+                run.Measure(Position, fix!.Score);
+            else
+            {
+                var sample = new SpatialFix(game.TargetMap, frame.CapturedMs, Position, scene.HeadingDeg,
+                    scene.CameraDeg, scene.Mounted, scene.Flying, PanelSpeed: panel?.Speed, PanelCapturedMs: panel?.At);
+                run.Measure(game.Spatial.Read(frame.CaptureId, frame.Sequence, sample, fields), fix!.Score);
+            }
             return LocationState.Measured;
         }
         if (check == PositionCheck.Wait)

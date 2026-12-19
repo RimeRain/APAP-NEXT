@@ -17,7 +17,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     public int Count => 0;
     public volatile ExploreOptions Options = initial;
 
-    public SpatialTrack Spatial { get; } = new(assets);
     private readonly PositionContinuity _position = new();
     private readonly PatrolRotation _rotation = new(true, settings.SwitchSeconds, settings.PartyKeys);
     private readonly Queue<WorldPoint> _coverage = new();
@@ -35,7 +34,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
 
     public void Reset()
     {
-        Spatial.Reset();
         _position.Reset();
         _scanner?.Reset();
         _sequence = -1;
@@ -68,7 +66,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         {
             if (_position.Position != null)
             {
-                Spatial.Reset();
                 _position.Reset();
                 _scanner?.Reset();
             }
@@ -94,7 +91,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
             if (check == PositionCheck.Accept && _position.Position is { } point)
             {
                 if (mode.Scan && _scanner?.Disabled == true) live = live with { Status = "discovery.disabled" };
-                Spatial.Measure(frame, scene, point, fix!.Score, run, live);
+                run.Measure(point, fix!.Score, live);
                 if (mode.Scan && !_rotation.LightEffect(frame.CapturedMs))
                 {
                     Scan(frame, scene, point, run);
@@ -105,7 +102,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
                 run.Update(live with { Status = fix?.Ambiguous == true ? "nav.ambiguous" : "nav.searching" });
                 if (check == PositionCheck.Relocate)
                 {
-                    Spatial.Reset();
                     _position.RecheckAfterMap();
                     _scanner?.Reset();
                 }

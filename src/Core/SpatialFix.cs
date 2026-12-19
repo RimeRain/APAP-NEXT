@@ -4,8 +4,8 @@ namespace Apap.Core;
 /// degrees from north. PanelSpeed stays in HUD units and has its own capture time.</summary>
 public sealed record SpatialFix(string MapId, long CapturedMs, WorldPoint Position,
     double? HeadingDeg, double? CameraDeg, bool Mounted, bool Flying,
-    double? HorizontalSpeed, double? CourseDeg, bool? IsMoving,
-    int? PanelSpeed, long? PanelCapturedMs, double? GroundZ,
+    double? HorizontalSpeed = null, double? CourseDeg = null, bool? IsMoving = null,
+    int? PanelSpeed = null, long? PanelCapturedMs = null, double? GroundZ = null,
     double? Z = null, double? VerticalSpeed = null)
 {
     public double? HeightAboveGround => Z - GroundZ;

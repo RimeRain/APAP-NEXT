@@ -64,7 +64,7 @@ public sealed class GameLibrary
         Reload();
     }
 
-    private readonly Dictionary<string, (AtlasInfo Atlas, KiboSite[] Nodes, TerrainGrid? Terrain)> _relief = [];
+    private readonly Dictionary<string, (AtlasInfo Atlas, KiboSite[] Nodes, Lazy<TerrainGrid?>? Terrain)> _relief = [];
 
     public GameAssets Assets() => Assets(Atlas, MapPath);
 
@@ -83,10 +83,10 @@ public sealed class GameLibrary
                     // The bundled v1 relief files have no explicit map version.
                     if (data.MapId == atlas.Id && (data.MapVersion ?? "1") == atlas.Version &&
                         data.Width == atlas.Width && data.Height == atlas.Height && data.Decimeters != null)
-                        relief.Terrain = TerrainGrid.Create(atlas, data.Cols, data.Rows, Convert.FromBase64String(data.Decimeters));
+                        relief.Terrain = new(() => TerrainGrid.Decode(atlas, data.Cols, data.Rows, data.Decimeters));
                 }
             }
-            catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException or FormatException)
+            catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException)
             {
                 _log.Add("atlas.invalid", Path.GetFileName(path));
             }
@@ -94,7 +94,7 @@ public sealed class GameLibrary
         }
         return new(VisualRoot, ModelsPath, _graph, atlas, image, NavMeshFor(atlas.Id))
         {
-            Teleports = relief.Nodes, Terrain = relief.Terrain, TerrainCache = Path.Combine(_home, "cache", "localization")
+            Teleports = relief.Nodes, Relief = relief.Terrain, TerrainCache = Path.Combine(_home, "cache", "localization")
         };
     }
 

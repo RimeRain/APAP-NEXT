@@ -4,7 +4,8 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 public sealed partial class FarmEngine
 {
-    private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop }
+    private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop, Residual, Depart }
+    private readonly ResidualSearch _residual = new();
 
     /// <summary>How one fight at a spot ended.</summary>
     private enum Exit { Cleared, NoTarget, Leashed, TimedOut, LostTarget }
@@ -62,11 +63,47 @@ public sealed partial class FarmEngine
             Stage.Confirm => Confirm(run, now),
             Stage.Centre or Stage.SecondCentre => AfterCentre(),
             Stage.Lock => Lock(run, now),
+            Stage.Residual => CheckResidual(run, now),
+            Stage.Depart => SpotDone(run, now),
             _ => CombatLoop(run, now),
         };
     }
 
-    /// <summary>Up to five targets per spot. Each is found by a scan unless one is already pending.</summary>
+    private FarmStep CheckResidual(RunContext run, long now)
+    {
+        bool exhausted = _round >= _settings.MaxTargetsPerSpot ||
+            now - _spotStartedAt >= (long)(_settings.SpotTotalTimeoutS * 1000);
+        bool star = LockStar.Find(_vision.Frame1080!) != null;
+        bool target = !exhausted && (star || _residual.SawStar) && (_bar != null || Plates().Length > 0);
+        bool first = star && !_residual.SawStar;
+        var action = _residual.Observe(now, star, target, exhausted);
+        if (first && !exhausted) run.Log.Add("farmShiny.residualLocked");
+        switch (action)
+        {
+            case ResidualAction.Probe:
+                run.Send(new(InputKind.Press, "middle", 55));
+                run.Log.Add("farmShiny.residualProbe", _residual.Attempts.ToString());
+                break;
+            case ResidualAction.Engage:
+                _round++;
+                _startedInCombo = _combo;
+                run.Status("farmShiny.fight");
+                return BeginLoop(run, now);
+            case ResidualAction.Unlock:
+                run.Send(new(InputKind.Press, "middle", 55));
+                run.Log.Add("farmShiny.residualUnlock");
+                // Let the press finish before SpotDone releases inputs or takes off.
+                _script.Wait(100);
+                _fight = Stage.Depart;
+                break;
+            case ResidualAction.Leave:
+                run.Log.Add("farmShiny.residualLeave");
+                return SpotDone(run, now);
+        }
+        return FarmStep.Running;
+    }
+
+    /// <summary>Initial acquisition and retries before the first confirmed kill.</summary>
     private FarmStep NewRound(RunContext run, long now)
     {
         if (_round >= _settings.MaxTargetsPerSpot || now - _spotStartedAt >= (long)(_settings.SpotTotalTimeoutS * 1000))
@@ -302,7 +339,7 @@ public sealed partial class FarmEngine
             // Nothing confirmed the fight yet: keep attacking, but not for more than five seconds.
             if (now - _fightStartedAt >= 5000)
             {
-                run.Send(new(InputKind.Press, "middle", 55));
+                if (_clearedRounds == 0) run.Send(new(InputKind.Press, "middle", 55));
                 return LeaveFight(run, Exit.NoTarget);
             }
             if (now - _skillCastAt >= 650 && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
@@ -319,16 +356,20 @@ public sealed partial class FarmEngine
     {
         run.Release();
         _keys.Forget();
+        if (exit == Exit.Cleared || _clearedRounds > 0 && exit is Exit.NoTarget or Exit.LostTarget)
+        {
+            if (exit == Exit.Cleared) _clearedRounds++;
+            _residual.Start();
+            _fight = Stage.Residual;
+            _script.Wait(170);
+            run.Status("farmShiny.residual");
+            return FarmStep.Running;
+        }
         switch (exit)
         {
             case Exit.LostTarget:
                 _reacquiring = true;
                 _script.Wait(100);
-                break;
-            case Exit.Cleared:
-                // A cleared target is followed by a new look around.
-                (_clearedRounds, _failedEngages) = (_clearedRounds + 1, 0);
-                _script.Wait(170);
                 break;
             case Exit.NoTarget:
                 // One more look is allowed after nothing was found twice in a row at most.

@@ -34,6 +34,39 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
     }
 }
 
+internal enum ResidualAction { Wait, Probe, Engage, Unlock, Leave }
+
+internal sealed class ResidualSearch
+{
+    public int Attempts { get; private set; }
+    public bool SawStar { get; private set; }
+    private long _deadline;
+
+    public void Start() => (Attempts, SawStar, _deadline) = (0, false, 0);
+    public void Delay(long ms) => _deadline += ms;
+
+    public ResidualAction Observe(long now, bool star, bool target, bool exhausted)
+    {
+        if (exhausted) return star ? ResidualAction.Unlock : ResidualAction.Leave;
+        if (star && !SawStar)
+        {
+            SawStar = true;
+            _deadline = now + 5000;
+        }
+        if (SawStar)
+        {
+            if (target && now <= _deadline) return ResidualAction.Engage;
+            if (now < _deadline) return ResidualAction.Wait;
+            return star ? ResidualAction.Unlock : ResidualAction.Leave;
+        }
+        if (Attempts > 0 && now < _deadline) return ResidualAction.Wait;
+        if (Attempts >= 3) return ResidualAction.Leave;
+        Attempts++;
+        _deadline = now + 1000;
+        return ResidualAction.Probe;
+    }
+}
+
 internal static class FarmGuard
 {
     // A lingering combo is evidence of combat, not proof the target is still in view.

@@ -1,0 +1,147 @@
+{
+  "id": "",
+  "name": "夜蝠_怯影之翼",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "loop": false,
+  "flight": true,
+  "purpose": "farm_shiny",
+  "points": [
+    {
+      "x": 332.54,
+      "y": 860.207,
+      "altitude": 101.5,
+      "kind": "takeoff",
+      "radius": 45,
+      "layer": 0,
+      "travel": "ground",
+      "teleport": {
+        "x": 338.995,
+        "y": 810.008
+      },
+      "bossName": "怯影之翼",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 309.099,
+      "y": 807.101,
+      "altitude": 101.7,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 310.002,
+      "y": 795.401,
+      "altitude": 101.8,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 310.402,
+      "y": 785.901,
+      "altitude": 101.8,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 298.799,
+      "y": 781.602,
+      "altitude": 101.8,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 308.799,
+      "y": 769.1,
+      "altitude": 102.6,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 309.399,
+      "y": 782.002,
+      "altitude": 102,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 308.999,
+      "y": 791.702,
+      "altitude": 101.8,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 320.602,
+      "y": 783.302,
+      "altitude": 101.5,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 337.6,
+      "y": 788.201,
+      "altitude": 101.6,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 353.801,
+      "y": 788.201,
+      "altitude": 101.6,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 367.301,
+      "y": 786.801,
+      "altitude": 101.6,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 379.3,
+      "y": 795.201,
+      "altitude": 101.6,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 396.601,
+      "y": 791.602,
+      "altitude": 101.6,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "sourceId": "farm:auto_22f017d3"
+}

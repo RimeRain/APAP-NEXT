@@ -12,6 +12,7 @@ public sealed partial class GameSession : IDisposable
     private readonly MenuReturn _menu = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
+    private readonly bool _fight;
     private readonly Func<Scene, InputAction?>? _combat;
     private long _afterFrame = -1;
     private long _waitUntil;
@@ -43,15 +44,32 @@ public sealed partial class GameSession : IDisposable
     public MapLocator? Locator { get; }
     internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
+    private long _mapFrame = -1;
+    private MapFix? _mapResult;
+
+    internal MapFix? ReadMap(Frame frame, Scene scene, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (_mapFrame != frame.Sequence)
+        {
+            _mapResult = Locator!.LocateMap(frame, scene, cancel);
+            _mapFrame = frame.Sequence;
+        }
+        return _mapResult;
+    }
     public int Discontinuity { get; private set; }
+    internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
     internal bool Foreground => _device().Foreground;
+    /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
+    internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;
 
+    /// <param name="fight">The owner clears battles itself and must keep observing and controlling during them.</param>
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
@@ -63,6 +81,7 @@ public sealed partial class GameSession : IDisposable
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
         _startClient = startClient;
+        _fight = fight;
         _combat = combat;
         NavMesh = assets.NavMesh;
         Navigation = new(assets.Pages, settings);
@@ -77,6 +96,8 @@ public sealed partial class GameSession : IDisposable
 
     public void Reset()
     {
+        _mapFrame = -1;
+        _mapResult = CurrentMap = null;
         ClearBossEvidence();
         _party = default;
         _missingSlots = 0;
@@ -91,6 +112,7 @@ public sealed partial class GameSession : IDisposable
         _afterFrame = -1;
         _escapeStep = 0;
         _previousPage = _block = null;
+        CombatViewMissing = false;
         BlockedReason = null;
         _disengaged = _recovering = false;
         Navigation.Reset();
@@ -166,8 +188,9 @@ public sealed partial class GameSession : IDisposable
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false, Positioning? position = null)
+        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false)
     {
+        CombatViewMissing = false;
         BlockedReason = null;
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
@@ -203,7 +226,7 @@ public sealed partial class GameSession : IDisposable
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
         {
-            CurrentMap = Locator.LocateMap(frame, scene, cancel);
+            CurrentMap = ReadMap(frame, scene, cancel);
             if (CurrentMap != null) scene = scene with { Page = "ap.map" };
         }
         cancel.ThrowIfCancellationRequested();
@@ -228,11 +251,11 @@ public sealed partial class GameSession : IDisposable
             return null;
         }
         if (_fightMs > 0 && WatchBattle(frame, scene, run, cancel)) return null;
-        if (scene.InCombat)
+        // Without a fighting owner a battle is an interruption: drop the controls and wait for it to end.
+        if (scene.InCombat && !_fight)
         {
             Interrupt(run, "session.battle");
             _recovering = true;
-            if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);
@@ -267,6 +290,14 @@ public sealed partial class GameSession : IDisposable
             _waitUntil = run.NowMs + 180;
             return null;
         }
+        // A combat cinematic can hide the world HUD. Do not try to dismiss it with Escape.
+        if (_fight && fighting && scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
+            (scene.Page == "ap.unknown" || scene.Page == "ap.world" && scene.MiniMap == null))
+        {
+            CombatViewMissing = true;
+            Interrupt(run, "farmShiny.waitHud");
+            return null;
+        }
         if (scene.Transition && scene.Overlay == null && !hatchResult)
         {
             Interrupt(run, "session.loading");
@@ -274,7 +305,8 @@ public sealed partial class GameSession : IDisposable
             return null;
         }
         // The teleport panel fades into artwork without a loading label. Do not send Escape into the transition.
-        if (inTransit && (scene.Overlay == "ap.teleport" || scene is { Page: "ap.unknown", Overlay: null }))
+        // A panel the caller is still working on goes through: its own checks retry a button that did not take.
+        if (inTransit && (scene.Overlay == "ap.teleport" && !acceptTeleport || scene is { Page: "ap.unknown", Overlay: null }))
         {
             Interrupt(run, "nav.teleporting");
             _waitUntil = run.NowMs + 180;
@@ -326,6 +358,7 @@ public sealed partial class GameSession : IDisposable
         Interrupt(run, "session.obscured");
         if (_block != top)
         {
+            if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
             _block = top;
             _obscuredAt = run.NowMs;
             _escapeStep = 0;

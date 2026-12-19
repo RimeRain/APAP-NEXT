@@ -252,6 +252,7 @@ public sealed class GameLibrary
         foreach (var (pack, directory) in Workshop.Active("route").Concat(Workshop.Active("playlist")))
             LoadRoutes(Path.Combine(directory, "routes"), RouteSource.Workshop, "workshop-" + pack.Manifest.Id);
         LoadRoutes(_routes, RouteSource.Local, "");
+        LeaveOutCoveredCopies();
         foreach (var atlas in Atlases().Where(item => item.HasImage))
         {
             string folder = Path.Combine(_home, "maps", atlas.Id);
@@ -291,6 +292,33 @@ public sealed class GameLibrary
     {
         var name = relative.Replace('/', Path.DirectorySeparatorChar);
         return prefix + "-" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..12];
+    }
+
+    // Two copies of one line are one line. They are one line when what they hold is the same, or when
+    // they were made from one line, which is how a personal copy that was corrected still matches the copy
+    // that ships with the program. A line made by hand has neither going for it and is one line with
+    // another only by name. The personal copy is the one used: it is the copy the user can correct. The
+    // shipped file stays where it is and is listed again as soon as the personal copy is gone.
+    private void LeaveOutCoveredCopies()
+    {
+        var content = new HashSet<string>(StringComparer.Ordinal);
+        var identity = new HashSet<string>(StringComparer.Ordinal);
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (route, source, _, _) in _library.Values)
+            if (source == RouteSource.Local)
+            {
+                content.Add(route.ContentKey());
+                identity.Add(route.Identity);
+                names.Add(route.Name);
+            }
+        if (names.Count == 0) return;
+        foreach (var (route, source, _, _) in _library.Values.ToArray())
+            if (source == RouteSource.Builtin && (content.Contains(route.ContentKey()) || identity.Contains(route.Identity) ||
+                    names.Contains(route.Name)))
+            {
+                _library.Remove(route.Id);
+                _log.Add("route.covered", route.Name);
+            }
     }
 
     private void LoadRoutes(string folder, RouteSource source, string prefix)
@@ -335,7 +363,7 @@ public sealed class GameLibrary
     public RouteSummary[] Routes() => _library.Values.OrderBy(x => x.Route.Name)
         .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
             x.Route.MapVersion, x.Route.MapId, x.Route.Flight, x.Route.PreviewOnly,
-            x.Route.Flight && x.Route.Points[0].Teleport == null)).ToArray();
+            x.Route.Flight && x.Route.Points[0].Teleport == null, x.Route.Purpose)).ToArray();
 
     public Route Get(string id, bool editing = false)
     {
@@ -403,28 +431,40 @@ public sealed class GameLibrary
         var names = new Dictionary<string, string>();
         var bound = new List<Job>();
         string locale = "common";
-        foreach (var job in jobs)
+        // Every line goes into the pack once, under a name of its own.
+        string Bind(string id)
         {
-            _validateJob(job);
-            if (string.IsNullOrEmpty(job.RouteId)) { bound.Add(job); continue; }
-            if (!names.TryGetValue(job.RouteId, out string? file))
+            if (!names.TryGetValue(id, out string? file))
             {
                 file = $"routes/{names.Count + 1:D3}.json";
-                names.Add(job.RouteId, file);
-                var route = Get(job.RouteId) with { Id = Path.GetFileNameWithoutExtension(file) };
+                names.Add(id, file);
+                var route = Get(id) with { Id = Path.GetFileNameWithoutExtension(file) };
                 if (route.ClientLocale != "common") locale = route.ClientLocale;
                 members.Add(file, JsonSerializer.SerializeToUtf8Bytes(route, JsonFile.Options));
             }
-            bound.Add(job with { RouteId = file });
+            return file;
+        }
+        foreach (var job in jobs)
+        {
+            _validateJob(job);
+            // A job that names several lines, as a farm batch does, takes them all along.
+            if (job.Lines is { } batch) { bound.Add(job with { Lines = [.. batch.Select(Bind)] }); continue; }
+            if (string.IsNullOrEmpty(job.RouteId)) { bound.Add(job); continue; }
+            bound.Add(job with { RouteId = Bind(job.RouteId) });
         }
         members.Add("playlist.json", JsonSerializer.SerializeToUtf8Bytes(bound, JsonFile.Options));
         var hashes = members.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(SHA256.HashData(p.Value)));
         string title = Path.GetFileNameWithoutExtension(destination);
         var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { title, hashes }, JsonFile.Options));
+        // A playlist that follows routes of a single map carries that map for importers.
+        var routed = jobs.Where(j => j.Plugin is "patrol" or "farm").ToArray();
+        // A task leaves the library together with lines of its own purpose only.
+        string[] Named(Job job) => job.Lines ?? [job.RouteId];
+        if (routed.Any(job => Named(job).Any(id => !RoutePurpose.Accepts(Get(id), job.Plugin)))) throw new DataError("route.purpose");
         var spec = new PackManifest("playlist-" + Convert.ToHexStringLower(digest)[..24], "1.0.0", title,
-            "local", "playlist", GameId, _version.ToString(3), bound.Where(j => j.Plugin == "patrol").Any() && jobs.Where(j => j.Plugin == "patrol")
-                .Select(j => Get(j.RouteId).MapId).Distinct().Count() == 1
-                ? Get(jobs.First(j => j.Plugin == "patrol").RouteId).MapId : "", hashes, locale);
+            "local", "playlist", GameId, _version.ToString(3), bound.Any(j => j.Plugin is "patrol" or "farm") &&
+                routed.SelectMany(Named).Select(id => Get(id).MapId).Distinct().Count() == 1
+                ? Get(Named(routed[0])[0]).MapId : "", hashes, locale);
         PackFiles.Validate(spec, GameId, _version, _locale);
         PackFiles.Archive(destination, spec, name => new MemoryStream(members[name], false));
     }

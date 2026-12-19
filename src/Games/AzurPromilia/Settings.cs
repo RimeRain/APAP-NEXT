@@ -20,7 +20,7 @@ public sealed record Settings(
         {
             ["forward"] = "W", ["backward"] = "S", ["left"] = "A", ["right"] = "D",
             ["interact"] = "F", ["map"] = "M", ["menu"] = "Escape", ["rewards"] = "F5", ["jump"] = "Space",
-            ["descend"] = "Ctrl"
+            ["descend"] = "Ctrl", ["mount"] = "T", ["sprint"] = "Shift", ["skillE"] = "E", ["skillR"] = "R"
         });
 
     public Settings Normalize()

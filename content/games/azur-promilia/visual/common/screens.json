@@ -70,6 +70,10 @@
       "any": ["settlement"]
     },
     {
+      "id": "ap.marker",
+      "any": ["markerPanel"]
+    },
+    {
       "id": "ap.teleport",
       "any": ["teleport","teleportTitle"]
     },

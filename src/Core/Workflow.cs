@@ -37,7 +37,22 @@ public sealed record FlowStep(string Id, int Count, int Repeats, int Gap, bool S
         return (queue, seconds);
     }
 }
-public sealed record FlowGroup(int Rounds, int Gap, FlowStep[] Steps);
+public sealed record FlowGroup(int Rounds, int Gap, FlowStep[] Steps)
+{
+    public bool AllLinesHeld(Job[] jobs, int first, string plugin, IReadOnlySet<string> held)
+    {
+        foreach (var step in Steps)
+        {
+            if (step.Count == 0) return false; // A wait is real work, even though it has no goals.
+            for (int i = 0; i < step.Count; i++)
+            {
+                var job = jobs[first++];
+                if (job.Plugin != plugin || !job.AllLinesHeld(held)) return false;
+            }
+        }
+        return true;
+    }
+}
 public sealed record FlowProgress(Guid Id, string Plan, string Name, DateTimeOffset Started, int Total,
     string Step = "", int Round = 0, int Repeat = 0, int Done = 0, int Skipped = 0, int Left = 0, string Phase = "", FlowReport? Report = null, DateTimeOffset? Finished = null);
 
@@ -123,12 +138,13 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
     }
 
     // Revisit the same range of prepared jobs on each pass, without expanding large loops.
-    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap, bool First)> Passes()
+    public IEnumerable<(int Index, FlowStep Step, int Round, int Repeat, int Gap, bool First, FlowGroup Group, int Start, int Remaining)> Passes()
     {
         int index = 0;
         foreach (var group in Groups)
         {
             int first = index;
+            int remaining = group.Rounds * group.Steps.Sum(s => s.Repeats);
             for (int round = 1; round <= group.Rounds; round++)
             {
                 index = first;
@@ -137,7 +153,8 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
                     for (int repeat = 1; repeat <= step.Repeats; repeat++)
                     {
                         bool end = ReferenceEquals(step, group.Steps[^1]) && repeat == step.Repeats && round < group.Rounds;
-                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0), repeat == 1 && ReferenceEquals(step, group.Steps[0]));
+                        yield return (index, step, round, repeat, step.Gap + (end ? group.Gap : 0),
+                            repeat == 1 && ReferenceEquals(step, group.Steps[0]), group, first, --remaining);
                     }
                     index += step.Count;
                 }
@@ -198,8 +215,11 @@ public sealed partial class Engine
 
         var now = DateTime.Now;
         await Wait("wf.timer", (int)Math.Ceiling((workflow.NextStart(now) - now).TotalSeconds));
+        int idleStart = -1;
         foreach (var pass in workflow.Passes())
         {
+            token.ThrowIfCancellationRequested();
+            if (pass.Start == idleStart) continue;
             var step = pass.Step;
             env.Remove(step.Id);
             while (Paused(token)) await Task.Delay(100, token);
@@ -249,11 +269,20 @@ public sealed partial class Engine
                 _log.Add("wf.skipped");
             }
             Publish(progress with { Done = progress.Done + 1 });
+            if (step.Count > 0 && queue[pass.Index] is { Lines: not null } batch &&
+                pass.Group.AllLinesHeld(queue, pass.Start, batch.Plugin, _journal.OpenLines(batch.Plugin)))
+            {
+                // Skip only this exhausted group. Later tasks still run, but leave the game open for review.
+                idleStart = pass.Start;
+                Publish(progress with { Done = progress.Done + pass.Remaining });
+                _log.Add("wf.idle");
+                continue;
+            }
             if (progress.Done < progress.Total - (progress.Skipped > 0 && workflow.Shutdown > 0 ? 1 : 0))
                 await Wait("wf.gap", pass.Gap);
         }
 
-        bool power = workflow.Shutdown > 0 && progress.Skipped == 0;
+        bool power = workflow.Shutdown > 0 && progress.Skipped == 0 && idleStart < 0;
         if (workflow.Shutdown > 0 && !power)
         {
             _log.Add("wf.cancelledPower");

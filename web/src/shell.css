@@ -76,6 +76,7 @@
   height: 56px; display: flex; align-items: center; gap: 10px; background: var(--panel);
   border-bottom: 1px solid var(--stroke); padding: 0 var(--section); flex: none;
 }
+.page-sub { min-width: 0; color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-link { display: flex; align-items: center; gap: 7px; font-size: 13px; padding: 6px; border-radius: 7px; color: var(--sub); }
 .device-link:hover { background: var(--muted); }
 .device-link i { margin-left: -11px; margin-top: 8px; box-shadow: 0 0 0 2px var(--panel); }

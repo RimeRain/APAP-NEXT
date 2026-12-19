@@ -26,7 +26,11 @@ public delegate ValueTask<IReadOnlyList<TextHit>> ReadText(Frame frame, PixelRec
 
 public enum CaptureMode { Auto, Wgc, Dxgi, Gdi, PrintWindow }
 public enum InputChannel { SendInput, PostMessage }
-public enum InputKind { Tap, Hold, Release, ReleaseAll, Click, Drag, Scroll, Turn }
+/// <summary>
+/// Press clicks a mouse button where the cursor already is, without placing it. Key names the button:
+/// "right" or "rbutton", "middle" or "mbutton", anything else being the left one.
+/// </summary>
+public enum InputKind { Tap, Hold, Release, ReleaseAll, Click, Drag, Scroll, Turn, Press }
 
 public sealed record InputSettings(
     InputChannel Keyboard = InputChannel.SendInput,

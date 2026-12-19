@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Play, Square, Waypoints } from 'lucide-react'
+import { routesFor } from '../routes'
 import { useSnapshot, useTaskActive } from '../bridge'
 import { ImportRoute, Progress } from '../Jobs'
 import { emergencyStop, useWorkspace } from '../workspace'
@@ -26,7 +27,8 @@ export function FarmPanel({route}: {route?:Route}) {
   const preset = route?.id === selected ? route.farmOptions : undefined
   const draft = preset ? { ...defaults, ...preset, axis: preset.axis, ...changes[selected] } : defaults
   const locked = busy || active || starting || switchingMap
-  const routes = home?.routes.filter(s=>s.mapId===home.atlas.id) ?? []
+  // Ordinary lines only: the lines of the farm batch are not run by this task.
+  const routes = routesFor(home?.routes, 'patrol', home?.atlas.id)
   const bases = route?.points.flatMap((p,i)=>p.station ? [{...p.station,i}] : []) ?? []
   const job = {plugin:'farm' as const,category:'daily' as const,routeId:selected,rounds:draft.rounds || 1,resume:false,
     deathRetryCount:draft.deathRetryCount,

@@ -9,12 +9,14 @@ export function t(key: string, params?: Record<string, string | number>, fallbac
   const text = Object.hasOwn(words, key) ? words[key] : words[fallback]
   return params ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? '')) : text
 }
-export function discoveryDetail({ detail, counts, encounter, unlocated }: Discovery) {
+export function discoveryDetail({ detail, counts, encounter, unlocated, source }: Discovery) {
   if (encounter) {
     const goal = Number(detail.split('|')[1])
     return (Number.isInteger(goal) && goal >= 0 ? t('task.pointNumber', { n: goal + 1 }) + ' · ' : '') +
       t(unlocated ? 'find.encounterUnknown' : 'find.encounterPose')
   }
+  // A mark of the farm batch says where it came from and on which channel the kibo was seen.
+  if (source.startsWith('farm_shiny:')) return t('kibo.farmSource') + ' · ' + t(detail)
   if (!counts) return detail
   const text = t(counts.key, { mini: counts.mini, world: counts.world })
   return counts.reviewed ? t('discovery.reviewed', { text }) : text

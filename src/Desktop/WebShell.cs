@@ -90,8 +90,9 @@ internal sealed partial class Shell
         bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
         bool tile = uri.AbsolutePath == "/tile";
         bool overview = uri.AbsolutePath == "/overview.jpg";
+        bool found = uri.AbsolutePath == "/found.jpg";
         if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && !cursor && !kibo && !tile && !overview && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+            (!icon && !cursor && !kibo && !tile && !overview && !found && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
             return;
@@ -128,6 +129,16 @@ internal sealed partial class Shell
         if (overview)
         {
             ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasOverview(map)));
+            return;
+        }
+        if (found)
+        {
+            // A picture kept when a special kibo was found. Only names the workbench handed out resolve to a file.
+            args.Response = _workspace.FoundImage(query["name"] ?? "") is { } shot
+                ? core.Environment.CreateWebResourceResponse(
+                    new FileStream(shot, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), 200, "OK",
+                    "Content-Type: image/jpeg\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff")
+                : core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
             return;
         }
         string? path = icon ? _workspace.IconPath(Path.GetFileName(uri.AbsolutePath))

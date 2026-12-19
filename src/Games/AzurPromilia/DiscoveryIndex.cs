@@ -3,15 +3,23 @@ using System.Globalization;
 
 namespace Apap.Games.AzurPromilia;
 
+public enum OverlaySource { Both, Patrol, Shiny }
+
 public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     IReadOnlyDictionary<long, DiscoveryMeasurement> Measurements)
 {
     // Journal timestamps are local. The game day changes at 04:00, not midnight.
     public static DateTime ScanDay(DateTimeOffset local) => local.DateTime.AddHours(-4).Date;
 
-    public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special, DateTime scanDay) => Rows.Where(d =>
+    public static long ScanStartMs(DateTimeOffset local) =>
+        new DateTimeOffset(ScanDay(local).AddHours(4), local.Offset).ToUnixTimeMilliseconds();
+
+    public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special, DateTime scanDay,
+        OverlaySource source = OverlaySource.Both) => Rows.Where(d =>
         d.MapId == atlas.Id && string.IsNullOrEmpty(d.Review) && atlas.Contains(d.Position) &&
         (d.Source == "manual" || ScanDay(d.Time) == scanDay) &&
+        (d.Kind != "discovery.special" || source == OverlaySource.Both ||
+            d.Source.StartsWith("farm_shiny:", StringComparison.Ordinal) == (source == OverlaySource.Shiny)) &&
         (eggs && d.Kind == "discovery.egg" || special && d.Kind == "discovery.special") &&
         !d.Detail.EndsWith("|unknown", StringComparison.Ordinal)).ToArray();
 

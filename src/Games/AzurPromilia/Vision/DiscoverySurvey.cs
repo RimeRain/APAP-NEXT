@@ -51,6 +51,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
     public bool Reviewing => _started.HasValue;
     public ReviewEvent Review { get; private set; }
     public TrackedIcon[] Seen { get; private set; } = [];
+    internal WorldPoint? FixFor(string track) => _tracks.Find(t => t.Key == track)?.Fix;
 
     public void Reset(bool keepConfirmed = false)
     {
@@ -330,6 +331,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 {
     private readonly WorldRange? _range = read != null && locale != null ? new(read, locale) : null;
     private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: !exploring);
+    private DiscoverySurvey? _farmSurvey;
     private DiscoveryVision? _vision;
     private long _frame = -1;
     private long _next;
@@ -342,6 +344,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 
     public void Reset()
     {
+        _farmSurvey?.Reset();
         _survey.Reset(keepConfirmed: true);
         _range?.Reset();
         ScannedFrame = null;
@@ -349,6 +352,44 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
         _frame = -1;
         _next = 0;
         LastHits = [];
+    }
+
+    private DiscoveryVision? OpenVision(RunContext run)
+    {
+        if (Disabled) return null;
+        _vision ??= DiscoveryVision.Open(modelRoot);
+        if (_vision == null)
+        {
+            Disabled = true;
+            run.Log.Add("discovery.disabled");
+        }
+        return _vision;
+    }
+
+    // FarmLine owns the single transactional find + hold. Never publish a patrol mark here.
+    // A farm encounter may happen in combat; collect dual-channel fixes without a patrol brake.
+    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint position, RunContext run)
+    {
+        if (Disabled || scene.MiniMap is not { } region || frame.Sequence != scene.FrameId ||
+            !atlas.Contains(position) || frame.CapturedMs < _next) return default;
+        try
+        {
+            if (OpenVision(run) is not { } vision) return default;
+            var hits = vision.Observe(frame, region, specialOnly: true);
+            _farmSurvey ??= new(atlas, miniMetersPerPixel);
+            _farmSurvey.Add(frame.CapturedMs, position, hits, vision.Fingerprint);
+            if (_farmSurvey.ReusedView) return (null, null, true);
+            if (_farmSurvey.Seen.Length == 0) return default;
+            var best = _farmSurvey.Seen.MaxBy(t => t.Hit.Score);
+            return (best.Hit, _farmSurvey.FixFor(best.Track), false);
+        }
+        catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or ArgumentException or IOException)
+        {
+            run.Log.Add("discovery.failed", ex.GetType().Name);
+            _farmSurvey?.Reset();
+            _next = frame.CapturedMs + 1800;
+            return default;
+        }
     }
 
     public bool Scan(Frame frame, Scene scene, WorldPoint position, RunContext run)
@@ -372,17 +413,11 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
                 _survey.Reset();
                 FinishDay();
             }
-            _vision ??= DiscoveryVision.Open(modelRoot);
-            if (_vision == null)
-            {
-                Disabled = true;
-                run.Log.Add("discovery.disabled");
-                return false;
-            }
-            LastHits = _vision.Observe(frame, region);
+            if (OpenVision(run) is not { } vision) return false;
+            LastHits = vision.Observe(frame, region);
             _range?.Collect(_survey, frame);
-            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, _vision.Fingerprint);
-            if (!_survey.ReusedView && _vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
+            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint);
+            if (!_survey.ReusedView && vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
                 _range?.Schedule(frame, box, hit.Track);
             if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)

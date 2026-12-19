@@ -146,7 +146,9 @@ public sealed partial class KiboResources
             catch (Exception e) when (Missing(e)) { /* Retain the discovery if an archive is unavailable. */ }
         }
         bool exploring = context.Item.Source.StartsWith(ScanPrefix, StringComparison.Ordinal);
-        string source = FarmSource(item) ? "find.farm" : exploring ? "kibo.exploring" : context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
+        // A mark whose source names a farm batch comes from that task, not from a person.
+        string source = item.Source.StartsWith("farm_shiny:", StringComparison.Ordinal) ? "kibo.farmSource"
+            : FarmSource(item) ? "find.farm" : exploring ? "kibo.exploring" : context.RunId.HasValue ? "kibo.automatic" : "kibo.manualSource";
         return new(references, evidence.OrderByDescending(x => x.World)
             .ThenByDescending(x => x.Reason is "kibo.passed" or "kibo.detected").ThenBy(x => x.Time).Take(12)
             .OrderBy(x => x.Time).ToArray(), exploring ? "" : context.RouteName, source, context.RunId, evidence.Count);

@@ -1,0 +1,46 @@
+{
+  "id": "",
+  "name": "浮蝶_雾叶密林·星脉节点_区域2",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "loop": false,
+  "flight": true,
+  "purpose": "farm_shiny",
+  "points": [
+    {
+      "x": 653.636,
+      "y": 1066.541,
+      "altitude": 166.2,
+      "kind": "takeoff",
+      "radius": 45,
+      "layer": 0,
+      "travel": "ground",
+      "teleport": {
+        "x": 642.972,
+        "y": 1063.101
+      }
+    },
+    {
+      "x": 506.5,
+      "y": 1194.702,
+      "altitude": 146.4,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 471.701,
+      "y": 1190.503,
+      "altitude": 129.7,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "sourceId": "farm:auto_0adcc323"
+}

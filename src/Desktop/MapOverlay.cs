@@ -339,6 +339,9 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
 
     private static readonly Pen PlannedLine = new(Brushes.Gold, 2.5) { DashStyle = DashStyles.Dash };
     private static readonly Pen ActualLine = new(Brushes.Cyan, 2.5);
+    private static readonly Pen EngageRing = new(Brushes.Gold, 1) { DashStyle = DashStyles.Dash };
+    private static readonly Pen LeashRing = new(Brushes.Orange, 1.5);
+    private static readonly Apap.Games.AzurPromilia.Farm.FarmSettings FightRanges = new();
     private static readonly Pen Shadow = new(Ink, 4.5);
 
     private readonly StrokeCache _planStroke = new(), _trailStroke = new();
@@ -409,6 +412,18 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     {
         double scale = width / s.Options.Range;
         if (s.Plan != null) _planStroke.Draw(dc, s.Plan, PlannedLine, center, width, scale);
+        if (s.CombatStops is { } stops)
+        {
+            double outer = FightRanges.EarlyEngageRadiusM * scale, inner = FightRanges.MaxLeashM * scale;
+            foreach (var stop in stops)
+            {
+                var point = new Point(width / 2 + (stop.X - center.X) * scale, width / 2 + (stop.Y - center.Y) * scale);
+                if (point.X < -outer || point.X > width + outer || point.Y < -outer || point.Y > width + outer) continue;
+                dc.DrawEllipse(null, EngageRing, point, outer, outer);
+                dc.DrawEllipse(null, LeashRing, point, inner, inner);
+                dc.DrawEllipse(Brushes.Orange, Outline, point, 3, 3);
+            }
+        }
         if (s.Trail != null) _trailStroke.Draw(dc, s.Trail, ActualLine, center, width, scale);
         if (s.Target is { } target) dc.DrawEllipse(Brushes.Gold, Outline,
             new(width / 2 + (target.X - center.X) * scale, width / 2 + (target.Y - center.Y) * scale), 5, 5);
@@ -424,6 +439,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         double radius = mini ? 24 : 32;
         dc.PushTransform(new ScaleTransform(ActualWidth / w, ActualHeight / h));
         dc.PushClip(new RectangleGeometry(rect, radius, radius));
+        if (mini && view.Dim) dc.PushOpacity(.6);
         if (mini)
         {
             dc.PushOpacity(s.Options.Opacity / 100.0);
@@ -566,6 +582,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         }
         else if (view.Detail) dc.Pop();
         if (!mini && !_through) DrawSettings(dc, w, h, s);
+        if (mini && view.Dim) dc.Pop();
         dc.Pop(); dc.Pop();
     }
 

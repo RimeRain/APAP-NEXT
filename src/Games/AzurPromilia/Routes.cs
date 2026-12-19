@@ -57,10 +57,16 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
     }
 }
 
+/// <summary>
+/// Height is an estimate of the floor for layered ground routes. Altitude is different: the world
+/// height a point was recorded at, kept only for tasks that climb and descend by the difference
+/// between points. The editor does not estimate it and the patrol ignores it.
+/// </summary>
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
-    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null, FarmStation? Station = null)
+    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
+    double? Altitude = null, FarmStation? Station = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -71,8 +77,27 @@ public sealed record FarmPreset(bool Smart, string[]? Axis, int Delay, int Death
 public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
-    bool Flight = false, bool PreviewOnly = false, FarmPreset? FarmOptions = null)
+    bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol, FarmPreset? FarmOptions = null,
+    string? SourceId = null)
 {
+    /// <summary>
+    /// What the line was before it was stored here: the identifier it has where it was made. It does not
+    /// change with the file name, so two copies of one line, a personal one and a shipped one, share it
+    /// even after one of them was corrected. A line made in the editor has none.
+    /// </summary>
+    public string Identity => SourceId is { Length: > 0 } source ? "id:" + source : "name:" + Name;
+
+    /// <summary>
+    /// What a line holds, without the three fields that only tell which copy it is: its id, its revision
+    /// and the hash of the file it was edited from. Two lines with one key hold the same points.
+    /// </summary>
+    public string ContentKey()
+    {
+        Route content = this with { Id = "", BaseHash = null, Revision = 0, SourceId = null };
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(content, JsonFile.Options)));
+    }
+
     // Existing imported boss names predate language tags and were calibrated on the Simplified Chinese client.
     [System.Text.Json.Serialization.JsonIgnore]
     public string ClientLocale => Points.FirstOrDefault() is { BossName: { Length: > 0 } } first
@@ -115,6 +140,8 @@ public sealed record Route(
     public Route Checked(AtlasInfo atlas, bool editing = false)
     {
         if (MapId != atlas.Id || MapVersion != atlas.Version) throw new DataError("route.version");
+        // A line of an unknown purpose, or a farm line that is not flown, is run by no task.
+        if (!RoutePurpose.Known(Purpose) || Purpose == RoutePurpose.FarmShiny && !Flight) throw new DataError("route.purpose");
         if (Points == null || (!editing && Points.Length == 0) || Points.Length > 4096)
             throw new DataError("route.pointCount");
         if (!editing && (string.IsNullOrWhiteSpace(Name) || Name.Length > 100))
@@ -142,6 +169,8 @@ public sealed record Route(
                 throw new DataError("farm.zoneError");
             if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > 30 ||
                 (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
+            if (point.Altitude is { } altitude && (!double.IsFinite(altitude) || altitude < -2000 || altitude > 5000))
+                throw new DataError("route.altitude");
             if (!editing && Flight && (Loop || !LevelFlightLeg(i > 0 ? points[i-1] : null, point, Points[0].Layer)))
                 throw new DataError("route.flight");
             points[i] = point with
@@ -169,7 +198,33 @@ public sealed record Route(
     }
 }
 
+/// <summary>
+/// What a stored line is for. An ordinary line states no purpose: it runs with the patrol and with the
+/// farm task, which sets its stations on it. A line of the farm batch states its own purpose and runs
+/// with that task only. Lines of different purposes are kept apart everywhere: each page lists its own.
+/// <see cref="Accepts"/> is the single gate.
+/// </summary>
+public static class RoutePurpose
+{
+    public const string Patrol = "patrol", FarmShiny = "farm_shiny";
+
+    public static bool Known(string? purpose) => purpose is Patrol or FarmShiny;
+
+    /// <summary>Whether the task named by its plugin identifier may run this line.</summary>
+    public static bool Accepts(Route route, string plugin) => plugin switch
+    {
+        Patrol or "farm" => route.Purpose == Patrol,
+        FarmShiny => route.Purpose == FarmShiny,
+        _ => false,
+    };
+}
+
+/// <summary>
+/// What a line contains, without the two fields that only identify the copy: its id and its revision.
+/// Two lines with the same key are the same line.
+/// </summary>
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
-    int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart);
+    int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart,
+    string Purpose = RoutePurpose.Patrol);
 public sealed record Leg(int From, int To, WorldPoint[] Path, bool Gap, int Layer, Travel Travel);
 public sealed record RoutePlan(Leg[] Legs, double Distance);

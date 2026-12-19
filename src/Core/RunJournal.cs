@@ -58,6 +58,7 @@ public sealed partial class RunJournal : IAsyncDisposable
                 id INTEGER PRIMARY KEY, time INTEGER NOT NULL, kind TEXT NOT NULL,
                 x REAL NOT NULL, y REAL NOT NULL, map TEXT NOT NULL, origin TEXT NOT NULL, note TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS discovery_map_kind_time ON discoveries(map,kind,time);
+            CREATE INDEX IF NOT EXISTS discovery_origin ON discoveries(origin);
             CREATE TABLE IF NOT EXISTS discovery_review (
                 id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS discovery_quality (id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,
@@ -67,6 +68,11 @@ public sealed partial class RunJournal : IAsyncDisposable
             CREATE INDEX IF NOT EXISTS proof_track ON discovery_proof(track);
             CREATE TABLE IF NOT EXISTS cycles (
                 name TEXT NOT NULL, day TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(name,day));
+            CREATE TABLE IF NOT EXISTS line_events (
+                id INTEGER PRIMARY KEY, time INTEGER NOT NULL, scope TEXT NOT NULL, line TEXT NOT NULL,
+                kind TEXT NOT NULL, note TEXT NOT NULL, x REAL, y REAL, image TEXT NOT NULL, state TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS line_events_scope ON line_events(scope,kind,state,time);
+            DROP TABLE IF EXISTS held_lines;
             CREATE TABLE IF NOT EXISTS completions (
                 run INTEGER NOT NULL, goal INTEGER NOT NULL, subject TEXT NOT NULL, day TEXT NOT NULL, at_ms INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS completions_run ON completions(run);
@@ -78,6 +84,11 @@ public sealed partial class RunJournal : IAsyncDisposable
                 batch INTEGER NOT NULL, slot INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(batch,slot));
             UPDATE batches SET closed=2 WHERE closed=0;
             UPDATE runs SET status='task.interrupted' WHERE status='task.running';
+            -- The farm batch used to be called farm, before the farm task arrived.
+            UPDATE line_events SET scope='farm_shiny' WHERE scope='farm';
+            UPDATE discoveries SET origin='farm_shiny:' || substr(origin, 6) WHERE origin LIKE 'farm:%';
+            UPDATE line_events SET note='farmShiny.hit.' || substr(note, 10) WHERE note LIKE 'farm.hit.%';
+            UPDATE discoveries SET note='farmShiny.hit.' || substr(note, 10) WHERE note LIKE 'farm.hit.%';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.
         foreach (var column in new[] { "route_id", "map_id", "reason" })

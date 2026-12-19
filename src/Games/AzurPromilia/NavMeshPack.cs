@@ -21,7 +21,7 @@ public sealed class NavMeshPack
 
     private const ushort InvalidQ16 = 65535;
     private const int ApnvHeaderBytes = 16;
-    private const int ApnvMetaBytes = 80;
+    private const int ApnvMetaBytes = 78;
     private const int ApgrHeaderBytes = 8;
 
     private readonly byte[] _tags;
@@ -46,6 +46,8 @@ public sealed class NavMeshPack
     public float ObsStep { get; }
     public int TreeCount { get; }
     public bool HasGraphOverlay { get; private set; }
+    private readonly List<(WorldPoint A, WorldPoint B)> _gates = [];
+    private readonly List<(WorldPoint A, WorldPoint B)> _roads2D = [];
 
     private NavMeshPack(
         string mapId, int sceneId, int gridWidth, float cellMeters, float xMin, float zMin,
@@ -126,7 +128,18 @@ public sealed class NavMeshPack
             Path.Combine(mapDir, $"nav_graph_{sid}.apgr"),
             Path.Combine(packDir, $"nav_graph_{sid}.apgr"));
 
-        return LoadFromFiles(mapId, apnvPath, apgrPath);
+        var mesh = LoadFromFiles(mapId, apnvPath, apgrPath);
+        string? roads = FirstExisting(Path.Combine(mapDir, $"road_2d_lines_{sid}.json"),
+            Path.Combine(packDir, $"road_2d_lines_{sid}.json"));
+        if (roads != null)
+        {
+            try { mesh.ReadRoads(File.ReadAllBytes(roads)); }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+            {
+                // An unavailable sketch must not disable the terrain and air walls.
+            }
+        }
+        return mesh;
     }
 
     private static string? FirstExisting(params string[] candidates)
@@ -162,7 +175,7 @@ public sealed class NavMeshPack
         ushort sceneId = BinaryPrimitives.ReadUInt16LittleEndian(apnvBlob[6..8]);
         uint rawLen = BinaryPrimitives.ReadUInt32LittleEndian(apnvBlob[8..12]);
         uint compLen = BinaryPrimitives.ReadUInt32LittleEndian(apnvBlob[12..16]);
-        if (ver != 1 || rawLen < ApnvMetaBytes || compLen == 0 || (long)ApnvHeaderBytes + compLen > apnvBlob.Length)
+        if (ver != 1 || sceneId != SceneIdFor(mapId) || rawLen < ApnvMetaBytes || compLen == 0 || (long)ApnvHeaderBytes + compLen > apnvBlob.Length)
             throw new DataError("nav.meshInvalid");
 
         byte[] payload = DecompressZlib(apnvBlob.Slice(ApnvHeaderBytes, (int)compLen), (int)rawLen);
@@ -235,14 +248,11 @@ public sealed class NavMeshPack
             flags[i] = f;
         }
 
-        bool hasGraph = false;
-        if (!apgrBlob.IsEmpty)
-        {
-            ApplyGraphOverlay(apgrBlob, gw, xmin, zmin, cell, scale, originX, originZ, flags, hardBlock, penalty);
-            hasGraph = true;
-        }
-
         double safeScale = Math.Max(1e-6, scale);
+        var gates = new List<(WorldPoint A, WorldPoint B)>();
+        if (!apgrBlob.IsEmpty)
+            ApplyGraphOverlay(apgrBlob, sceneId, gw, xmin, zmin, cell, safeScale, flags, hardBlock, penalty, gates);
+
         for (uint t = 0; t < nTrees; t++)
         {
             float mx = ReadF32(span, ref o);
@@ -272,14 +282,64 @@ public sealed class NavMeshPack
 
         byte[] wallDist = ComputeWallDistance(flags, gw);
 
-        return new NavMeshPack(
+        var pack = new NavMeshPack(
             mapId, sceneId, gw, cell, xmin, zmin, safeScale, originX, originZ,
             gMin, gStep, oMin, oStep, tags, groundQ16, obsQ16, (int)nTrees,
             flags, wallDist, penalty)
         {
-            HasGraphOverlay = hasGraph
+            HasGraphOverlay = !apgrBlob.IsEmpty
         };
+        pack._gates.AddRange(gates);
+        return pack;
     }
+
+    // V92 hand-drawn road vertices already use centred, north-positive map pixels.
+    internal void ReadRoads(byte[] json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) return;
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var line = item;
+            if (item.ValueKind == System.Text.Json.JsonValueKind.Object && !item.TryGetProperty("pts", out line)) continue;
+            if (line.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            WorldPoint? previous = null;
+            foreach (var point in line.EnumerateArray())
+            {
+                if (point.ValueKind != System.Text.Json.JsonValueKind.Array || point.GetArrayLength() < 2 ||
+                    point[0].ValueKind != System.Text.Json.JsonValueKind.Number || point[1].ValueKind != System.Text.Json.JsonValueKind.Number)
+                {
+                    previous = null;
+                    continue;
+                }
+                var next = new WorldPoint(point[0].GetDouble(), point[1].GetDouble());
+                if (!double.IsFinite(next.X) || !double.IsFinite(next.Y)) { previous = null; continue; }
+                if (previous is { } from && from != next) _roads2D.Add((from, next));
+                previous = next;
+            }
+        }
+    }
+
+    private static WorldPoint PixelToWorld(AtlasInfo atlas, WorldPoint p) =>
+        new((atlas.Width / 2d + p.X) * atlas.MetersPerPixel, (atlas.Height / 2d - p.Y) * atlas.MetersPerPixel);
+
+    private WorldPoint SceneToWorld(AtlasInfo atlas, WorldPoint p) =>
+        PixelToWorld(atlas, new((p.X - OriginX) * Scale, (p.Y - OriginZ) * Scale));
+
+    private WorldPoint WorldToScene(AtlasInfo atlas, WorldPoint p) =>
+        new((p.X / atlas.MetersPerPixel - atlas.Width / 2d) / Scale + OriginX,
+            (atlas.Height / 2d - p.Y / atlas.MetersPerPixel) / Scale + OriginZ);
+
+    internal void AddGroundLines(AtlasInfo atlas, List<(WorldPoint A, WorldPoint B)> walls,
+        List<(WorldPoint A, WorldPoint B)> roads)
+    {
+        foreach (var (a, b) in _gates) walls.Add((SceneToWorld(atlas, a), SceneToWorld(atlas, b)));
+        foreach (var (a, b) in _roads2D) roads.Add((PixelToWorld(atlas, a), PixelToWorld(atlas, b)));
+    }
+
+    // The Felis ground raster stops short of the northern and eastern parts of the atlas.
+    internal bool HasOutsideLines(AtlasInfo atlas, WorldPoint p) =>
+        SceneId == 101 && _gates.Count > 0 && !TryWorldToCell(atlas, p, out _, out _);
 
     public bool TryWorldToCell(AtlasInfo atlas, WorldPoint p, out int row, out int col)
     {
@@ -288,21 +348,12 @@ public sealed class NavMeshPack
             row = col = 0;
             return false;
         }
-        double mx = p.X / atlas.MetersPerPixel - atlas.Width / 2d;
-        double my = atlas.Height / 2d - p.Y / atlas.MetersPerPixel;
-        return TryMapPixelToCell(mx, my, GridWidth, XMin, ZMin, CellMeters, Scale, OriginX, OriginZ, out row, out col);
+        var scene = WorldToScene(atlas, p);
+        return TrySceneToCell(scene.X, scene.Y, GridWidth, XMin, ZMin, CellMeters, out row, out col);
     }
 
-    public WorldPoint CellToWorld(AtlasInfo atlas, int row, int col)
-    {
-        double wx = XMin + col * (double)CellMeters;
-        double wz = ZMin + row * (double)CellMeters;
-        double mx = (wx - OriginX) * Scale;
-        double my = (wz - OriginZ) * Scale;
-        return new(
-            (atlas.Width / 2d + mx) * atlas.MetersPerPixel,
-            (atlas.Height / 2d - my) * atlas.MetersPerPixel);
-    }
+    public WorldPoint CellToWorld(AtlasInfo atlas, int row, int col) =>
+        SceneToWorld(atlas, new(XMin + col * (double)CellMeters, ZMin + row * (double)CellMeters));
 
     public bool IsWalkable(AtlasInfo atlas, WorldPoint p) =>
         TryWorldToCell(atlas, p, out int r, out int c) && IsCellWalkable(r, c);
@@ -347,20 +398,35 @@ public sealed class NavMeshPack
         return mult;
     }
 
-    public bool SegmentWalkable(AtlasInfo atlas, WorldPoint a, WorldPoint b, float maxStepHeight = 2.0f)
+    public bool SegmentWalkable(AtlasInfo atlas, WorldPoint a, WorldPoint b, float maxStepHeight = 2.0f) =>
+        CheckSegment(atlas, a, b, false, false, maxStepHeight);
+
+    public bool SegmentLineOfSight(AtlasInfo atlas, WorldPoint a, WorldPoint b) =>
+        CheckSegment(atlas, a, b, true, false);
+
+    // GroundPlanner checks continuous walls and fences separately, including outside the raster.
+    internal bool CheckSegment(AtlasInfo atlas, WorldPoint a, WorldPoint b, bool shortcut, bool allowOutside,
+        float maxStepHeight = 2f)
     {
         if (!TryWorldToCell(atlas, a, out int r0, out int c0) ||
             !TryWorldToCell(atlas, b, out int r1, out int c1))
-            return false;
-        if (!IsCellPassable(r0, c0) || !IsCellPassable(r1, c1)) return false;
-
-        int steps = Math.Max(1, Math.Max(Math.Abs(r1 - r0), Math.Abs(c1 - c0)));
+        {
+            if (!allowOutside) return false;
+            if (!ClipToGrid(WorldToScene(atlas, a), WorldToScene(atlas, b), GridWidth, XMin, ZMin, CellMeters,
+                out r0, out c0, out r1, out c1))
+                return true;
+        }
+        if (!(shortcut ? IsCellWalkable(r0, c0) : IsCellPassable(r0, c0))) return false;
+        int steps = Math.Max(Math.Abs(r1 - r0), Math.Abs(c1 - c0));
+        if (shortcut) maxStepHeight = 1.15f;
         bool hasPrev = TryCellGroundHeight(r0, c0, out float prevH);
         for (int k = 1; k <= steps; k++)
         {
             int rr = (int)Math.Round(r0 + (r1 - r0) * (double)k / steps);
             int cc = (int)Math.Round(c0 + (c1 - c0) * (double)k / steps);
-            if (!IsCellPassable(rr, cc)) return false;
+            int idx = rr * GridWidth + cc;
+            if (!(shortcut ? IsCellWalkable(rr, cc) : IsCellPassable(rr, cc))) return false;
+            if (shortcut && k < steps && (_wallDist[idx] < 2 || _penalty[idx] >= 1.5f)) return false;
             if (TryCellGroundHeight(rr, cc, out float h))
             {
                 if (hasPrev && Math.Abs(h - prevH) > maxStepHeight) return false;
@@ -371,32 +437,8 @@ public sealed class NavMeshPack
         return true;
     }
 
-    public bool SegmentLineOfSight(AtlasInfo atlas, WorldPoint a, WorldPoint b)
-    {
-        if (!TryWorldToCell(atlas, a, out int r0, out int c0) ||
-            !TryWorldToCell(atlas, b, out int r1, out int c1))
-            return false;
-        int steps = Math.Max(Math.Abs(r1 - r0), Math.Abs(c1 - c0));
-        if (steps == 0) return IsCellWalkable(r0, c0);
-        bool hasPrev = TryCellGroundHeight(r0, c0, out float prevH);
-        for (int k = 1; k <= steps; k++)
-        {
-            int rr = (int)Math.Round(r0 + (r1 - r0) * (double)k / steps);
-            int cc = (int)Math.Round(c0 + (c1 - c0) * (double)k / steps);
-            int idx = rr * GridWidth + cc;
-            if ((_flags[idx] & FlagLandPassable) == 0) return false;
-            if (k < steps && (_wallDist[idx] < 2 || _penalty[idx] >= 1.5f)) return false;
-            if (TryCellGroundHeight(rr, cc, out float h))
-            {
-                if (hasPrev && Math.Abs(h - prevH) > 1.15f) return false;
-                prevH = h;
-                hasPrev = true;
-            }
-        }
-        return true;
-    }
-
-    public WorldPoint? SnapWalkable(AtlasInfo atlas, WorldPoint p, int maxRadiusCells = 12)
+    public WorldPoint? SnapWalkable(AtlasInfo atlas, WorldPoint p, int maxRadiusCells = 12,
+        Func<WorldPoint, WorldPoint, bool>? canConnect = null)
     {
         if (!TryWorldToCell(atlas, p, out int r0, out int c0)) return null;
         if (IsCellWalkable(r0, c0)) return p;
@@ -414,7 +456,7 @@ public sealed class NavMeshPack
                     if (!IsCellWalkable(r, c)) continue;
                     int dr = r - r0, dc = c - c0;
                     int d2 = dr * dr + dc * dc;
-                    if (d2 < bestD2)
+                    if (d2 < bestD2 && (canConnect == null || canConnect(p, CellToWorld(atlas, r, c))))
                     {
                         bestD2 = d2;
                         bestR = r;
@@ -455,8 +497,12 @@ public sealed class NavMeshPack
         double mx, double my, int gw, float xmin, float zmin, float cell,
         double scale, double ox, double oz, out int row, out int col)
     {
-        double wx = mx / scale + ox;
-        double wz = my / scale + oz;
+        return TrySceneToCell(mx / scale + ox, my / scale + oz, gw, xmin, zmin, cell, out row, out col);
+    }
+
+    private static bool TrySceneToCell(double wx, double wz, int gw, float xmin, float zmin, float cell,
+        out int row, out int col)
+    {
         int c = (int)Math.Round((wx - xmin) / cell);
         int r = (int)Math.Round((wz - zmin) / cell);
         if (r < 0 || r >= gw || c < 0 || c >= gw)
@@ -469,9 +515,32 @@ public sealed class NavMeshPack
         return true;
     }
 
+    // Clip against the outer half-cell edges. Both endpoints may be outside on opposite sides.
+    private static bool ClipToGrid(WorldPoint a, WorldPoint b, int gw, float xmin, float zmin, float cell,
+        out int r0, out int c0, out int r1, out int c1)
+    {
+        r0 = c0 = r1 = c1 = 0;
+        double enter = 0, exit = 1;
+        bool ClipAxis(double start, double delta, double min)
+        {
+            double lo = min - cell * .5, hi = min + (gw - .5) * cell;
+            if (delta == 0) return start >= lo && start <= hi;
+            double t0 = (lo - start) / delta, t1 = (hi - start) / delta;
+            enter = Math.Max(enter, Math.Min(t0, t1));
+            exit = Math.Min(exit, Math.Max(t0, t1));
+            return enter <= exit;
+        }
+        if (!ClipAxis(a.X, b.X - a.X, xmin) || !ClipAxis(a.Y, b.Y - a.Y, zmin)) return false;
+        int Index(double u, double min) => Math.Clamp((int)Math.Round((u - min) / cell), 0, gw - 1);
+        var first = Geometry.Lerp(a, b, enter);
+        var last = Geometry.Lerp(a, b, exit);
+        (r0, c0, r1, c1) = (Index(first.Y, zmin), Index(first.X, xmin), Index(last.Y, zmin), Index(last.X, xmin));
+        return true;
+    }
+
     private static void ApplyGraphOverlay(
-        ReadOnlySpan<byte> blob, int gw, float xmin, float zmin, float cell,
-        double scale, double ox, double oz, byte[] flags, bool[] hardBlock, float[] penalty)
+        ReadOnlySpan<byte> blob, int sceneId, int gw, float xmin, float zmin, float cell, double scale,
+        byte[] flags, bool[] hardBlock, float[] penalty, List<(WorldPoint A, WorldPoint B)> gates)
     {
         if (blob.Length < ApgrHeaderBytes) throw new DataError("nav.meshInvalid");
         if (blob[0] != (byte)'A' || blob[1] != (byte)'P' || blob[2] != (byte)'G' || blob[3] != (byte)'R')
@@ -483,13 +552,8 @@ public sealed class NavMeshPack
         var span = payload.AsSpan();
         int o = 0;
         if (span.Length < 24) throw new DataError("nav.meshInvalid");
-        _ = ReadU32(span, ref o);
-        _ = ReadF32(span, ref o);
-        _ = ReadF32(span, ref o);
-        _ = ReadF32(span, ref o);
-        _ = ReadF32(span, ref o);
-
-        double safeScale = Math.Max(1e-6, scale);
+        if (ReadU32(span, ref o) != sceneId) throw new DataError("nav.meshInvalid");
+        o += 16; // Source raster bounds. APGR vertices use absolute scene coordinates.
 
         uint nRoads = ReadU32(span, ref o);
         for (uint i = 0; i < nRoads; i++)
@@ -499,20 +563,16 @@ public sealed class NavMeshPack
             ushort nPts = ReadU16(span, ref o);
             if (o + nPts * 12 > span.Length) throw new DataError("nav.meshInvalid");
             int thickness = kind == 2 ? 1 : 0;
-            int prevR = -1, prevC = -1;
+            WorldPoint prev = default;
             for (int p = 0; p < nPts; p++)
             {
-                float mx = ReadF32(span, ref o);
-                float my = ReadF32(span, ref o);
-                _ = ReadF32(span, ref o);
-                if (TryMapPixelToCell(mx, my, gw, xmin, zmin, cell, safeScale, ox, oz, out int r, out int c))
-                {
-                    if (prevR >= 0) RasterizeLine(flags, gw, prevR, prevC, r, c, FlagRoad, thickness);
-                    else MarkFlagBox(flags, gw, r, c, thickness, FlagRoad);
-                    prevR = r;
-                    prevC = c;
-                }
-                else prevR = prevC = -1;
+                float x = ReadF32(span, ref o);
+                _ = ReadF32(span, ref o); // elevation
+                float z = ReadF32(span, ref o);
+                var next = new WorldPoint(x, z);
+                if (ClipToGrid(p == 0 ? next : prev, next, gw, xmin, zmin, cell, out int r, out int c, out int rr, out int cc))
+                    RasterizeLine(flags, gw, r, c, rr, cc, FlagRoad, thickness);
+                prev = next;
             }
         }
 
@@ -521,14 +581,14 @@ public sealed class NavMeshPack
         if (o + (long)nObs * 20 > span.Length) throw new DataError("nav.meshInvalid");
         for (uint i = 0; i < nObs; i++)
         {
-            float mx = ReadF32(span, ref o);
-            float my = ReadF32(span, ref o);
-            _ = ReadF32(span, ref o);
+            float x = ReadF32(span, ref o);
+            _ = ReadF32(span, ref o); // elevation
+            float z = ReadF32(span, ref o);
             float rMap = ReadF32(span, ref o);
             int kind = (int)Math.Round(ReadF32(span, ref o));
-            if (!TryMapPixelToCell(mx, my, gw, xmin, zmin, cell, safeScale, ox, oz, out int rr, out int cc))
+            if (!TrySceneToCell(x, z, gw, xmin, zmin, cell, out int rr, out int cc))
                 continue;
-            double rMeters = rMap / safeScale;
+            double rMeters = rMap / scale;
             if (kind is 0 or 1 or 3)
             {
                 if (rMeters < 0.40) continue;
@@ -556,23 +616,20 @@ public sealed class NavMeshPack
             byte gkind = span[o++];
             ushort nPts = ReadU16(span, ref o);
             if (o + nPts * 8 > span.Length) throw new DataError("nav.meshInvalid");
-            int firstR = -1, firstC = -1, prevR = -1, prevC = -1;
+            WorldPoint first = default, prev = default;
             for (int p = 0; p < nPts; p++)
             {
-                float mx = ReadF32(span, ref o);
-                float my = ReadF32(span, ref o);
-                if (TryMapPixelToCell(mx, my, gw, xmin, zmin, cell, safeScale, ox, oz, out int r, out int c))
-                {
-                    if (firstR < 0) { firstR = r; firstC = c; }
-                    if (prevR >= 0) RasterizeLine(flags, gw, prevR, prevC, r, c, FlagAirWall, 1);
-                    else MarkFlagBox(flags, gw, r, c, 1, FlagAirWall);
-                    prevR = r;
-                    prevC = c;
-                }
-                else prevR = prevC = -1;
+                var next = new WorldPoint(ReadF32(span, ref o), ReadF32(span, ref o));
+                if (p == 0) first = next;
+                else gates.Add((prev, next));
+                prev = next;
             }
-            if ((gkind & 1) != 0 && firstR >= 0 && prevR >= 0)
-                RasterizeLine(flags, gw, prevR, prevC, firstR, firstC, FlagAirWall, 1);
+            if ((gkind & 1) != 0 && nPts > 2 && prev != first) gates.Add((prev, first));
+        }
+        foreach (var (a, b) in gates)
+        {
+            if (ClipToGrid(a, b, gw, xmin, zmin, cell, out int r, out int c, out int rr, out int cc))
+                RasterizeLine(flags, gw, r, c, rr, cc, FlagAirWall, 1);
         }
     }
 

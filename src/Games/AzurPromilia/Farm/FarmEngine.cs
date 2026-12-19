@@ -18,7 +18,6 @@ public sealed partial class FarmEngine : IDisposable
 {
     private enum Mode { Origin, Travel, Mount, Land, Recover, Fight, Climb }
     private enum MountPhase { Check, Verify, Settled, AfterEscape, Confirm, LongHold, LongProbe }
-    private enum LandPhase { Watch, Settle }
 
     private readonly GameSession _game;
     private readonly Positioning _position;
@@ -108,7 +107,8 @@ public sealed partial class FarmEngine : IDisposable
     private bool _longDone, _fromLong;
     private long _mountAt, _mountStartedAt, _lostTickAt;
 
-    private LandPhase _landPhase;
+    private readonly LandingSettle _settle = new();
+    private long? _landingCheckAt;
     private LandingScan? _landingScan;
     private Next _landNext;
     private int _landTries, _landZone;
@@ -185,6 +185,7 @@ public sealed partial class FarmEngine : IDisposable
         if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
         {
+            if (_mode == Mode.Land) _settle.Reset();
             if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
             {
                 run.Log.Add("farmShiny.reviewHud", run.Live.Overlay);
@@ -199,7 +200,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
-        if (frame.Sequence == _seen && (_mode is Mode.Fight or Mode.Travel || _landingScan != null)) return FarmStep.Running;
+        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land) return FarmStep.Running;
         _content = frame.Content;
         if (frame.Sequence != _seen)
         {
@@ -261,7 +262,7 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Origin => Origin(run, scene, now),
             Mode.Travel => Travel(run, now),
             Mode.Mount => Mount(run, now),
-            Mode.Land => Land(run, now),
+            Mode.Land => Land(run, now, scene, frame.CapturedMs),
             Mode.Recover => Recover(run, now),
             Mode.Climb => Climb(run, now),
             _ => Fight(run, now),
@@ -289,6 +290,7 @@ public sealed partial class FarmEngine : IDisposable
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
         _landingScan?.Resume(now);
+        if (_mode == Mode.Land) ResetLandingCheck();
         if (_mode == Mode.Fight)
         {
             long credit = Math.Max(0, now - _lastStepAt) + _combatGap.Reset(_lastStepAt);

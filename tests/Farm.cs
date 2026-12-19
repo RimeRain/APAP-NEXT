@@ -23,6 +23,13 @@ internal static partial class Program
             "resume keeps the slot sequence and restores an observation interval");
         Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextKey(15000) == null,
             "observe the last slot before dismounting and never cycle twice");
+        var settle = new LandingSettle();
+        Check(!settle.Ready(0, true) && !settle.Ready(100, false) && !settle.Ready(2599, false) &&
+            settle.Ready(2600, false), "Opening waits 2.5 seconds from the first unmounted observation");
+        Check(!settle.Ready(2700, true) && !settle.Ready(3000, false) && !settle.Ready(5499, false),
+            "Returning flight keys restart the landing delay");
+        settle.Reset();
+        Check(!settle.Ready(9000, false), "A pause or unavailable view cannot finish the landing delay");
         var search = new LockSearch();
         LockAction Probe(long ms, bool star = false, bool target = false, bool exhausted = false) =>
             search.Observe(ms, star, target, exhausted);

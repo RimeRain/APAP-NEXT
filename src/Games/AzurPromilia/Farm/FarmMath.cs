@@ -4,6 +4,19 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 internal enum TargetState { Visible, Wait, Rescan, Clear }
 
+internal sealed class LandingSettle
+{
+    private long? _since;
+    public void Reset() => _since = null;
+
+    public bool Ready(long capturedMs, bool mounted)
+    {
+        if (mounted) { Reset(); return false; }
+        _since ??= capturedMs;
+        return capturedMs - _since >= 2500;
+    }
+}
+
 // One pass per combat landing. A late frame never causes two switches to be sent together.
 internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
 {

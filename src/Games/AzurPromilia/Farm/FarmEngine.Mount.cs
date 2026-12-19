@@ -209,11 +209,17 @@ public sealed partial class FarmEngine
 
     // ---- Landing ----
 
+    private void ResetLandingCheck()
+    {
+        _settle.Reset();
+        _landingCheckAt = null;
+        _landTries = 0;
+    }
+
     private void StartLand(RunContext run, long now, Next next, int zone)
     {
         (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
-        _landPhase = LandPhase.Watch;
-        _landTries = 0;
+        ResetLandingCheck();
         _keys.Stop(run);
         _script.Clear();
         // Nearby nameplates can start landing before the waypoint's arrival test runs.
@@ -230,7 +236,7 @@ public sealed partial class FarmEngine
         _script.Add(new(InputKind.ReleaseAll), 50);
     }
 
-    private FarmStep Land(RunContext run, long now)
+    private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)
     {
         // Step has already checked this fresh frame for a special before any switch or dismount.
         if (_landingScan is { } scan)
@@ -260,7 +266,11 @@ public sealed partial class FarmEngine
             _script.Add(new(InputKind.ReleaseAll), 50);
         }
         if (_script.Tick(now, run)) return FarmStep.Running;
-        if (_landPhase == LandPhase.Settle)
+        _landingCheckAt ??= now;
+        bool worldVisible = scene.Page == "ap.world" && scene.Overlay == null && scene.MiniMap != null;
+        if (!worldVisible)
+            _settle.Reset();
+        else if (_settle.Ready(capturedMs, scene.Mounted))
         {
             _airborne = false;
             if (_landNext == Next.FightHere)
@@ -271,13 +281,15 @@ public sealed partial class FarmEngine
             else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true);
             return FarmStep.Running;
         }
-        // Up to three short presses, each given 650 ms to take effect.
-        if (!_flying || _landTries >= 3)
+        if (now - _landingCheckAt >= 6000)
         {
-            _script.Wait(220);
-            _landPhase = LandPhase.Settle;
-            return FarmStep.Running;
+            run.Release();
+            run.Log.Add("farmShiny.reviewHud", "landing");
+            return FarmStep.Review;
         }
+        // Never treat an exhausted dismount retry budget as evidence of landing.
+        if (!worldVisible || !scene.Mounted || _landTries >= 3)
+            return FarmStep.Running;
         if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
         _landTries++;
         run.Send(Tap("mount", 55));

@@ -376,6 +376,7 @@ internal static partial class Program
         BossStart();
         KiboAssociations(new());
         PartyRotation();
+        FlightProgressChecks();
         Console.WriteLine($"{_passed} checks passed");
     }
 

@@ -116,7 +116,11 @@ public sealed class GroundTravel
             run.Fail(blocked);
             return Arrival.Unavailable;
         }
-        if (scene == null || frame == null) return Arrival.Approaching;
+        if (scene == null || frame == null)
+        {
+            _movement.SuspendFlight();
+            return Arrival.Approaching;
+        }
         if (_route.Flight && !_rotation.LightEffect(frame.CapturedMs))
             _game.Hud.Observe(frame, scene, run, token, _movement.Cruising(run.NowMs) && !_reviewing);
 
@@ -132,7 +136,9 @@ public sealed class GroundTravel
             Reobserve();
         }
         var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
-        if (!_game.IsCurrent(frame)) return Arrival.Approaching;
+        bool current = _game.IsCurrent(frame);
+        if (state != LocationState.Measured || !current) _movement.SuspendFlight();
+        if (!current) return Arrival.Approaching;
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
@@ -177,6 +183,7 @@ public sealed class GroundTravel
             && !scene.Flying && !_rotation.FlightGrace(frame.CapturedMs))
         {
             _movement.Halt(run, true);
+            _movement.SuspendFlight();
             if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;
             run.Status("nav.checkFlight");
             return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Skip(run, "nav.flightLost");
@@ -243,7 +250,7 @@ public sealed class GroundTravel
             if (double.IsFinite(_best)) _reanchors = 0;
             _best = remaining;
         }
-        var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token);
+        var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token, _vertical.Pending);
         if (result == DriveResult.Moving && _game.Foreground && _game.IsCurrent(frame))
             _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs), _vertical.Pending);
         switch (result)
@@ -255,6 +262,8 @@ public sealed class GroundTravel
                 return Interact(scene, run);
             case DriveResult.NoPath:
                 return Recovery(run, "nav.gap", target.Travel == Travel.Air);
+            case DriveResult.TimedOut:
+                return Skip(run, "nav.flightTimeout");
             case DriveResult.Blocked:
             case DriveResult.Reanchor:
                 return Recovery(run, "nav.reanchor", target.Travel == Travel.Air);

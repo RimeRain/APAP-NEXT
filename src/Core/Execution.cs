@@ -11,6 +11,8 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
+
+    public bool AllLinesHeld(IReadOnlySet<string> held) => Lines is { Length: > 0 } && Lines.All(held.Contains);
 }
 public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields, params OutputField[] Extra)
 {
@@ -500,8 +502,18 @@ public sealed partial class Engine : IAsyncDisposable
                         break;
                     }
                 }
-                if (pending.Count > 0 && clock != null && (leader.Rounds == 0 || round < leader.Rounds) && leader.IntervalSec > 0)
-                    await RoundInterval(clock, leader.IntervalSec, lifetime).ConfigureAwait(false);
+                if (pending.Count == 0 || clock == null || leader.Rounds == round) break;
+                if (leader.Lines != null)
+                {
+                    // Keep held maps eligible for manual release while another map is still running.
+                    var held = _journal.OpenLines(leader.Plugin);
+                    if (pending.All(index => jobs[index].AllLinesHeld(held)))
+                    {
+                        _log.Add("wf.idle");
+                        break;
+                    }
+                }
+                if (leader.IntervalSec > 0) await RoundInterval(clock, leader.IntervalSec, lifetime).ConfigureAwait(false);
             }
         }
         if (count != null) return true;

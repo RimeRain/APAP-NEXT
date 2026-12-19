@@ -1331,7 +1331,7 @@
   "editor.estimatedHeight": "标注估算",
   "editor.filterLayer": "仅显示第 {n} 层航点和规划",
   "task.farm_shiny": "刷闪S",
-  "wf.hint.farm_shiny": "沿飞行线路清理战斗点，遇到特殊奇波即停并搁置该线路",
+  "wf.hint.farm_shiny": "沿飞行线路清理战斗点，遇闪后搁置该线路，继续其余线路",
   "nav.farm_shiny": "刷闪S",
   "nav.farm_shiny.sub": "馨西亚妈妈天下第一, 但还是太老了",
   "farmShiny.lines": "刷闪S线路",

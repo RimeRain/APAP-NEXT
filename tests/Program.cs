@@ -209,6 +209,20 @@ internal static partial class Program
             new(2, 10, [new("a", 2, 2, 3, true, 0, false), new("b", 0, 1, 2, false, 10, false)]),
             new(1, 0, [new("c", 1, 1, 0, false, 0, false)])], 30);
         Check(sequence.Validate(3) == 8, "count repeated steps plus shutdown");
+        Check(sequence.Passes().Select(p => p.Remaining).SequenceEqual([5, 4, 3, 2, 1, 0, 0]),
+            "exhausting a group skips only its remaining repeats, not the next group or shutdown accounting");
+        Job[] maps = [new("daily"), new("farm_shiny", Lines: ["A", "B"]), new("farm_shiny", Lines: ["C", "D"])];
+        var held = new HashSet<string> { "B" };
+        var lines = new FlowGroup(3, 10, [new("lines", 2, 1, 0, false, 0, false)]);
+        Check(!maps[1].AllLinesHeld(held), "finding B leaves A in rotation");
+        held.Add("A");
+        Check(maps[1].AllLinesHeld(held) && !lines.AllLinesHeld(maps, 1, "farm_shiny", held),
+            "a held first map does not stop the next map");
+        held.UnionWith(["C", "D"]);
+        Check(lines.AllLinesHeld(maps, 1, "farm_shiny", held) && !sequence.Groups[0].AllLinesHeld(maps, 1, "farm_shiny", held),
+            "only an exhausted line group stops; explicit waits still run");
+        held.Remove("B");
+        Check(!lines.AllLinesHeld(maps, 1, "farm_shiny", held), "resolving B makes it eligible again");
         Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");
         Check(sequence.Passes().Select(p => p.Gap).SequenceEqual([3, 3, 12, 3, 3, 2, 0]), "gap between passes");
         var looped = new Workflow("plan", "test", "", [new(3, 10,

@@ -28,8 +28,8 @@ internal sealed class FarmLine : IActivity
     public int Count => _held ? 0 : Math.Max(0, _route.Points.Length - 1);
     /// <summary>Goals the line dealt with. One that gave up leaves the rest uncounted.</summary>
     public int Reached => _engine?.Index ?? 0;
-    /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
     public bool FindSaved { get; private set; }
+    /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
     public bool Departed => _engine is { Departed: true };
 
     /// <param name="onCleared">Told where a combat point was cleared of mobs.</param>
@@ -115,7 +115,7 @@ internal sealed class FarmLine : IActivity
                 _saveFind = null;
                 run.Log.Add("farmShiny.lineHeld", _route.Name);
                 run.Status("farmShiny.lineHeld");
-                return StepResult.Review;
+                return StepResult.Done;
             case FarmStep.Done:
                 run.Log.Add("farmShiny.summary", $"{_engine!.SpotsCleared}/{_engine.SpotsSkipped}");
                 return StepResult.Done;

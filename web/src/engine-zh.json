@@ -195,7 +195,7 @@
   "farmShiny.hit.screen": "发现特殊奇波（世界标识）",
   "farmShiny.avoided": "该线路遇闪后已搁置，本次不跑",
   "farmShiny.pictureFailed": "遇闪截图保存失败",
-  "farmShiny.lineHeld": "已遇闪并暂停，继续后跳过该线路",
+  "farmShiny.lineHeld": "已记录遇闪并搁置该线路，自动继续其余线路",
   "farmShiny.lineDone": "线路跑完",
   "farmShiny.lineFailed": "线路没能跑完",
   "farmShiny.summary": "清怪点 / 跳过点",

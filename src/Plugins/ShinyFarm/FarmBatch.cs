@@ -23,7 +23,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         named.Distinct(StringComparer.Ordinal).Count() == named.Length && named.All(id => !string.IsNullOrWhiteSpace(id));
 
     // Lines held for a found special kibo are left out. Their engines are never built.
-    private readonly string[] _held = [.. journal.OpenLines(Id)];
+    private readonly IReadOnlySet<string> _held = journal.OpenLines(Id);
+    private long? _finishedFrame;
     private FarmLine? _line;
     private int _index = -1, _goals, _finished;
     private bool _gaveUp, _worked;
@@ -47,30 +48,28 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 run.Log.Add("farmShiny.avoided", lines[next].Name);
                 next++;
             }
-            if (next >= lines.Count && _index < 0)
-            {
-                run.Fail("farmShiny.avoided");
-                return StepResult.Unavailable;
-            }
             if (next >= lines.Count)
                 return _gaveUp ? _worked ? StepResult.Partial : StepResult.Unavailable : StepResult.Done;
+            if (_finishedFrame is { } previous && (frame == null || frame.Sequence == previous))
+                return StepResult.Continue;
             _index = next;
             // Each line counts its goals from where the lines before it stopped.
             _goals += _finished;
             line = _line = new FarmLine(lines[next], session(), journal, shots, onCleared, _goals);
         }
         var result = await line.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
-        if (result == StepResult.Continue || result == StepResult.Review && !line.FindSaved) return result;
+        if (result is StepResult.Continue or StepResult.Review) return result;
+        _finishedFrame = frame?.Sequence;
         // A line that gave up counts the goals it dealt with, not the ones it never flew to.
-        _finished = result == StepResult.Done ? line.Count : line.Reached;
+        _finished = result == StepResult.Done && !line.FindSaved ? line.Count : line.Reached;
         // A line that had goals ran. The first of them starts the interval before the next round.
         if (line.Departed) run.PartEnded();
         // A line that gave up leaves the batch partial when another line ran, and unavailable when none did.
-        _gaveUp |= result is not (StepResult.Done or StepResult.Review);
+        _gaveUp |= result != StepResult.Done;
         _worked |= line.Count > 0 && (result == StepResult.Done || line.Departed);
         line.Dispose();
         _line = null;
-        return result == StepResult.Review ? StepResult.Review : StepResult.Continue;
+        return StepResult.Continue;
     }
 
     public void Reset()

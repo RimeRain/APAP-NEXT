@@ -276,9 +276,9 @@ public sealed partial class FarmEngine
             if (_landNext == Next.FightHere)
             {
                 _landed = true;
-                StartFight(run, now, _points[_index].Position, null, false);
+                StartFight(run, now, _points[_index].Position, null, false, _settle.Since);
             }
-            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true);
+            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true, _settle.Since);
             return FarmStep.Running;
         }
         if (now - _landingCheckAt >= 6000)

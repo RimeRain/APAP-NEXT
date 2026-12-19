@@ -7,6 +7,7 @@ internal enum TargetState { Visible, Wait, Rescan, Clear }
 internal sealed class LandingSettle
 {
     private long? _since;
+    public long? Since => _since;
     public void Reset() => _since = null;
 
     public bool Ready(long capturedMs, bool mounted)
@@ -56,12 +57,22 @@ internal sealed class LockSearch
     private long _deadline;
 
     private bool _opening;
-    public void Start(bool opening = false) => (Attempts, SawStar, _deadline, _opening) = (0, false, 0, opening);
-    public void Delay(long ms) => _deadline += ms;
+    private long? _landingAt;
+    public void Start(bool opening = false, long? landingAt = null)
+    {
+        (Attempts, SawStar, _opening, _landingAt) = (0, false, opening, landingAt);
+        _deadline = landingAt + 2500 ?? 0;
+    }
+    public void Delay(long ms)
+    {
+        _deadline += ms;
+        _landingAt += ms;
+    }
 
     public LockAction Observe(long now, bool star, bool target, bool exhausted)
     {
         if (exhausted) return star ? LockAction.Unlock : LockAction.Leave;
+        if (Attempts == 0 && !SawStar && _landingAt.HasValue && now < _deadline) return LockAction.Wait;
         if (star && !SawStar)
         {
             SawStar = true;
@@ -75,10 +86,13 @@ internal sealed class LockSearch
             return star ? LockAction.Unlock : LockAction.Leave;
         }
         if (Attempts > 0 && now < _deadline) return LockAction.Wait;
-        if (_opening && Attempts > 0) return LockAction.Scan;
-        if (Attempts >= 3) return LockAction.Leave;
+        if (Attempts >= (_opening && !_landingAt.HasValue ? 1 : 3))
+            return _opening ? LockAction.Scan : LockAction.Leave;
         Attempts++;
         _deadline = now + 1000;
+        // Anchor retries to the first unmounted frame, not to the previous input.
+        if (_landingAt is { } start && Attempts < 3)
+            _deadline = Math.Max(_deadline, start + (Attempts == 1 ? 5000 : 7000));
         return LockAction.Probe;
     }
 }

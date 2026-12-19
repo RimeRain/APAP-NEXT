@@ -64,6 +64,22 @@ internal static partial class Program
         search.Start(opening: true);
         Check(Probe(0) == LockAction.Probe && Probe(1000, true, true) == LockAction.Engage,
             "A target at the end of the opening probe skips rotation");
+        search.Start(opening: true, landingAt: 10000);
+        Check(Probe(12499) == LockAction.Wait && Probe(12660) == LockAction.Probe &&
+            Probe(14999) == LockAction.Wait && Probe(15000) == LockAction.Probe &&
+            Probe(16999) == LockAction.Wait && Probe(17000) == LockAction.Probe &&
+            Probe(17999) == LockAction.Wait && Probe(18000) == LockAction.Scan,
+            "Landing retries use absolute offsets even when the first frame arrives late");
+        search.Start(opening: true, landingAt: 0);
+        Check(Probe(2500) == LockAction.Probe && Probe(5000, true) == LockAction.Wait &&
+            Probe(7000) == LockAction.Wait && Probe(9000, true, true) == LockAction.Engage && search.Attempts == 1,
+            "A star cancels all remaining landing probes, including a probe due this frame");
+        search.Start(opening: true, landingAt: 0);
+        Probe(2500);
+        search.Delay(3000);
+        Check(Probe(7999) == LockAction.Wait && Probe(8000) == LockAction.Probe &&
+            Probe(9999) == LockAction.Wait && Probe(10000) == LockAction.Probe,
+            "Interrupted observation shifts both remaining probes");
         var gap = new CombatGap();
         Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
             "a 1774 ms cinematic must not exhaust the combat observation budget");

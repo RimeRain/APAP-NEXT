@@ -29,7 +29,7 @@ public sealed partial class FarmEngine
     private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt;
 
     /// <summary>Clears one spot. A fight met on the way to a point may begin with a target in view.</summary>
-    private void StartFight(RunContext run, long now, WorldPoint origin, Target? target, bool onTheWay)
+    private void StartFight(RunContext run, long now, WorldPoint origin, Target? target, bool onTheWay, long? landingAt = null)
     {
         // On foot the forward and sprint keys may still be leased from approaching the spot.
         _keys.Stop(run);
@@ -39,7 +39,7 @@ public sealed partial class FarmEngine
         // A pre-landing observation is stale. Only a ground encounter can supply a live target.
         if (target is null)
         {
-            _search.Start(opening: true);
+            _search.Start(opening: true, landingAt: landingAt);
             _fight = Stage.Search;
         }
         _encounterAt = now;

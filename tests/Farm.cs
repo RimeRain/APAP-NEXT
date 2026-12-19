@@ -8,6 +8,11 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
+        var gap = new CombatGap();
+        Check(!gap.Expired(100) && !gap.Expired(1874) && gap.Reset(3000) == 2900,
+            "a 1774 ms cinematic must not exhaust the combat observation budget");
+        Check(!gap.Active && !gap.Expired(8000) && !gap.Expired(13999) && gap.Expired(14000),
+            "separate interruptions do not accumulate; sustained loss requires review");
         var settings = new FarmSettings();
         var steering = new FarmSteering(settings);
         var straight = steering.Compute(new(0, 0), new(0, -100), 0, 0.055, 12.5);

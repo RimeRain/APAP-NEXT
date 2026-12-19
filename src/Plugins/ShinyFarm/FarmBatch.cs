@@ -60,7 +60,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             line = _line = new FarmLine(lines[next], session(), journal, shots, onCleared, _goals);
         }
         var result = await line.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
-        if (result == StepResult.Continue || line.PendingFind) return result;
+        if (result == StepResult.Continue || result == StepResult.Review && !line.FindSaved) return result;
         // A line that gave up counts the goals it dealt with, not the ones it never flew to.
         _finished = result == StepResult.Done ? line.Count : line.Reached;
         // A line that had goals ran. The first of them starts the interval before the next round.

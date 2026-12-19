@@ -45,6 +45,7 @@ public sealed partial class GameSession : IDisposable
     internal PatrolScanner? Scanner { get; }
     public MapFix? CurrentMap { get; private set; }
     public int Discontinuity { get; private set; }
+    internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
     internal bool Foreground => _device().Foreground;
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
@@ -96,6 +97,7 @@ public sealed partial class GameSession : IDisposable
         _afterFrame = -1;
         _escapeStep = 0;
         _previousPage = _block = null;
+        CombatViewMissing = false;
         BlockedReason = null;
         _disengaged = _recovering = false;
         Navigation.Reset();
@@ -171,8 +173,9 @@ public sealed partial class GameSession : IDisposable
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false, Positioning? position = null)
+        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false)
     {
+        CombatViewMissing = false;
         BlockedReason = null;
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
@@ -272,6 +275,14 @@ public sealed partial class GameSession : IDisposable
             _waitUntil = run.NowMs + 180;
             return null;
         }
+        // A combat cinematic can hide the world HUD. Do not try to dismiss it with Escape.
+        if (_fight && fighting && scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
+            (scene.Page == "ap.unknown" || scene.Page == "ap.world" && scene.MiniMap == null))
+        {
+            CombatViewMissing = true;
+            Interrupt(run, "farmShiny.waitHud");
+            return null;
+        }
         if (scene.Transition && scene.Overlay == null && !hatchResult)
         {
             Interrupt(run, "session.loading");
@@ -332,6 +343,7 @@ public sealed partial class GameSession : IDisposable
         Interrupt(run, "session.obscured");
         if (_block != top)
         {
+            if (_fight) run.Log.Add("session.obscured", $"{scene.Page}/{top}");
             _block = top;
             _obscuredAt = run.NowMs;
             _escapeStep = 0;

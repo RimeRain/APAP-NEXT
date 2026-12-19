@@ -4,7 +4,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
-public enum FarmStep { Running, Done, Shiny, Failed }
+public enum FarmStep { Running, Done, Shiny, Review, Failed }
 
 /// <summary>What the engine does once a mount, a landing, a fight or a recovery has finished.</summary>
 internal enum Next { Line, FightOnTheWay, FightHere, RecoveryClimb }
@@ -164,15 +164,32 @@ public sealed partial class FarmEngine : IDisposable
     public event Action<Frame>? MountFailure;
     /// <summary>The position of a combat point that has been cleared of mobs.</summary>
     public event Action<WorldPoint>? SpotCleared;
+    private readonly CombatGap _combatGap = new();
     private Frame? _picture;
 
     public async ValueTask<FarmStep> Step(Frame? frame, RunContext run, CancellationToken token)
     {
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
-            inTransit: _position.InTransit(run.NowMs), position: _position).ConfigureAwait(false);
+            inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight).ConfigureAwait(false);
+        if (_game.CombatViewMissing)
+        {
+            if (!_combatGap.Active) run.Log.Add("farmShiny.waitHud", run.Live.Page);
+            Interrupt();
+            if (_combatGap.Expired(run.NowMs))
+            {
+                run.Log.Add("farmShiny.reviewHud");
+                return FarmStep.Review;
+            }
+            return FarmStep.Running;
+        }
         if (frame is null || scene is null)
         {
+            if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
+            {
+                run.Log.Add("farmShiny.reviewHud", run.Live.Overlay);
+                return FarmStep.Review;
+            }
             if (_game.BlockedReason is { } blocked) return Failed(run, blocked);
             // The session is handling a menu, a popup, a lost window or a loading screen, and has released the keys.
             _script.Clear();
@@ -182,6 +199,15 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
+        if (_combatGap.Active)
+        {
+            long gap = _combatGap.Reset(now);
+            _spotStartedAt += gap;
+            _fightStartedAt += gap;
+            _lastHitAt += gap;
+            (_absentTicks, _absentSince, _leashStreak, _cutsceneSince) = (0, null, 0, null);
+            run.Log.Add("farmShiny.hudBack", gap.ToString());
+        }
         _content = frame.Content;
         if (frame.Sequence != _seen)
         {

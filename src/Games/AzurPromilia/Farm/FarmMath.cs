@@ -2,7 +2,25 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
-/// <summary>Control parameters of a farm line.</summary>
+/// <summary>Time a continuous loss of combat observations, never a key press.</summary>
+internal sealed class CombatGap
+{
+    private long? _start;
+    public bool Active => _start.HasValue;
+    public bool Expired(long now)
+    {
+        _start ??= now;
+        return now - _start >= 6000;
+    }
+
+    public long Reset(long now)
+    {
+        long elapsed = now - (_start ?? now);
+        _start = null;
+        return elapsed;
+    }
+}
+
 /// <summary>
 /// The flight engine's own numbers. CombatClear says a fighting module clears what stands along the
 /// way, not only what sits at a point. Not a user option: the engine exists for fighting lines, and

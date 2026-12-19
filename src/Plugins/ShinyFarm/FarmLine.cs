@@ -29,7 +29,7 @@ internal sealed class FarmLine : IActivity
     /// <summary>Goals the line dealt with. One that gave up leaves the rest uncounted.</summary>
     public int Reached => _engine?.Index ?? 0;
     /// <summary>Whether the line left its start. One that gave up before that did nothing.</summary>
-    public bool PendingFind => _saveFind != null;
+    public bool FindSaved { get; private set; }
     public bool Departed => _engine is { Departed: true };
 
     /// <param name="onCleared">Told where a combat point was cleared of mobs.</param>
@@ -99,6 +99,9 @@ internal sealed class FarmLine : IActivity
         {
             case FarmStep.Running:
                 return StepResult.Continue;
+            case FarmStep.Review:
+                run.Status("farmShiny.reviewHud");
+                return StepResult.Review;
             case FarmStep.Shiny:
                 bool saved = await (_saving ?? Task.Run(_saveFind!)).ConfigureAwait(false);
                 _saving = null;
@@ -108,6 +111,7 @@ internal sealed class FarmLine : IActivity
                     run.Status("storage.writeFailed");
                     return StepResult.Review;
                 }
+                FindSaved = true;
                 _saveFind = null;
                 run.Log.Add("farmShiny.lineHeld", _route.Name);
                 run.Status("farmShiny.lineHeld");

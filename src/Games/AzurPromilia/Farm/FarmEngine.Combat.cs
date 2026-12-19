@@ -221,7 +221,14 @@ public sealed partial class FarmEngine
         bool budget = now - _spotStartedAt >= (long)(Math.Max(_settings.SpotTotalTimeoutS, 75) * 1000);
         if (budget || !_everSawCombo && now - _fightStartedAt >= (long)(_settings.SingleTargetTimeoutS * 1000))
             return LeaveFight(run, Exit.TimedOut);
-        bool recentR = now - _lastRAt <= 4000;
+        bool recentR = now - _lastRAt <= 4500;
+        // The minimap can return before the target bar and combo counter. Absence during
+        // this window is not evidence of a kill, even when positioning already works.
+        if (recentR && !_combo && _bar is null)
+        {
+            (_absentTicks, _absentSince, _leashStreak) = (0, null, 0);
+            return FarmStep.Running;
+        }
         // An ultimate hides the minimap. A confirmed fight tolerates that for a few seconds.
         if (_confirmed && !_located)
         {
@@ -278,6 +285,7 @@ public sealed partial class FarmEngine
             bool skillFree = now - _skillCastAt >= 650;
             if (skillFree && (skills.R != false || now - _lastRAt >= 8000))
             {
+                run.Log.Add("farmShiny.requestR");
                 run.Send(Tap("skillR", 55));
                 (_skillCastAt, _lastRAt) = (now, now);
             }

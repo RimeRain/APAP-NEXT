@@ -220,7 +220,7 @@ public sealed partial class FarmEngine
         if (next == Next.FightHere || zone >= 0)
         {
             run.Release();
-            _landingScan = new LandingScan(_scanSwitchAt);
+            _landingScan = new LandingScan(_scanSwitchAt, now);
             _notFlyingStreak = 0;
             _landTarget = null; // The pre-scan target will be stale after six seconds.
             run.Status("farmShiny.landingScan");
@@ -239,6 +239,12 @@ public sealed partial class FarmEngine
             if (_flying)
             {
                 _notFlyingStreak = 0;
+                if (scan.TakeBrake(now))
+                {
+                    run.Send(Tap("forward", LandingScan.BrakeMs));
+                    run.Log.Add("farmShiny.landingScan", "brake");
+                    return FarmStep.Running;
+                }
                 if (scan.NextKey(now) is { } key)
                 {
                     run.Send(new(InputKind.Tap, key, 45));

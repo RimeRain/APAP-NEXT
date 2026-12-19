@@ -8,7 +8,12 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
-        var landing = new LandingScan(100);
+        var cruise = new LandingScan(0, 3000);
+        Check(!cruise.TakeBrake(3079) && cruise.NextKey(3079) == null && cruise.TakeBrake(3100) &&
+            cruise.NextKey(3150) == null && cruise.NextKey(3300) == "1" && !cruise.TakeBrake(3400),
+            "brake once after releasing forward and finish the tap before the first switch");
+        var landing = new LandingScan(100, 200);
+        Check(landing.TakeBrake(300), "brake even while the cruise switch is cooling down");
         Check(landing.NextKey(1599) == null && landing.NextKey(1600) == "1",
             "landing respects the last cruise switch");
         Check(landing.NextKey(3099) == null && landing.NextKey(5000) == "2" && landing.NextKey(5001) == null,

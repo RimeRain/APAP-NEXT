@@ -5,19 +5,30 @@ namespace Apap.Games.AzurPromilia.Farm;
 internal enum TargetState { Visible, Wait, Rescan, Clear }
 
 // One pass per combat landing. A late frame never causes two switches to be sent together.
-internal sealed class LandingScan(long lastSwitchAt)
+internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
 {
+    public const int BrakeMs = 55;
+    private long? _brakeAt = arrivedAt + 80;
     private const int IntervalMs = 1500;
     private static readonly string[] Keys = ["1", "2", "3", "1"];
     private int _index;
     private long _nextAt = lastSwitchAt + IntervalMs;
+
+    // Give the cruise key time to come up before tapping it to cancel auto-forward.
+    public bool TakeBrake(long now)
+    {
+        if (_brakeAt is not { } due || now < due) return false;
+        _brakeAt = null;
+        _nextAt = Math.Max(_nextAt, now + BrakeMs + 80);
+        return true;
+    }
 
     public bool Complete(long now) => _index == Keys.Length && now >= _nextAt;
     public void Resume(long now) => _nextAt = now + IntervalMs;
 
     public string? NextKey(long now)
     {
-        if (_index == Keys.Length || now < _nextAt) return null;
+        if (_brakeAt != null || _index == Keys.Length || now < _nextAt) return null;
         _nextAt = now + IntervalMs;
         return Keys[_index++];
     }

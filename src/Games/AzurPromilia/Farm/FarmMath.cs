@@ -2,6 +2,29 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Farm;
 
+internal enum TargetState { Visible, Wait, Rescan, Clear }
+
+internal static class FarmGuard
+{
+    // A lingering combo is evidence of combat, not proof the target is still in view.
+    public static TargetState Target(bool bar, bool combo, int misses, long absentMs)
+    {
+        if (bar) return TargetState.Visible;
+        if (misses < 3 || absentMs < (combo ? 1200 : 1600)) return TargetState.Wait;
+        return combo ? TargetState.Rescan : TargetState.Clear;
+    }
+
+    public static bool Cast(bool? ready, long elapsed, int fallbackMs) =>
+        ready == true ? elapsed >= 1200 : ready == null && elapsed >= fallbackMs;
+
+    // Keep the original first bias; try the other side if that escape didn't work.
+    public static bool Left(int index, int attempt, int firstSideAttempt) =>
+        (index + attempt - firstSideAttempt) % 2 == 0;
+
+    public static bool Nudge(int misses, long elapsed, bool inMap, bool fighting) =>
+        misses == 8 && elapsed < 1800 && !inMap && !fighting;
+}
+
 /// <summary>Time a continuous loss of combat observations, never a key press.</summary>
 internal sealed class CombatGap
 {

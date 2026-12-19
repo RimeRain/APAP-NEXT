@@ -82,7 +82,7 @@ public sealed partial class FarmEngine : IDisposable
 
     private bool _airborne, _landed;
     private int _notFlyingStreak, _aggroStreak, _earlyStreak, _lostStreak;
-    private bool _lostLogged;
+    private long _lostSince;
     private long _lostGraceMs, _mountRetryAt, _combatCooldownUntil, _flightDashAt, _scanSwitchAt;
     private bool _slotTwo;
     private int _cruiseClimbMs;
@@ -114,7 +114,7 @@ public sealed partial class FarmEngine : IDisposable
     private Target? _landTarget;
     private long _landAt;
 
-    private StuckSeverity _severity;
+    private bool _lastEscape;
     private bool _remount;
     private long _recoveryStartedAt;
 
@@ -172,17 +172,7 @@ public sealed partial class FarmEngine : IDisposable
         // The teleport panel of the line's start is expected here: without accepting it the session would close it.
         var scene = await _game.ObserveAsync(frame, run, token, seekMap: _position.InMap, acceptTeleport: _position.AwaitingDetail,
             inTransit: _position.InTransit(run.NowMs), position: _position, fighting: _mode == Mode.Fight).ConfigureAwait(false);
-        if (_game.CombatViewMissing)
-        {
-            if (!_combatGap.Active) run.Log.Add("farmShiny.waitHud", run.Live.Page);
-            Interrupt();
-            if (_combatGap.Expired(run.NowMs))
-            {
-                run.Log.Add("farmShiny.reviewHud");
-                return FarmStep.Review;
-            }
-            return FarmStep.Running;
-        }
+        if (_game.CombatViewMissing) return WaitForCombatView(run, run.Live.Page);
         if (frame is null || scene is null)
         {
             if (_mode == Mode.Fight && _game.BlockedReason == "session.blocked")
@@ -199,15 +189,7 @@ public sealed partial class FarmEngine : IDisposable
         }
         _picture = frame;
         long now = run.NowMs;
-        if (_combatGap.Active)
-        {
-            long gap = _combatGap.Reset(now);
-            _spotStartedAt += gap;
-            _fightStartedAt += gap;
-            _lastHitAt += gap;
-            (_absentTicks, _absentSince, _leashStreak, _cutsceneSince) = (0, null, 0, null);
-            run.Log.Add("farmShiny.hudBack", gap.ToString());
-        }
+        if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel) return FarmStep.Running;
         _content = frame.Content;
         if (frame.Sequence != _seen)
         {
@@ -226,7 +208,24 @@ public sealed partial class FarmEngine : IDisposable
             Target[] bars = picture is null ? [] : EnemyBars.Detect(picture);
             _bar = bars.Length > 0 ? bars[0] : null;
         }
-        var state = _position.Observe(frame, scene, run, token);
+        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight);
+        if (_mode == Mode.Fight)
+        {
+            if (state != LocationState.Measured) return WaitForCombatView(run, "position");
+            if (_fight == Stage.Loop)
+            {
+                _skills = _vision.Frame1080 is { } view ? SkillIcons.Read(view) : default;
+                if (!_skills.HudVisible) return WaitForCombatView(run, "skills");
+            }
+            if (_combatGap.Active)
+            {
+                long gap = _combatGap.Reset(now);
+                _spotStartedAt += gap;
+                _fightStartedAt += gap;
+                (_absentTicks, _absentSince, _leashStreak, _hpFrames) = (0, null, 0, 0);
+                run.Log.Add("farmShiny.hudBack", gap.ToString());
+            }
+        }
         if (state == LocationState.Unavailable) return Failed(run, "nav.locationFailed", _position.AnchorAttempts);
         _located = state == LocationState.Measured;
         if (_located)
@@ -249,6 +248,22 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Climb => Climb(run, now),
             _ => Fight(run, now),
         };
+    }
+
+    private FarmStep WaitForCombatView(RunContext run, string reason)
+    {
+        if (!_combatGap.Active)
+        {
+            run.Release();
+            run.Log.Add("farmShiny.waitHud", reason);
+        }
+        _script.Clear();
+        _keys.Forget();
+        // Keep special detection alive when only the locator or skill strip is missing.
+        if (_game.CombatViewMissing) _vision.ResetConfirm();
+        if (!_combatGap.Expired(run.NowMs)) return FarmStep.Running;
+        run.Log.Add("farmShiny.reviewHud", reason);
+        return FarmStep.Review;
     }
 
     public void Interrupt()
@@ -304,6 +319,9 @@ public sealed partial class FarmEngine : IDisposable
 
     private FarmStep Travel(RunContext run, long now)
     {
+        if (!_located) return Lost(run, now);
+        _lostStreak = 0;
+        _lostTickAt = now;
         if (_script.Tick(now, run)) return FarmStep.Running;
         // Fighting blocks a takeoff; the line then continues on foot until the fight is over.
         if (!_landed && !_airborne && now >= _mountRetryAt && !_combo && _aggroStreak < 2)
@@ -332,9 +350,6 @@ public sealed partial class FarmEngine : IDisposable
                 Math.Clamp((rise + 4) / Math.Max(2.5, _settings.CruiseClimbMps), 0.5, 4.5) * 1000));
             _plannedPeak = high;
         }
-        if (!_located) return Lost(run, now);
-        _lostStreak = 0;
-        _lostTickAt = now;
         // Four frames without the flight keys mean the mount is gone: continue on the ground.
         if (_airborne && !_flying && ++_notFlyingStreak >= 4)
         {
@@ -507,6 +522,15 @@ public sealed partial class FarmEngine : IDisposable
         var severity = _stuck.Update(_here, holdingForward, now / 1000.0, distance);
         if (severity != StuckSeverity.None)
         {
+            // A completed escape is not evidence of failure. Give even the last side
+            // a full measured progress window before abandoning the waypoint.
+            if (_lastEscape && _stuck.ConsecutiveRecoveries > 1)
+            {
+                _keys.Stop(run);
+                SpotsSkipped++;
+                run.Log.Add("farmShiny.stuckSkip", (_index + 1).ToString());
+                return Advance(run, now, false);
+            }
             StartRecovery(run, now, severity, holdingForward);
             return FarmStep.Running;
         }
@@ -517,18 +541,20 @@ public sealed partial class FarmEngine : IDisposable
     private FarmStep Lost(RunContext run, long now)
     {
         _lostStreak++;
-        if (_lostStreak >= 12 && !_lostLogged)
+        if (_lostStreak == 1)
         {
-            _lostLogged = true;
-            run.Log.Add("farmShiny.locationLost", _lostStreak.ToString());
+            _lostSince = now;
+            _stuck.RecoveryCompleted(); // re-anchor on the next measurement; preserve escalation
         }
+        if (_lostStreak == 12)
+            run.Log.Add("farmShiny.locationLost", _lostStreak.ToString());
         _keys.Stop(run);
         // Eight frames may clear by themselves; after that a short step forward brings the minimap back.
-        if (_lostStreak >= 8)
+        if (FarmGuard.Nudge(_lostStreak, now - _lostSince, _position.InMap, _combo || _bar != null))
         {
             run.Status("farmShiny.locationNudge");
-            _script.Add(Hold("forward", 340), 340);
-            _lostStreak = 0;
+            run.Send(Hold("forward", 340));
+            _script.Wait(340);
         }
         // The first twelve seconds of a loss do not count against the point's time limit.
         if (_lostGraceMs < 12000)
@@ -567,7 +593,8 @@ public sealed partial class FarmEngine : IDisposable
         if (!_airborne) _cruiseClimbMs = 0;
         ResetSteering();
         _lostGraceMs = 0;
-        _lostLogged = false;
+        _lostStreak = 0;
+        _lostTickAt = now;
         _mountRetryAt = 0;
     }
 
@@ -587,7 +614,8 @@ public sealed partial class FarmEngine : IDisposable
 
     private void StartRecovery(RunContext run, long now, StuckSeverity severity, bool holdingForward)
     {
-        (_mode, _severity, _recoveryStartedAt) = (Mode.Recover, severity, now);
+        (_mode, _recoveryStartedAt) = (Mode.Recover, now);
+        _lastEscape = RecoveryLadder.SkipsWaypoint(_airborne, severity, _stuck.ConsecutiveRecoveries);
         _script.Clear();
         if (_airborne)
         {
@@ -599,7 +627,7 @@ public sealed partial class FarmEngine : IDisposable
             run.Status(!holdingForward ? "farmShiny.stuckTurn" : attempt <= 2 ? "farmShiny.stuckFlight" : "farmShiny.stuckFlightSide");
             // From the third blocked flight on the escape sidesteps, to the left on every second point of the line.
             // Point 0 is the start, so the line's points are the even indices here.
-            var routine = holdingForward ? RecoveryLadder.Flight(attempt, _index % 2 == 0) : RecoveryLadder.TurnStall();
+            var routine = holdingForward ? RecoveryLadder.Flight(attempt, FarmGuard.Left(_index, attempt, 3)) : RecoveryLadder.TurnStall();
             Play(routine);
             return;
         }
@@ -620,8 +648,9 @@ public sealed partial class FarmEngine : IDisposable
             return;
         }
         run.Status("farmShiny.stuckGroundHard");
-        _keys.Move(run, true, false);
-        Play(RecoveryLadder.Ground(severity));
+        // Do not renew forward while backing up. Start it with the sideways jump.
+        var ground = RecoveryLadder.Ground(severity, FarmGuard.Left(_index, _stuck.ConsecutiveRecoveries, 2));
+        _script.Play(ground, new(Hold, Tap, Drop), holdForward: true);
     }
 
     private void Play(RecoveryRoutine routine) => _script.Play(routine, new(Hold, Tap, Drop));
@@ -638,13 +667,6 @@ public sealed partial class FarmEngine : IDisposable
         }
         _mode = Mode.Travel;
         _lastTickAt = now;
-        // Four blocked recoveries in the air, or a severe one on the ground, give the point up.
-        if (RecoveryLadder.SkipsWaypoint(_airborne, _severity, _stuck.ConsecutiveRecoveries))
-        {
-            SpotsSkipped++;
-            run.Log.Add("farmShiny.stuckSkip", (_index + 1).ToString());
-            return Advance(run, now);
-        }
         _stuck.RecoveryCompleted();
         ResetSteering();
         _pointStartedAt += now - _recoveryStartedAt;

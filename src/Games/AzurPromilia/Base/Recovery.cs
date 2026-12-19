@@ -18,9 +18,9 @@ public static class RecoveryLadder
     public const int FlightSkipAfter = 4;
 
     /// <summary>A ground blockage: a running double jump first, then back off and jump forward to the side.</summary>
-    public static RecoveryRoutine Ground(StuckSeverity severity) => severity == StuckSeverity.Mild
+    public static RecoveryRoutine Ground(StuckSeverity severity, bool preferLeft = false) => severity == StuckSeverity.Mild
         ? new(false, [new(RecoveryMoveKind.ForwardJump, StrafeTailS)])
-        : new(true, [new(RecoveryMoveKind.Back, GroundBackS), new(RecoveryMoveKind.ForwardStrafe, StrafeTailS)]);
+        : new(true, [new(RecoveryMoveKind.Back, GroundBackS), new(RecoveryMoveKind.ForwardStrafe, StrafeTailS, Left: preferLeft)]);
 
     /// <summary>Turning in place without moving: a short forward pulse restores the view.</summary>
     public static RecoveryRoutine TurnStall() => new(true, [new(RecoveryMoveKind.Forward, TurnStallS)]);

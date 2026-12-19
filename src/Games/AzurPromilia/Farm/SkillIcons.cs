@@ -3,7 +3,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Farm;
 
 /// <summary>Whether Q, E and R can be cast. Null means the icon could not be judged.</summary>
-internal readonly record struct SkillReadiness(bool? Q, bool? E, bool? R);
+internal readonly record struct SkillReadiness(bool? Q, bool? E, bool? R, bool HudVisible);
 
 /// <summary>The three skill buttons at the bottom right of a 1920 x 1080 frame.</summary>
 internal static unsafe class SkillIcons
@@ -19,15 +19,15 @@ internal static unsafe class SkillIcons
     public static SkillReadiness Read(Mat frame)
     {
         int width = frame.Cols, height = frame.Rows;
-        if (width < 640 || height < 360) return new(null, null, null);
+        if (width < 640 || height < 360) return default;
         int originX = (int)(width * 0.80), originY = (int)(height * 0.83);
         using var corner = frame.SubMat(originY, height, originX, width);
         using var hsv = new Mat();
         Cv2.CvtColor(corner, hsv, ColorConversionCodes.BGR2HSV);
         // An ultimate hides every icon, so the key letters under the buttons are checked first.
-        if (!LettersVisible(hsv, width, height, originX, originY)) return new(null, null, null);
+        if (!LettersVisible(hsv, width, height, originX, originY)) return default;
         return new(Ring(hsv, Buttons[0], width, height, originX, originY),
-            Charge(hsv, Buttons[1], width, height, originX, originY), Ring(hsv, Buttons[2], width, height, originX, originY));
+            Charge(hsv, Buttons[1], width, height, originX, originY), Ring(hsv, Buttons[2], width, height, originX, originY), true);
     }
 
     private static bool LettersVisible(Mat hsv, int width, int height, int originX, int originY)

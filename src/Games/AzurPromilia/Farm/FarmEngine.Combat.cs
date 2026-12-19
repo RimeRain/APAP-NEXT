@@ -7,7 +7,7 @@ public sealed partial class FarmEngine
     private enum Stage { Round, Scan, Confirm, Centre, SecondCentre, Lock, Loop }
 
     /// <summary>How one fight at a spot ended.</summary>
-    private enum Exit { Cleared, NoTarget, Leashed, TimedOut }
+    private enum Exit { Cleared, NoTarget, Leashed, TimedOut, LostTarget }
 
     private Stage _fight;
     private WorldPoint _origin;
@@ -20,9 +20,12 @@ public sealed partial class FarmEngine
     private int _shifts;
     private int _absentTicks, _leashStreak;
     private bool _unlockedOnce, _hasScanYaw;
-    private double _turned, _scanYaw, _engagedX;
+    private double _turned, _scanYaw;
     private long _spotStartedAt, _fightStartedAt, _phaseAt, _loopAt;
-    private long? _lastHitAt, _absentSince, _cutsceneSince;
+    private long? _absentSince;
+    private SkillReadiness _skills;
+    private bool _reacquiring;
+    private long _encounterAt;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt;
 
     /// <summary>Clears one spot. A fight met on the way to a point may begin with a target in view.</summary>
@@ -34,6 +37,9 @@ public sealed partial class FarmEngine
         (_round, _clearedRounds, _failedEngages) = (0, 0, 0);
         _shifts = 0;
         (_spotStartedAt, _fight) = (now, Stage.Round);
+        _encounterAt = now;
+        _reacquiring = false;
+        _skillCastAt = _lastRAt = _lastEAt = long.MinValue / 2;
         // A combat point begins on the first party slot.
         if (!onTheWay)
         {
@@ -74,7 +80,7 @@ public sealed partial class FarmEngine
     /// <summary>Twelve steps of 60 degrees. The camera turns until a target shows or a full circle is covered.</summary>
     private FarmStep Scan(RunContext run, long now)
     {
-        if (!_located) return TurnOrFinish(run, now, true);
+        if (_combo && _bar != null) return EngageOrLoop(run, now, _bar, true);
         if (_yaw is { } yaw)
         {
             if (_hasScanYaw)
@@ -93,7 +99,7 @@ public sealed partial class FarmEngine
             (_scanYaw, _hasScanYaw) = (yaw, true);
         }
         if (_script.Busy) return FarmStep.Running;
-        if (_combo) return EngageOrLoop(run, now, _bar, true);
+        if (_combo && !_reacquiring) return EngageOrLoop(run, now, _bar, true);
         Target[] plates = Plates();
         var idle = plates.Length > 0 ? plates[0] : (Target?)null;
         // A large, clear nameplate is engaged at once. Anything weaker is re-checked on a later frame.
@@ -103,7 +109,7 @@ public sealed partial class FarmEngine
             (_idleReference, _confirmTries, _phaseAt, _fight) = (idle, 0, now + 65, Stage.Confirm);
             return FarmStep.Running;
         }
-        return TurnOrFinish(run, now, false);
+        return TurnOrFinish(run, now);
     }
 
     private FarmStep Confirm(RunContext run, long now)
@@ -114,25 +120,20 @@ public sealed partial class FarmEngine
         // The second hit counts when the combo counter shows, or when it lies near the first one.
         bool near = again is { } second && (_idleReference is not { } first ||
             Math.Abs(second.CenterX - first.CenterX) <= 380 && Math.Abs(second.CenterY - first.CenterY) <= 210);
-        if (_combo) return EngageOrLoop(run, now, again, true);
+        if (_combo && (!_reacquiring || _bar != null)) return EngageOrLoop(run, now, again, true);
         if (near && again is not null) return EngageOrLoop(run, now, again, false);
         if (++_confirmTries < 2)
         {
             _phaseAt = now + 65;
             return FarmStep.Running;
         }
-        return TurnOrFinish(run, now, false);
+        _fight = Stage.Scan;
+        return TurnOrFinish(run, now);
     }
 
     /// <summary>Turns to the next step, or ends the scan once a full circle or all twelve steps are used up.</summary>
-    private FarmStep TurnOrFinish(RunContext run, long now, bool blind)
+    private FarmStep TurnOrFinish(RunContext run, long now)
     {
-        // Without a position the camera is not turned: the step is only waited out.
-        if (blind)
-        {
-            _script.Wait(110);
-            return ++_scanStep >= 12 ? ScanEnded(run, now) : FarmStep.Running;
-        }
         // Six turns cover a full circle. The twelfth step is the last either way.
         if (_scanStep >= 5 && _turned >= 360 || _scanStep >= 11) return ScanEnded(run, now);
         _scanStep++;
@@ -169,8 +170,7 @@ public sealed partial class FarmEngine
         _startedInCombo = inCombo;
         // Every nameplate scale is at or above the closeness threshold, so a target never has to be walked up to.
         if (inCombo || target is null) return BeginLoop(run, now);
-        _engagedX = target.Value.CenterX;
-        return Centre(_engagedX, Stage.Centre);
+        return Centre(target.Value.CenterX, Stage.Centre);
     }
 
     /// <summary>Turns the camera towards a screen column. Corrections under 14 px are skipped.</summary>
@@ -186,14 +186,16 @@ public sealed partial class FarmEngine
 
     private FarmStep AfterCentre()
     {
-        // A target still far from the centre is centred once more before it is locked.
-        if (_fight == Stage.Centre && Math.Abs(_engagedX - 960) > 95) return Centre(_engagedX, Stage.SecondCentre);
+        // A second correction needs a new observation, not the offset before the first turn.
+        if (_fight == Stage.Centre && (_bar ?? Plates().FirstOrDefault()) is { CenterX: > 0 } current &&
+            Math.Abs(current.CenterX - 960) > 95) return Centre(current.CenterX, Stage.SecondCentre);
         _fight = Stage.Lock;
         return FarmStep.Running;
     }
 
     private FarmStep Lock(RunContext run, long now)
     {
+        if (_combo && _bar != null) return EngageOrLoop(run, now, _bar, true);
         run.Send(new(InputKind.Press, "middle", 55));
         _script.Wait(75);
         return BeginLoop(run, now + 75);
@@ -205,10 +207,9 @@ public sealed partial class FarmEngine
         (_fightStartedAt, _loopAt) = (now, 0);
         (_everSawCombo, _confirmed) = (_startedInCombo, _startedInCombo);
         _hpFrames = _absentTicks = _leashStreak = 0;
-        _lastHitAt = _startedInCombo ? now : null;
-        (_absentSince, _cutsceneSince) = (null, null);
+        _absentSince = null;
+        _reacquiring = false;
         _gapCloseAt = now;
-        _skillCastAt = _lastRAt = _lastEAt = long.MinValue / 2;
         return FarmStep.Running;
     }
 
@@ -224,23 +225,11 @@ public sealed partial class FarmEngine
         bool recentR = now - _lastRAt <= 4500;
         // The minimap can return before the target bar and combo counter. Absence during
         // this window is not evidence of a kill, even when positioning already works.
-        if (recentR && !_combo && _bar is null)
+        if (recentR && _bar is null)
         {
             (_absentTicks, _absentSince, _leashStreak) = (0, null, 0);
             return FarmStep.Running;
         }
-        // An ultimate hides the minimap. A confirmed fight tolerates that for a few seconds.
-        if (_confirmed && !_located)
-        {
-            _cutsceneSince ??= now;
-            if (now - _cutsceneSince <= (recentR ? 4500 : 2800))
-            {
-                (_absentTicks, _absentSince, _leashStreak) = (0, null, 0);
-                _loopAt = now + 5;
-                return FarmStep.Running;
-            }
-        }
-        else _cutsceneSince = null;
         // Three frames outside the leash without fighting: the target is given up.
         bool outside = !recentR && !_combo && _located && _here.DistanceTo(_origin) > _settings.MaxLeashM;
         _leashStreak = outside ? _leashStreak + 1 : 0;
@@ -249,62 +238,53 @@ public sealed partial class FarmEngine
             run.Status("farmShiny.leashed");
             return LeaveFight(run, Exit.Leashed);
         }
-        var picture = _vision.Frame1080;
-        var skills = picture is null ? new SkillReadiness(null, null, null) : SkillIcons.Read(picture);
         if (_combo)
         {
-            if (!_everSawCombo) _lastHitAt = now;
             (_everSawCombo, _confirmed) = (true, true);
         }
         _hpFrames = _bar is null ? 0 : _hpFrames + 1;
         if (_hpFrames >= 3) _confirmed = true;
-        if (_combo || _confirmed && _bar is not null)
+        if (_confirmed)
         {
+            if (_bar == null)
+            {
+                _absentSince ??= now;
+                _absentTicks++;
+            }
+            switch (FarmGuard.Target(_bar != null, _combo, _absentTicks, now - (_absentSince ?? now)))
+            {
+                case TargetState.Rescan:
+                    run.Log.Add("farmShiny.disengaged");
+                    run.Status("farmShiny.disengaged");
+                    return LeaveFight(run, Exit.LostTarget);
+                case TargetState.Clear:
+                    run.Status("farmShiny.roundDone");
+                    return LeaveFight(run, _everSawCombo ? Exit.Cleared : Exit.NoTarget);
+                case TargetState.Wait: return FarmStep.Running;
+            }
             _absentTicks = 0;
             _absentSince = null;
-            long sinceHit = _lastHitAt is { } hit ? now - hit : now - _fightStartedAt;
             if (!_everSawCombo && now - _fightStartedAt >= 3000)
             {
                 run.Status("farmShiny.noHit");
                 return LeaveFight(run, Exit.NoTarget);
             }
-            if (_combo && _bar is null && sinceHit >= 6000)
-            {
-                run.Status("farmShiny.disengaged");
-                return LeaveFight(run, Exit.TimedOut);
-            }
             double row = _bar is { } low ? low.CenterY : 9999;
             int width = _bar is { } narrow ? narrow.Width : 999;
-            // No hit for a while: step closer to the target.
-            if ((_combo && sinceHit >= 1800 || _bar is not null && row < 400 && width < 70 && sinceHit >= 1400) &&
-                now - _gapCloseAt >= 1800)
+            // Keep the combo and distant-target pulses, but never chase a missing bar.
+            if ((_combo || row < 400 && width < 70) && now - _gapCloseAt >= 1800)
             {
                 run.Send(Hold("forward", 280));
                 _gapCloseAt = now;
             }
             bool skillFree = now - _skillCastAt >= 650;
-            if (skillFree && (skills.R != false || now - _lastRAt >= 8000))
+            if (skillFree && FarmGuard.Cast(_skills.R, now - _lastRAt, 8000))
             {
                 run.Log.Add("farmShiny.requestR");
                 run.Send(Tap("skillR", 55));
                 (_skillCastAt, _lastRAt) = (now, now);
             }
-            else if (skillFree && (skills.E != false || now - _lastEAt >= 4500))
-            {
-                run.Send(Tap("skillE", 55));
-                (_skillCastAt, _lastEAt) = (now, now);
-            }
-            else run.Send(new(InputKind.Press, "", 45));
-        }
-        else if (!_confirmed)
-        {
-            // Nothing confirmed the fight yet: keep attacking, but not for more than five seconds.
-            if (now - _fightStartedAt >= 5000)
-            {
-                run.Send(new(InputKind.Press, "middle", 55));
-                return LeaveFight(run, Exit.NoTarget);
-            }
-            if (now - _lastEAt >= 4500)
+            else if (skillFree && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
             {
                 run.Send(Tap("skillE", 55));
                 (_skillCastAt, _lastEAt) = (now, now);
@@ -313,14 +293,18 @@ public sealed partial class FarmEngine
         }
         else
         {
-            // Both the counter and the bars are gone: after a few frames the round is over.
-            _absentSince ??= now;
-            _absentTicks++;
-            if (_absentTicks >= (_everSawCombo ? 3 : 4) && now - _absentSince >= (_everSawCombo ? 380 : 550))
+            // Nothing confirmed the fight yet: keep attacking, but not for more than five seconds.
+            if (now - _fightStartedAt >= 5000)
             {
-                run.Status("farmShiny.roundDone");
-                return LeaveFight(run, _everSawCombo ? Exit.Cleared : Exit.NoTarget);
+                run.Send(new(InputKind.Press, "middle", 55));
+                return LeaveFight(run, Exit.NoTarget);
             }
+            if (now - _skillCastAt >= 650 && FarmGuard.Cast(_skills.E, now - _lastEAt, 4500))
+            {
+                run.Send(Tap("skillE", 55));
+                (_skillCastAt, _lastEAt) = (now, now);
+            }
+            else run.Send(new(InputKind.Press, "", 45));
         }
         return FarmStep.Running;
     }
@@ -331,6 +315,10 @@ public sealed partial class FarmEngine
         _keys.Forget();
         switch (exit)
         {
+            case Exit.LostTarget:
+                _reacquiring = true;
+                _script.Wait(100);
+                break;
             case Exit.Cleared:
                 // A cleared target is followed by a new look around.
                 (_clearedRounds, _failedEngages) = (_clearedRounds + 1, 0);
@@ -342,8 +330,6 @@ public sealed partial class FarmEngine
                 _script.Wait(100);
                 break;
             default:
-                // A fight that ran out of the leash or of time still counts as a cleared target.
-                if (_startedInCombo) _clearedRounds++;
                 return SpotDone(run, run.NowMs);
         }
         _fight = Stage.Round;
@@ -374,6 +360,7 @@ public sealed partial class FarmEngine
 
     private FarmStep BackToLine(RunContext run, long now)
     {
+        _pointStartedAt += now - _encounterAt;
         _combatCooldownUntil = now + 500;
         _stuck.Reset();
         ResetSteering();

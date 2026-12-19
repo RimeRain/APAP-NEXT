@@ -13,6 +13,30 @@ internal static partial class Program
             "a 1774 ms cinematic must not exhaust the combat observation budget");
         Check(!gap.Active && !gap.Expired(8000) && !gap.Expired(13999) && gap.Expired(14000),
             "separate interruptions do not accumulate; sustained loss requires review");
+        Check(FarmGuard.Target(false, true, 8, 1199) == TargetState.Wait &&
+            FarmGuard.Target(false, true, 8, 1200) == TargetState.Rescan,
+            "lingering combo without a visible target requires a scan, not a kill or a chase");
+        Check(FarmGuard.Target(false, false, 2, 2000) == TargetState.Wait &&
+            FarmGuard.Target(false, false, 4, 1599) == TargetState.Wait &&
+            FarmGuard.Target(false, false, 4, 1600) == TargetState.Clear &&
+            FarmGuard.Target(true, false, 4, 1600) == TargetState.Visible,
+            "clear requires sustained absence over different observations and a returning bar wins");
+        Check(!FarmGuard.Cast(false, 20000, 8000) && !FarmGuard.Cast(null, 7999, 8000) &&
+            FarmGuard.Cast(null, 8000, 8000) && !FarmGuard.Cast(true, 650, 8000) && FarmGuard.Cast(true, 1200, 8000),
+            "a dark skill stays blocked, an unreadable one has a bounded fallback and a lit ring is debounced");
+        Check(Enumerable.Range(1, 30).Count(n => FarmGuard.Nudge(n, n * 50, false, false)) == 1 &&
+            !FarmGuard.Nudge(8, 1800, false, false) && !FarmGuard.Nudge(8, 900, true, false) &&
+            !FarmGuard.Nudge(8, 900, false, true), "only one short nudge before prolonged loss, never in map or combat");
+        foreach (int index in new[] { 1, 2 })
+        {
+            var first = RecoveryLadder.Flight(3, FarmGuard.Left(index, 3, 3)).Moves[1];
+            var retry = RecoveryLadder.Flight(4, FarmGuard.Left(index, 4, 3)).Moves[1];
+            Check(first.Left == (index == 2) && retry.Left != first.Left, "flight tries the original side then its opposite");
+            var ground = RecoveryLadder.Ground(StuckSeverity.Moderate, FarmGuard.Left(index, 2, 2)).Moves;
+            Check(ground[0].Kind == RecoveryMoveKind.Back && ground[1].Left == first.Left &&
+                ground[1].Left != RecoveryLadder.Ground(StuckSeverity.Severe, FarmGuard.Left(index, 3, 2)).Moves[1].Left,
+                "back off, then vary ground escape direction on successive blockages");
+        }
         var settings = new FarmSettings();
         var steering = new FarmSteering(settings);
         var straight = steering.Compute(new(0, 0), new(0, -100), 0, 0.055, 12.5);

@@ -1,0 +1,100 @@
+{
+  "id": "",
+  "name": "浮蝶_雾叶密林·星脉节点_区域1",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "loop": false,
+  "flight": true,
+  "purpose": "farm_shiny",
+  "points": [
+    {
+      "x": 653.636,
+      "y": 1066.541,
+      "altitude": 166.2,
+      "kind": "takeoff",
+      "radius": 45,
+      "layer": 0,
+      "travel": "ground",
+      "teleport": {
+        "x": 642.972,
+        "y": 1063.101
+      }
+    },
+    {
+      "x": 623.3,
+      "y": 1064.203,
+      "altitude": 166.3,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 606.501,
+      "y": 1037.402,
+      "altitude": 166.3,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 543.201,
+      "y": 995.002,
+      "altitude": 166.3,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 504.001,
+      "y": 980.802,
+      "altitude": 140.5,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 479.302,
+      "y": 978.7,
+      "altitude": 157.1,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 450.401,
+      "y": 1003.202,
+      "altitude": 157.1,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 425.202,
+      "y": 1055.002,
+      "altitude": 157.1,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 386.901,
+      "y": 1050.401,
+      "altitude": 152.6,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "sourceId": "farm:auto_44050cf5"
+}

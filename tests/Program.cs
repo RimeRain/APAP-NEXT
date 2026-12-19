@@ -473,6 +473,10 @@ internal static partial class Program
     private static void MapMath()
     {
         // The map transform is a similarity in physical pixels, independent of a visible player marker.
+        Check(Geometry.RetryRegistration(true, 20, 1499) && !Geometry.RetryRegistration(true, 2, 1500),
+            "a pinned map gets time to settle even at high frame rates");
+        Check(Geometry.RetryRegistration(false, 1, 0) && !Geometry.RetryRegistration(false, 2, 40),
+            "ordinary relocation still falls back after two misses");
         Check(Geometry.Settled(new(600, 500), new(598, 504), 1080), "small registration jitter");
         Check(!Geometry.Settled(new(600, 500), new(598, 511), 1080), "map still panning vertically");
         Check(!Geometry.Settled(new(600, 500), new(605, 500), 1080), "map still panning horizontally");

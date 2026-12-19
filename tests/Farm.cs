@@ -109,6 +109,16 @@ internal static partial class Program
         Check(pulses.Update(new(0, 0), true, 2.8, 50) == StuckSeverity.None && pulses.Update(new(0, 0), true, 3, 50) == StuckSeverity.Mild,
             "a pause is counted once, from its first report until the next move");
         Check(new StuckDetector().Update(new(0, 0), true, 0, 50) == StuckSeverity.None, "an untouched detector anchors on its first update");
+        var approach = new StuckDetector();
+        for (int i = 0; i < 3; i++)
+        {
+            Check(approach.Update(new(0, 0), true, 5 * i, 6) == StuckSeverity.None,
+                "a long brake does not count toward approach stall time");
+            approach.Pause(5 * i + 1);
+        }
+        Check(approach.Update(new(0, 0), true, 15, 6) == StuckSeverity.None &&
+            approach.Update(new(0, 0), true, 15.25, 6) == StuckSeverity.Mild,
+            "short approach pulses accumulate even when no single pulse reaches the continuous watchdog");
 
 
         Check(RecoveryLadder.Flight(1, false) is { StopFirst: false, LeadSeconds: 0.05, TailSeconds: 0.06 } &&

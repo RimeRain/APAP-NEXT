@@ -26,6 +26,7 @@ public sealed class Positioning(GameSession game)
     private long _detailSeenAt;
     private long _clickUntil;
     private int _registrationMisses;
+    private long _unregisteredAt;
     private readonly PositionContinuity _continuity = new();
     private int _pans;
     private Pixel? _priorTarget;
@@ -375,7 +376,9 @@ public sealed class Positioning(GameSession game)
         if (fix == null)
         {
             _projected = null;
-            if (++_registrationMisses < 2) return LocationState.Observing;
+            if (++_registrationMisses == 1) _unregisteredAt = run.NowMs;
+            if (Geometry.RetryRegistration(_anchor != null, _registrationMisses, run.NowMs - _unregisteredAt))
+                return LocationState.Observing;
             if (_anchor != null && _pans == 0 && !_openedRegions && !_pickedRegion &&
                 !scene.Hits.ContainsKey("mapName." + game.TargetMap) && game.Click(run, scene, "mapSwitch", 1250))
             {
@@ -431,8 +434,8 @@ public sealed class Positioning(GameSession game)
                 return LocationState.Observing;
             }
             // Panning and zooming can continue well after the drag input ends.
-            if (_projected != null && _projectionFrame == frame.Sequence && run.NowMs - _projectionSince < 800)
-                return LocationState.Observing;
+            if (_projected != null && _projectionFrame == frame.Sequence)
+                return run.NowMs - _projectionSince < 3500 ? LocationState.Observing : LocationState.Unavailable;
             _projectionFrame = frame.Sequence;
             var previous = _projected;
             _projected = target;

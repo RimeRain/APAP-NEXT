@@ -54,6 +54,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         if (newTarget) _stuck.Reset();
         _attemptDistance = 0;
         if (keepMotion) return;
+        _script.Clear();
+        _stuck.RecoveryCompleted();
         _previous = _lastForward = null;
         _pulseUntil = _turnUntil = _recoveryUntil = _unorientedAt = _lastAt = _lastProgress = _replanAt = 0;
         _beforeTurn = _travelHeading = _expectedCamera = null;
@@ -178,7 +180,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 _attemptDistance = distance;
             }
         }
-        if (_moving && now - _lastProgress > 2400)
+        // The continuous watchdog restarts at every pulse. Accumulate actual motion time across stops too.
+        if (_moving && (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None || now - _lastProgress > 2400))
             return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
 
         double near = Math.Max(target.Radius + _speed * 1.2, 6);
@@ -265,6 +268,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         double duration = Math.Clamp((Math.Min(distance, aim.DistanceTo(p)) - target.Radius * .4) / Math.Max(.5, _speed), .5, 1.5);
         if (!_moving)
         {
+            if (_stuck.Update(p, true, now / 1000d, distance) != StuckSeverity.None)
+                return Recover(p, aim, goal, target.Travel == Travel.Air, run, token);
             _forwardSince = _lastProgress = now;
             _lastForward = p;
             if (_attemptDistance == 0) _attemptDistance = distance;
@@ -282,6 +287,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private DriveResult Recover(WorldPoint p, WorldPoint aim, WorldPoint goal, bool flying, RunContext run, CancellationToken token)
     {
         Halt(run, false);
+        _stuck.RecoveryCompleted();
         _recovery++;
         _lastAdvance = run.NowMs;
         _recoveryUntil = run.NowMs + 680;
@@ -294,7 +300,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _escapeLeft = !_escapeLeft;
             run.Status(_recovery <= 2 ? "nav.stuckFlight" : "nav.stuckFlightSide");
             _script.Play(routine, _keys);
-            _stuck.RecoveryCompleted();
             _path = null;
             return DriveResult.Moving;
         }
@@ -306,7 +311,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         {
             _script.Play(RecoveryLadder.Ground(_recovery == 1 ? StuckSeverity.Mild : StuckSeverity.Moderate), _keys,
                 holdForward: true);
-            _stuck.RecoveryCompleted();
             _path = null;
             return DriveResult.Moving;
         }

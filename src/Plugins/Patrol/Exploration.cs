@@ -9,7 +9,7 @@ public sealed record ExploreOptions(bool Locate, bool Scan, bool Rotate);
 // Interactive map controls share the engine lease. This activity has no scheduled completion
 // and must never drive page navigation, close overlays, or restart the game.
 public sealed class Exploration(Settings settings, GameAssets assets, ReadText readText,
-    Func<DeviceStatus> device, ExploreOptions initial, Func<bool>? sprint = null) : IActivity
+    Func<DeviceStatus> device, ExploreOptions initial) : IActivity
 {
     public static readonly PluginSpec Spec = new("explore", "task.explore", "1.0.0", ["locate", "scan", "rotate"]);
     public string Label => Spec.NameKey;
@@ -17,7 +17,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     public int Count => 0;
     public volatile ExploreOptions Options = initial;
 
-    private readonly FlightHud _hud = new(readText, settings.GameLocale, null, sprint);
     public SpatialTrack Spatial { get; } = new(assets);
     private readonly PositionContinuity _position = new();
     private readonly PatrolRotation _rotation = new(true, settings.SwitchSeconds, settings.PartyKeys);
@@ -36,7 +35,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
 
     public void Reset()
     {
-        _hud.ClearPanel();
         Spatial.Reset();
         _position.Reset();
         _scanner?.Reset();
@@ -70,7 +68,6 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         {
             if (_position.Position != null)
             {
-                _hud.ClearPanel();
                 Spatial.Reset();
                 _position.Reset();
                 _scanner?.Reset();
@@ -97,9 +94,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
             if (check == PositionCheck.Accept && _position.Position is { } point)
             {
                 if (mode.Scan && _scanner?.Disabled == true) live = live with { Status = "discovery.disabled" };
-                if (scene.Flying && !_rotation.LightEffect(frame.CapturedMs))
-                    _hud.Observe(frame, scene, run, cancel, cruising: true);
-                Spatial.Measure(frame, scene, point, fix!.Score, run, live, _hud.Panel(frame.CapturedMs, scene.Flying));
+                Spatial.Measure(frame, scene, point, fix!.Score, run, live);
                 if (mode.Scan && !_rotation.LightEffect(frame.CapturedMs))
                 {
                     Scan(frame, scene, point, run);

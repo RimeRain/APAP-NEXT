@@ -397,7 +397,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _engine.RefreshControls();
                 return;
             }
-            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode, GameDevice.ShiftDown);
+            var activity = new Exploration(settings, assets, GameDevice.ReadTextAsync, () => _device.Status, mode);
             _exploration = activity;
             _device.Configure(settings.Device);
             _deviceBound = true;

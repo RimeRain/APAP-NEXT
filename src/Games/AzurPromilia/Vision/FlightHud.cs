@@ -3,7 +3,7 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>Single in-flight crop. Only the control loop may commit a completed reading.</summary>
-public sealed class FlightHud(ReadText read, string locale, FlightSpeed? speed, Func<bool>? sprint)
+internal sealed class FlightHud(ReadText read, string locale, FlightSpeed? speed, Func<bool>? sprint)
 {
     private long _blockedUntil, _next, _foodAt, _at, _capture;
     private Task<int>? _pending;

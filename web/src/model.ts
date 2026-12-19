@@ -125,7 +125,7 @@ export type LineEvent = {
   note: string
   position?: Point | null
   image: string
-  state: '' | 'caught' | 'false'
+  state: '' | 'caught' | 'false' | 'expired'
 }
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
@@ -136,6 +136,8 @@ export type OverlayOptions = {
   size: number; range: number; opacity: number; icon: number
 }
 export type Snapshot = {
+  activeLine?: string
+  discoveryRevision?: number
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
@@ -301,7 +303,7 @@ export interface Commands {
   deleteRoute: [ById & { baseHash?: string }, boolean]
   preview: [{ route: Route; background?: boolean }, Plan]
   convertRoutes: [{ source: string; mapId: string }, ConvertedLine[]]
-  importRoute: [void, Route | null]
+  importRoute: [{ purpose?: 'farm_shiny' }, Route | null]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]

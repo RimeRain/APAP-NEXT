@@ -62,7 +62,7 @@ export function FarmShinyDrawing({ map, atlas, layers, records }: {
             if (!live) return
             cache.current.set(line.id, path)
         }
-        const stops = path.points.filter(point => point.kind === 'stop')
+        const stops = path.points.slice(1).filter(point => point.kind !== 'pass')
         if (layers.path) {
           const tip = document.createElement('span')
           tip.textContent = t('farmShiny.lineTip', { name: line.name, n: stops.length })

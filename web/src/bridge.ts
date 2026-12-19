@@ -60,6 +60,9 @@ async function restoreTrack(id: number, first: TrackPoint, through: number) {
 export function useSnapshot() {
   return useSyncExternalStore(subscribe, () => last)
 }
+export function useDiscoveryRevision() {
+  return useSyncExternalStore(subscribe, () => last?.discoveryRevision)
+}
 const active = () => last?.state === 'paused' || last?.state === 'running'
 export function useRunningPlugin() {
   return useSyncExternalStore(subscribe, () => active() ? last?.plugin ?? '' : '')

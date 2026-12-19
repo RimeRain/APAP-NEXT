@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
-import { request, useRunningPlugin } from './bridge'
+import { request, useDiscoveryRevision } from './bridge'
 import type { LineEvent } from './model'
 import { report } from './ui'
 import { t, time } from './text'
@@ -11,7 +11,7 @@ const shot = (name: string) => 'https://atlas.next.invalid/found.jpg?name=' + en
 export function useFoundEvents(enabled = true) {
   const [events, setEvents] = useState<LineEvent[]>()
   const [version, refresh] = useState(0)
-  const running = useRunningPlugin() === 'farm_shiny'
+  const revision = useDiscoveryRevision()
   useEffect(() => {
     if (!enabled) return
     let live = true, timer: ReturnType<typeof setTimeout>
@@ -21,11 +21,15 @@ export function useFoundEvents(enabled = true) {
         if (live) setEvents(old => old && old.length === next.length &&
           old.every((row, i) => row.id === next[i].id && row.state === next[i].state) ? old : next)
       } catch { /* Keep the last known records until the next refresh. */ }
-      if (live && running) timer = setTimeout(update, 2000)
+      if (live) {
+        const now = new Date()
+        const reset = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (now.getHours() >= 4 ? 1 : 0), 4)
+        timer = setTimeout(update, reset.getTime() - now.getTime() + 100)
+      }
     }
     void update()
     return () => { live = false; clearTimeout(timer) }
-  }, [enabled, running, version])
+  }, [enabled, version, revision])
   async function settle(id: number, state: 'caught' | 'false') {
     const saved = await request('resolveLine', { id, state })
     if (saved) setEvents(old => old?.map(row => row.id === id ? { ...row, state } : row))
@@ -56,7 +60,7 @@ export function FarmShinyRecords({ records, lineName, limit = 6 }: {
         onClick={event => event.currentTarget.classList.toggle('large')}
         onError={event => { event.currentTarget.hidden = true }} />}
       <span>{t('wf.foundOn', { line: lineName(e.line) ?? e.line, time: time(e.time, true), channel: t(e.note) })}</span>
-      {e.state ? <small>{t(e.state === 'caught' ? 'wf.caught' : 'wf.falseAlarm')}</small> : <>
+      {e.state ? <small>{t(e.state === 'expired' ? 'wf.expired' : e.state === 'caught' ? 'wf.caught' : 'wf.falseAlarm')}</small> : <>
         <button onClick={() => records.settle(e.id, 'caught').catch(report)}>{t('wf.markCaught')}</button>
         <button onClick={() => records.settle(e.id, 'false').catch(report)}>{t('wf.markFalse')}</button>
       </>}

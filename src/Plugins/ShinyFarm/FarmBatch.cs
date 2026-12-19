@@ -55,6 +55,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
             _index = next;
             // Each line counts its goals from where the lines before it stopped.
             _goals += _finished;
+            run.Update(new(GoalIndex: _goals, ActiveLine: lines[next].Id));
             line = _line = new FarmLine(lines[next], session(), journal, shots, onCleared, _goals);
         }
         var result = await line.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);

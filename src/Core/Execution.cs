@@ -37,7 +37,7 @@ public sealed record ProgressView(
     int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
-    long PoseMs = 0, bool Mounted = false, bool Flying = false);
+    long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
@@ -129,7 +129,7 @@ public sealed class RunContext
 
     public void Measure(WorldPoint position, double score, ProgressView? observation = null)
     {
-        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, Confidence = score });
+        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, PoseCapture = CaptureId, Confidence = score });
         _lastFixFrame = FrameSequence;
         AddSample(position, false);
     }

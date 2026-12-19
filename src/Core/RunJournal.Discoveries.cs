@@ -11,6 +11,10 @@ public sealed partial class RunJournal
     public IEnumerable<DiscoveryMeasurement> ReadDiscoveries()
     {
         using var db = Open();
+        var caught = new HashSet<string>(StringComparer.Ordinal);
+        using (var lines = Query(db, "SELECT scope,line,id FROM line_events WHERE kind=$0 AND state=$1", Found, Caught))
+        using (var rows = lines.ExecuteReader())
+            while (rows.Read()) caught.Add(MarkOrigin(rows.GetString(0), rows.GetString(1), rows.GetInt64(2)));
         using var cmd = Query(db, """
             SELECT d.id,d.time,d.kind,d.x,d.y,d.map,d.origin,d.note,COALESCE(q.rank,0),p.proof,v.state,r.plugin FROM discoveries d
             LEFT JOIN runs r ON r.id=CAST(substr(d.origin,instr(d.origin,':')+1) AS INTEGER)
@@ -25,6 +29,7 @@ public sealed partial class RunJournal
             var d = new Discovery(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2),
                 new(r.GetDouble(3), r.GetDouble(4)), r.GetString(5), r.GetString(6), r.GetString(7),
                 r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11));
+            if (caught.Contains(d.Source)) d = d with { Review = Caught };
             DiscoveryProof? proof = null;
             if (!r.IsDBNull(9) && r.GetString(9) is { Length: > 0 } json)
             {

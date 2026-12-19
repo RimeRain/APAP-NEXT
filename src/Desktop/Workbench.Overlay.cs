@@ -48,7 +48,8 @@ internal sealed class TerrainCache
 internal sealed record OverlaySample(long Window, long Capture, int Width, int Height, CaptureMode Source,
     OverlayView View, System.Windows.Media.Imaging.BitmapSource? Terrain, OverlayPin[] Pins, OverlayOptions Options,
     RoutePlan? Plan = null, WorldPoint[]? Trail = null, WorldPoint? Target = null,
-    IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null);
+    IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
+    WorldPoint[]? CombatStops = null);
 
 internal sealed partial class Workbench
 {
@@ -62,7 +63,7 @@ internal sealed partial class Workbench
     internal OverlaySample? Sample => _sample;
     internal long Capture => _device.Status.CaptureId;
     internal bool Automating => _engine.Active;
-    internal bool Patrolling => _engine.ActivePlugin == "patrol";
+    internal bool Patrolling => _engine.ActivePlugin is "patrol" or "farm_shiny";
     private string WikiFile => Path.Combine(_root, "cache", "wiki-map.json");
     private string ProgressFile => Path.Combine(_root, "wiki-progress.json");
     private volatile WikiMap? _wiki;
@@ -193,6 +194,9 @@ internal sealed partial class Workbench
         var terrainCache = new TerrainCache();
         Route? planned = null;
         RoutePlan? plan = null;
+        WorldPoint[]? combatStops = null;
+        OverlaySource? pinSource = null;
+        string? lastLine = null;
         long lastRun = -1, lastCount = -1, lastPose = -1;
         OverlayView? view = null;
         OverlayOptions? prior = null;
@@ -212,6 +216,7 @@ internal sealed partial class Workbench
                         frame.CaptureId != state.CaptureId)
                     {
                         _sample = null;
+                        reader?.ResetPose();
                         if (!options.Enabled) _overlayStatus = "";
                         else if (!(options.Mini || options.Large)) _overlayStatus = "hud.none";
                         else if (!state.Foreground && _overlayStatus is not ("hud.error" or "atlas.required")) _overlayStatus = "hud.wait";
@@ -230,10 +235,17 @@ internal sealed partial class Workbench
                         knownCount: lastCount, knownRun: lastRun);
                     var library = _library;
                     bool active = run.State is RunState.Running or RunState.Paused;
-                    var id = active ? _runMaps.GetValueOrDefault(run.RouteId) : null;
-                    bool patrol = active && run.Plugin == "patrol";
-                    if (patrol != wasPatrol)
+                    bool shiny = active && run.Plugin == "farm_shiny";
+                    bool patrol = active && run.Plugin is "patrol" or "farm_shiny";
+                    bool scanning = active && run.Plugin == "explore" && _exploration?.Options.Scan == true;
+                    var source = shiny ? OverlaySource.Shiny : patrol || scanning ? OverlaySource.Patrol : OverlaySource.Both;
+                    var line = shiny ? run.Live.ActiveLine ?? run.RouteId : run.RouteId;
+                    var id = active ? _runMaps.GetValueOrDefault(line) : null;
+                    if (patrol != wasPatrol || lastLine != line || lastRun != run.RunId)
                     {
+                        reader?.ResetPose();
+                        lastLine = line;
+                        trail = new();
                         wasPatrol = patrol;
                         _sample = null;
                         sequence = -1;
@@ -244,7 +256,7 @@ internal sealed partial class Workbench
                         _overlayStatus = "hud.suspended";
                         continue;
                     }
-                    var route = patrol ? _patrolRoutes.GetValueOrDefault(run.RouteId) : null;
+                    var route = patrol ? _patrolRoutes.GetValueOrDefault(line) : null;
                     if (string.IsNullOrEmpty(id)) id = library.Atlas.Id;
                     if (reader == null || settings != _settings || capture != frame.CaptureId || assets?.Atlas.Id != id ||
                         (library.Atlas.Id == id && (library.Atlas != assets.Atlas || library.MapPath != assets.MapPath)))
@@ -276,31 +288,33 @@ internal sealed partial class Workbench
                     var done = _collected;
                     var scanDay = DiscoverySnapshot.ScanDay(DateTimeOffset.Now);
                     if (sequence != frame.Sequence || prior?.Mini != options.Mini || prior.Large != options.Large ||
+                        (patrol || scanning) && view?.Player != null && Environment.TickCount64 - run.Live.PoseMs >= (view.Dim ? 1000 : 500) ||
                         lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount)
                     {
                         view = await reader.Read(frame, active ? run.Live : null,
-                            options.Mini, options.Large && !patrol, token, patrol).ConfigureAwait(false);
+                            options.Mini, options.Large && !patrol, token, patrol || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
                         sequence = frame.Sequence;
                         lastState = run.State;
                         lastRun = run.RunId;
                         lastPose = run.Live.PoseMs;
                     }
-                    else if (pinDay == scanDay && revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
+                    else if (pinSource == source && pinDay == scanDay && revision == _journal.DiscoveryRevision && prior == options && lastMap == map && lastDone == done) continue;
                     bool large = view?.Large == true;
                     var display = reader.DisplayAssets;
-                    if (pinDay != scanDay || pinRegion != display.Atlas.Id || prior == null || !SameLayers(prior, options, large) ||
+                    if (pinSource != source || pinDay != scanDay || pinRegion != display.Atlas.Id || prior == null || !SameLayers(prior, options, large) ||
                         revision != _journal.DiscoveryRevision || lastMap != map || lastDone != done || wasLarge != large)
                     {
                         revision = _journal.DiscoveryRevision;
                         var scans = _kiboResources.Snapshot(_journal).OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
-                            large ? options.LargeSpecial ?? options.Special : options.Special, scanDay);
+                            large ? options.LargeSpecial ?? options.Special : options.Special, scanDay, source);
                         var layers = (large ? options.LargeLayers : options.MiniLayers) ?? [];
                         var resources = layers.Length == 0 ? [] : map?.Select(display.Atlas, layers, options.ShowAllSpecies ? null : options.SpeciesSlots ?? [], done, options.HideCollected)
                             .Where(p => icons?.ContainsKey(WikiMap.Icon(p.Layer)) == true) ?? [];
                         pins = [.. scans.Select(d => new OverlayPin(d.Position, d.Kind, d)),
                             .. resources.Select(p => new OverlayPin(p.Position(display.Atlas), p.Layer, null, p, done.Contains(p.Id)))];
                         pinRegion = display.Atlas.Id;
+                        pinSource = source;
                         pinDay = scanDay;
                         lastMap = map;
                         lastDone = done;
@@ -314,12 +328,19 @@ internal sealed partial class Workbench
                     {
                         planned = null;
                         plan = null;
+                        combatStops = null;
                     }
                     bool show = route != null && view?.Player != null;
                     if (show && options.Planned && planned == null)
                     {
                         planned = route;
-                        try { plan = new GroundPlanner(assets.Atlas, route!, assets.NavMesh).Plan(route!, token); }
+                        if (shiny)
+                        {
+                            WorldPoint[] points = [.. route!.Points.Select(p => p.Position)];
+                            plan = new([new Leg(0, points.Length - 1, points, false, 0, Travel.Air)], 0);
+                            combatStops = [.. route.Points.Skip(1).Where(p => p.Kind != WaypointKind.Pass).Select(p => p.Position)];
+                        }
+                        else try { plan = new GroundPlanner(assets.Atlas, route!, assets.NavMesh).Plan(route!, token); }
                         catch (DataError error) { NoteFault(error); }
                     }
                     var path = route != null && options.Trail ? trail.Read(run.RunId, run.Round, run.MeasuredCount, run.Measured) : null;
@@ -331,7 +352,8 @@ internal sealed partial class Workbench
                     }
                     var next = view == null ? null : new OverlaySample(frame.WindowId, capture, frame.Width, frame.Height,
                         frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
-                        show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center);
+                        show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
+                        show && shiny && options.Planned ? combatStops : null);
                     if (previous != next) _sample = next;
                     _overlayStatus = display.MapPath == null ? "atlas.required" : patrol && options.Large ? "hud.suspended" :
                         !options.Mini && !options.Large ? "hud.none" : view == null || view.SettingsOnly ? "hud.wait" :

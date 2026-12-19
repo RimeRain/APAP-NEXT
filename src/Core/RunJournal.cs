@@ -58,6 +58,7 @@ public sealed partial class RunJournal : IAsyncDisposable
                 id INTEGER PRIMARY KEY, time INTEGER NOT NULL, kind TEXT NOT NULL,
                 x REAL NOT NULL, y REAL NOT NULL, map TEXT NOT NULL, origin TEXT NOT NULL, note TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS discovery_map_kind_time ON discoveries(map,kind,time);
+            CREATE INDEX IF NOT EXISTS discovery_origin ON discoveries(origin);
             CREATE TABLE IF NOT EXISTS discovery_review (
                 id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE, state TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS discovery_quality (id INTEGER PRIMARY KEY REFERENCES discoveries(id) ON DELETE CASCADE,

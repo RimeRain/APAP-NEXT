@@ -140,7 +140,11 @@ internal sealed partial class Workbench : IAsyncDisposable
         _flightSpeed = new(_savedFlight);
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
         _diagnostics = new(root, _log);
-        _journal = new(Path.Combine(_root, "records"), _log) { IsNewDiscovery = IsNewDiscovery };
+        _journal = new(Path.Combine(_root, "records"), _log)
+        {
+            IsNewDiscovery = IsNewDiscovery,
+            HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
+        };
         _device = new GameDevice(Emergency, ScreenshotShortcut);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
@@ -232,6 +236,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         return new
         {
             Cleared = cleared, Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
+            live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],

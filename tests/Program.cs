@@ -54,6 +54,20 @@ internal static partial class Program
         Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
         Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
         Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
+        var scanPins = found with { Rows = [.. found.Rows, Pin(8, "discovery.special") with { Source = "farm_shiny:A:8" }] };
+        Check(scanPins.OverlayPins(atlas, false, true, day).Length == 2 &&
+            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Shiny).Single().Id == 8 &&
+            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Patrol).Single().Id == 2, "special pins follow active task");
+        var reset = new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.FromHours(8));
+        Check(DiscoverySnapshot.ScanStartMs(reset) == reset.ToUnixTimeMilliseconds() &&
+            DiscoverySnapshot.ScanStartMs(reset.AddMilliseconds(-1)) == reset.AddDays(-1).ToUnixTimeMilliseconds(), "line holds reset at 04:00");
+        var pose = new OverlayPose();
+        Check(pose.Read(1499, 1000, new(1, 2)) == (new WorldPoint(1, 2), false) &&
+            pose.Read(1500, 0, null) == (new WorldPoint(1, 2), true) && pose.Read(2000, 1000, new(1, 2)).Point == null,
+            "overlay fades from measurement time and stale samples never extend it");
+        pose.Read(2100, 2100, new(1, 2));
+        pose.Reset();
+        Check(pose.Read(2150, 0, null).Point == null, "overlay clears on transition");
         var node = new WikiPoint("test", "felis", "kibo", "ABC", 3541.572, 6129.9524);
         var pos = node.Position(atlas);
         Check(Math.Abs(pos.X / atlas.MetersPerPixel - 3541.57) < .01 && Math.Abs(pos.Y / atlas.MetersPerPixel - 2062.05) < .01, "wiki to atlas orientation");

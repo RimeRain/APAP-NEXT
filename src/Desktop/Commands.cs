@@ -210,7 +210,11 @@ internal sealed partial class Workbench
                 case "convertRoutes":
                     return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel);
                 case "importRoute":
-                    return file == null ? null : _library.Save(JsonFile.Read<Route>(file), true);
+                    if (file == null) return null;
+                    var imported = JsonFile.Read<Route>(file);
+                    if (body.TryGetProperty("purpose", out var purpose) && purpose.GetString() == FarmBatch.Id &&
+                        !RoutePurpose.Accepts(imported, FarmBatch.Id)) throw new DataError("route.purpose");
+                    return _library.Save(imported, true);
                 case "exportWorkflow":
                     if (file == null) return null;
                     if (!string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase))

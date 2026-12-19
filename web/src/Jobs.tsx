@@ -11,7 +11,7 @@ export function ImportRoute({ compact = false, onImported }: { compact?: boolean
   const { refreshRoutes } = useWorkspace()
   const { busy, run } = useAction()
   const click = () => run(async () => {
-    const next = await request('importRoute')
+    const next = await request('importRoute', {})
     if (!next) return
     await refreshRoutes(next.id)
     onImported?.(next.id)

@@ -23,10 +23,12 @@ export function useFarmShiny(home?: Home) {
   const routes = useMemo(() => routesFor(home?.routes, 'farm_shiny'), [home?.routes])
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   // A checked line that is missing for now stays checked in memory and comes back when it returns.
-  const checked = useMemo(() => ids.map(id => byId.get(id)).filter((item): item is Summary => !!item), [ids, byId])
+  const checked = useMemo(() => ids.map(id => byId.get(id)).filter((item): item is Summary => !!item && !item.previewOnly), [ids, byId])
+  const order = useMemo(() => farmJobs(checked, loop).flatMap(job => job.lines ?? []), [checked, loop])
   return {
     routes,
     checked,
+    order,
     toggle(id: string) { setIds(list => list.includes(id) ? list.filter(v => v !== id) : [...list, id]) },
     loop,
     setLoop,
@@ -37,9 +39,10 @@ export function useFarmShiny(home?: Home) {
     raise(id: string) {
       setIds(list => {
         const at = list.indexOf(id)
-        if (at <= 0) return list
+        const previous = list.slice(0, at).findLastIndex(key => byId.get(key)?.mapId === byId.get(id)?.mapId && !byId.get(key)?.previewOnly)
+        if (at <= 0 || previous < 0) return list
         const next = [...list]
-        ;[next[at - 1], next[at]] = [next[at], next[at - 1]]
+        ;[next[previous], next[at]] = [next[at], next[previous]]
         return next
       })
     },

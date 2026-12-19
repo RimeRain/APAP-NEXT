@@ -4,7 +4,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 public sealed record OverlayView(MapFix? Map, WorldPoint? Player, double? Heading, bool Detail = false,
-    double Zoom = 1, double X = 0, double Y = 0, bool SettingsOnly = false)
+    double Zoom = 1, double X = 0, double Y = 0, bool SettingsOnly = false, bool Dim = false)
 {
     public bool Large => Map != null || SettingsOnly;
 }
@@ -13,6 +13,8 @@ public sealed record OverlayView(MapFix? Map, WorldPoint? Player, double? Headin
 public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText text, GameAssets? alternate = null) : IDisposable
 {
     private GameAssets? _display;
+    private readonly OverlayPose _pose = new();
+    public void ResetPose() => _pose.Reset();
     public GameAssets DisplayAssets { get => _display ?? assets; private set => _display = value; }
     public event Action? RegionChanging;
     private MapLocator? _alternateLocator;
@@ -47,9 +49,16 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
             ClearAnchor();
             _previous = live?.Page;
             _position.Reset();
-            if (!mini || live is not { Page: "ap.world", Overlay: "" }) return null;
-            return new(null, frame.CapturedMs - live.PoseMs is >= 0 and < 200 ? live.Pose : null, live.HeadingDeg);
+            if (!mini || live is not { Page: "ap.world", Overlay: "" } || live.Pose != null && live.PoseCapture != frame.CaptureId ||
+                live.Status is "nav.teleporting" or "nav.clickTeleport" or "nav.landing" or "nav.opening" or "nav.relocate")
+            {
+                ResetPose();
+                return null;
+            }
+            var held = _pose.Read(Environment.TickCount64, live.PoseMs, live.Pose);
+            return new(null, held.Point, live.HeadingDeg, Dim: held.Dim);
         }
+        ResetPose();
         if (large && _anchor != null && frame.CapturedMs >= _at &&
             Track(frame, _anchor) is { } tracked) return tracked;
         ClearAnchor();

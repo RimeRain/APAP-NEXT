@@ -4,7 +4,7 @@ namespace Apap.Core;
 
 /// <summary>
 /// Something that happened on one line of a task. A "found" event keeps the line from running again
-/// until it is resolved as "caught" or as a false alarm, or is forgotten. A "cleared" event only
+/// until its window expires, it is resolved or forgotten. A "cleared" event only
 /// records when a spot on the line was dealt with.
 /// </summary>
 public sealed record LineEvent(long Id, DateTimeOffset Time, string Scope, string Line, string Kind, string Note,
@@ -13,6 +13,7 @@ public sealed record LineEvent(long Id, DateTimeOffset Time, string Scope, strin
 public sealed partial class RunJournal
 {
     public const string Found = "found", Cleared = "cleared", Caught = "caught", FalseAlarm = "false";
+    public Func<string, long>? HoldSinceMs { get; init; }
 
     public void NoteCleared(string scope, string line, WorldPoint position)
     {
@@ -81,9 +82,14 @@ public sealed partial class RunJournal
     {
         using var db = Open();
         using var command = Query(db, """
-            SELECT id,time,scope,line,kind,note,x,y,image,state FROM line_events WHERE scope=$0 AND ($2 IS NULL OR kind=$2)
-            ORDER BY time DESC,id DESC LIMIT $1
-            """, scope, Math.Clamp(limit, 1, 2000), kind);
+            SELECT e.id,e.time,e.scope,e.line,e.kind,e.note,e.x,e.y,e.image,
+                CASE WHEN e.state<>'' THEN e.state WHEN v.state='caught' THEN 'caught'
+                     WHEN v.state='falsePositive' THEN 'false' WHEN e.kind='found' AND e.time<$3 THEN 'expired' ELSE '' END
+            FROM line_events e LEFT JOIN discoveries d ON e.kind='found' AND d.origin=e.scope||':'||e.line||':'||e.id
+            LEFT JOIN discovery_review v ON v.id=d.id
+            WHERE e.scope=$0 AND ($2 IS NULL OR e.kind=$2)
+            ORDER BY e.time DESC,e.id DESC LIMIT $1
+            """, scope, Math.Clamp(limit, 1, 2000), kind, HoldSinceMs?.Invoke(scope) ?? 0);
         using var rows = command.ExecuteReader();
         var result = new List<LineEvent>();
         while (rows.Read())
@@ -130,7 +136,13 @@ public sealed partial class RunJournal
     public IReadOnlySet<string> OpenLines(string scope)
     {
         using var db = Open();
-        using var command = Query(db, "SELECT DISTINCT line FROM line_events WHERE scope=$0 AND kind=$1 AND state=''", scope, Found);
+        using var command = Query(db, """
+            SELECT DISTINCT e.line FROM line_events e
+            LEFT JOIN discoveries d ON d.origin=e.scope||':'||e.line||':'||e.id
+            LEFT JOIN discovery_review v ON v.id=d.id
+            WHERE e.scope=$0 AND e.kind=$1 AND e.state='' AND e.time>=$2 AND COALESCE(v.state,'')=''
+            """,
+            scope, Found, HoldSinceMs?.Invoke(scope) ?? 0);
         using var rows = command.ExecuteReader();
         var result = new HashSet<string>(StringComparer.Ordinal);
         while (rows.Read()) result.Add(rows.GetString(0));

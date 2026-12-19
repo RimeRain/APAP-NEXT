@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia.Farm;
 using Apap.Games.AzurPromilia.Vision;
 using Apap.Windows;
 using OpenCvSharp;
@@ -62,6 +63,35 @@ static async Task<int> Inspect(string[] args)
     {
         Emit(new { error = "vision.args" });
         return 2;
+    }
+
+    if (args.Contains("--lock-star"))
+    {
+        int runs = (int)Math.Clamp(Number(Option(args, "--runs"), 1), 1, 1000);
+        int inspected = 0;
+        foreach (string path in Inputs(input))
+        {
+            using var image = Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Color);
+            if (image.Width != 1920 || image.Height != 1080)
+            {
+                Emit(new { file = Path.GetFileName(path), error = "vision.size" });
+                return 2;
+            }
+            var times = new double[runs];
+            if (runs > 1) for (int i = 0; i < 20; i++) LockStar.Find(image);
+            OpenCvSharp.Point? hit = null;
+            for (int i = 0; i < runs; i++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                hit = LockStar.Find(image);
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            Array.Sort(times);
+            Emit(new { file = Path.GetFileName(path), x = hit?.X, y = hit?.Y, runs,
+                medianMs = times[runs / 2], p95Ms = times[(int)Math.Ceiling(runs * .95) - 1] });
+            inspected++;
+        }
+        return inspected > 0 ? 0 : 2;
     }
 
     double atlasScale = Number(Option(args, "--meters-per-pixel"), .256348);

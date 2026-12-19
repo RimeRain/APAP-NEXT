@@ -1,7 +1,7 @@
 import { ArrowUp, Eye, EyeOff, Maximize2, Play, Square } from 'lucide-react'
 import { useSnapshot, useTaskActive } from '../bridge'
 import { Progress } from '../Jobs'
-import { FarmShinyRecords, useFoundEvents } from '../FarmShinyRecords'
+import { FarmShinyRecords, type FoundEvents } from '../FarmShinyRecords'
 import { emergencyStop, useWorkspace } from '../workspace'
 import { mapName, t } from '../text'
 import { Field, Numeric, Switch, validNumber, useAction } from '../ui'
@@ -13,13 +13,12 @@ import './farmShinyPanel.css'
 
 // The panel of the farm batch, beside the map like the patrol and the farm panel. It lists the lines
 // of its page for the current map, the loop of its page, and the records of the kibo its lines found.
-export function FarmShinyPanel({ atlas, route }: { atlas?: Atlas; route?: Route }) {
-  const { home, farmShiny, today, selected, setSelected, start, enqueue, starting, switchingMap, selectMap } = useWorkspace()
+export function FarmShinyPanel({ atlas, route, records }: { records: FoundEvents; atlas?: Atlas; route?: Route }) {
+  const { home, farmShiny, selected, setSelected, start, enqueue, starting, switchingMap, selectMap } = useWorkspace()
   const { hidden, raise, check } = farmShiny
   const active = useTaskActive()
   const live = useSnapshot()
   const { busy, run } = useAction()
-  const records = useFoundEvents()
   const { loop, setLoop } = farmShiny
   const locked = busy || active || starting || switchingMap
   const map = atlas?.id
@@ -65,9 +64,6 @@ export function FarmShinyPanel({ atlas, route }: { atlas?: Atlas; route?: Route 
           </label>
           <span className="farm-shiny-tools">
             {held.has(line.id) && <small className="warn-ink">{t('farmShiny.held')}</small>}
-            {today.ready && !held.has(line.id) && <i role="img" title={t('patrol.' + (today.results.get(line.id) || 'pending'))}
-              aria-label={t('patrol.' + (today.results.get(line.id) || 'pending'))}
-              className={'route-state ' + (today.results.get(line.id) || 'pending')} />}
             <button type="button" className="link" disabled={locked || liveHere || order.indexOf(line.id) <= 0}
               title={t('farmShiny.raise')} aria-label={t('farmShiny.raise')} onClick={() => raise(line.id)}><ArrowUp size={14} /></button>
             <button type="button" className="link" disabled={locked} title={t(hidden.includes(line.id) ? 'patrol.show' : 'patrol.hide')}

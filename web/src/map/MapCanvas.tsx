@@ -9,7 +9,7 @@ import {
   MapPinPlus, MapPinned, PanelRightClose, PanelRightOpen, Settings2,
 } from 'lucide-react'
 import { request, useActive, useRunId, useRunningMap, useRunningPlugin, useSnapshot } from '../bridge'
-import type { Atlas, Point, Route } from '../model'
+import type { Atlas, LineEvent, Point, Route } from '../model'
 import type { KiboSite } from '../kibo'
 import { KiboLayers, KiboSites, useKibo, type CatalogState } from './KiboCatalog'
 import { mapName, pointLabel, t } from '../text'
@@ -48,14 +48,15 @@ export function MarkDialog({ position, close, mapId }: { position: Point; close:
   </Dialog>
 }
 
-function LayerMenu({ layers, set, editing, catalog, choose }: {
-  layers: LayerState; set: (next: LayerState) => void; editing: boolean
+function LayerMenu({ shiny, layers, set, editing, catalog, choose }: {
+  shiny: boolean; layers: LayerState; set: (next: LayerState) => void; editing: boolean
   catalog: CatalogState; choose: (site: KiboSite) => void
 }) {
-  return <div className={'layer-menu float' + (editing ? '' : ' with-kibo')}>
-    {!editing && <KiboLayers data={catalog} locate={choose}/>}
+  return <div className={'layer-menu float' + (editing || shiny ? '' : ' with-kibo')}>
+    {!editing && !shiny && <KiboLayers data={catalog} locate={choose}/>}
     <h3>{t('map.layers')}</h3>
     {(Object.keys(layers) as (keyof LayerState)[]).filter(key =>
+      shiny ? ['image', 'path', 'points', 'farmShiny'].includes(key) :
       !editing || !['history', 'features', 'points', 'otherRoutes', 'special', 'egg', 'farmShiny', 'manual', 'coverage', 'measured'].includes(key)).map(key =>
         <label key={key} className="check" title={key === 'coverage' ? t('layer.coverageHint') : undefined}>
           <input type="checkbox" checked={layers[key]} onChange={e => set({ ...layers, [key]: e.target.checked })} />
@@ -80,11 +81,12 @@ type CanvasProps = {
   visible: boolean
   ed?: Editor
   route?: Route
+  finds: LineEvent[]
   preview: Preview
   panelOpen?: boolean
   onTogglePanel?: () => void
 }
-export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
+export function MapCanvas({ finds, atlas, visible, reviewing, reviewMap, hovered, ed, route, preview, panelOpen = true, onTogglePanel }: CanvasProps) {
   const { showMapDialog, edit, configure, highlight, selectMap, home, inspect, today, page } = useWorkspace()
   const liveMap = useRunningMap()
   const atHome = home?.atlas.id === atlas?.id
@@ -92,7 +94,10 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
   const switching = useAction()
   const otherMap = atlas?.id === 'felis' ? 'sprout-valley' : 'felis'
   const [menu, setMenu] = useState<'atlas' | 'layers' | 'cursor' | 'explore'>()
-  const [layers, setLayers] = useState(defaults)
+  const shiny = page === 'farm_shiny'
+  const sharedLayers = useState(defaults)
+  const shinyLayers = useState({ ...defaults, coverage: false, measured: false, prediction: false, rejoin: false, target: false })
+  const [layers, setLayers] = shiny ? shinyLayers : sharedLayers
   const [marking, mark] = useState(false)
   const [position, setPosition] = useState<Point>()
   const [show, setShow] = useState(!document.hidden)
@@ -106,7 +111,7 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
   const runId = useRunId()
   const editing = !!ed
   const autoFocus = !editing && !reviewing && visible && liveVisible && (plugin === 'patrol' || plugin === 'farm')
-  const catalog = useKibo(active && !editing && !reviewing ? atlas?.id : undefined)
+  const catalog = useKibo(!shiny && active && !editing && !reviewing ? atlas?.id : undefined)
   const { card, close, events } = usePointCard(map, discovery => inspect({ discovery }), () => {
     setMenu(undefined)
     setFollow(false)
@@ -247,6 +252,7 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
     <div className={'canvas' + (cursor ? ' picking' : '')}>
       <div ref={box} className="map-surface" aria-label={t('map.title')} />
       {map && atlas && active && <>
+        {shiny ? <FarmShinyDrawing map={map} atlas={atlas} layers={layers} finds={finds}/> : <>
         <Drawing map={map} atlas={atlas} route={route} plan={preview.plan} ed={ed} layers={layers} />
         {!ed && !marking && <KiboSites map={map} data={catalog} events={events} selected={site?.id}/>}
         {!ed && <PatrolDrawing hovered={hovered} map={map} atlas={atlas} layers={layers} route={route} selected={discovery?.id} events={events}/>}
@@ -254,7 +260,8 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
           (!discovery || layers[markerType(discovery)]) &&
           <PointCard key={card.item.id} map={map} card={card} items={today.marks.filter(m => !m.unlocated && !!m.farm === (page === 'farm'))} close={close} locate={locate}/>}
         {!ed && liveVisible && <RouteTrack map={map} layers={layers} mapId={atlas.id} plugin={page === 'farm' ? 'farm' : 'patrol'}/>}
-        {taskActive && liveVisible && <LiveDrawing map={map} layers={layers} follow={follow} adaptive={autoFocus} />}
+        </>}
+        {taskActive && liveVisible && (!shiny || plugin === 'farm_shiny') && <LiveDrawing map={map} layers={layers} follow={follow} adaptive={autoFocus} />}
       </>}
       <div className="atlas-controls">
         <div className="atlas-anchor">
@@ -284,13 +291,12 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
           if (imageError) retry(n => n + 1)
           else configure('atlas')
         }}><ImagePlus size={14} />{t(imageError ? 'map.imageRetry' : 'map.import')}</button>}
-        {atlas && !ed && !empty && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
+        {atlas && !ed && !shiny && !empty && <DiscoveryFilters mapId={atlas.id} layers={layers} setLayers={setLayers} />}
       </div>
       <div className="map-top-right">
-        {!ed && taskActive && liveVisible && <MeasuredMark mark={setPosition}/>}
-        {map && taskActive && liveVisible && <CooldownRings map={map} layers={layers} />}
-        {map && atlas && !ed && page === 'farm_shiny' && <FarmShinyDrawing map={map} atlas={atlas} layers={layers} />}
-        {!ed && <IconButton className="float" icon={MapPinPlus} label={t('map.mark')} disabled={!map}
+        {!ed && !shiny && taskActive && liveVisible && <MeasuredMark mark={setPosition}/>}
+        {map && !shiny && taskActive && liveVisible && <CooldownRings map={map} layers={layers} />}
+        {!ed && !shiny && <IconButton className="float" icon={MapPinPlus} label={t('map.mark')} disabled={!map}
           active={marking} onClick={() => { setFollow(false); mark(!marking); setMenu(undefined) }} />}
         <button className="float layer-toggle" aria-expanded={menu === 'layers'}
           onClick={() => setMenu(menu === 'layers' ? undefined : 'layers')}>
@@ -301,7 +307,7 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
         {onTogglePanel && <IconButton className="float" icon={panelOpen ? PanelRightClose : PanelRightOpen}
           label={t(panelOpen ? 'map.collapsePanel' : 'map.expandPanel')}
           onClick={() => { onTogglePanel(); setMenu(undefined) }} />}
-        {menu === 'layers' && <LayerMenu layers={layers} set={setLayers} editing={editing} catalog={catalog} choose={view} />}
+        {menu === 'layers' && <LayerMenu shiny={shiny} layers={layers} set={setLayers} editing={editing} catalog={catalog} choose={view} />}
       </div>
       {empty && <div className="atlas-empty">
         <span className="atlas-emblem"><MapPinned size={32} /></span>
@@ -321,15 +327,15 @@ export function MapCanvas({ atlas, visible, reviewing, reviewMap, hovered, ed, r
           onClick={() => { if (atlas && map) { setFollow(false); fitAtlas(map, atlas); setMenu(undefined) } }} />
         {liveVisible && <IconButton icon={LocateFixed} label={t('map.locate')} active={follow}
           onClick={() => { setFollow(!follow); setMenu(undefined) }} />}
-        <ExploreControls menu={menu} change={setMenu} atlas={atHome ? atlas : undefined}
-          follow={() => setFollow(true)} />
+        {!shiny && <ExploreControls menu={menu} change={setMenu} atlas={atHome ? atlas : undefined}
+          follow={() => setFollow(true)} />}
       </div>
       {ed && <><EditTools ed={ed} /><EditHint ed={ed} /></>}
       {marking && <div className="edit-hint float">{t('map.markMode')}
         <button className="link" onClick={() => mark(false)}>{t('common.cancel')}</button>
       </div>}
       {atlas && <div className="map-info">
-        {active && liveVisible && <ExploreStatus />}
+        {!shiny && active && liveVisible && <ExploreStatus />}
         <span className="map-coords" ref={coords} aria-label={t('map.position')}>{t('common.empty')}</span>
       </div>}
     </div>

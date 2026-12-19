@@ -1,28 +1,25 @@
 import { useEffect, useMemo, useRef } from 'react'
 import L from 'leaflet'
 import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
-import type { Atlas, Route } from '../model'
+import type { Atlas, LineEvent, Route } from '../model'
 import { useWorkspace } from '../workspace'
-import { t } from '../text'
-import { fitPoints, latLng, mapPanes, useGroup, type Layers } from './Drawing'
+import { discoverySymbol } from './DiscoveryPins'
+import { shinyLines } from './shinyLines'
+import { t, time } from '../text'
+import { fitPoints, latLng, mapPanes, pin, useGroup, type Layers } from './Drawing'
 import { readRoute } from './usePlan'
 
-const AMBER = '#d9892b', FAINT = '#8b93a3'
+const AMBER = '#d9892b', FOUND = '#9245cf'
 /** Asking the map to show every line of the batch: the panel raises it, the drawing answers it. */
 export const FIT_FARM_SHINY = 'apap:fit-farm-shiny'
 
-/**
- * Every line of the farm batch on this map, so that its range can be seen at a glance: the line
- * itself, its combat points, and around each of them the two ranges the engine works with. The line
- * shown in the panel is drawn by the map itself and is left out here.
- */
-export function FarmShinyDrawing({ map, atlas, layers }: { map: L.Map; atlas: Atlas; layers: Layers }) {
-  const { farmShiny, selected } = useWorkspace()
-  const all = farmShiny.routes
+export function FarmShinyDrawing({ map, atlas, layers, finds }: {
+  map: L.Map; atlas: Atlas; layers: Layers; finds: LineEvent[]
+}) {
+  const { farmShiny: { routes, checked, hidden } } = useWorkspace()
   const group = useGroup(map)
-  const lines = useMemo(() => all.filter(line => line.mapId === atlas.id && !farmShiny.hidden.includes(line.id)),
-    [all, farmShiny.hidden, atlas.id])
-  const checked = useMemo(() => new Set(farmShiny.checked.map(line => line.id)), [farmShiny.checked])
+  const lines = useMemo(() => shinyLines(routes, checked, hidden, atlas.id, layers.farmShiny ? finds : []),
+    [routes, checked, hidden, atlas.id, layers.farmShiny, finds])
   // A read line is kept until its revision changes.
   const cache = useRef(new Map<string, Route>())
 
@@ -31,43 +28,51 @@ export function FarmShinyDrawing({ map, atlas, layers }: { map: L.Map; atlas: At
     group.clearLayers()
     async function render() {
       // One line after another: selecting the whole page must not start dozens of requests at once.
-      for (const line of lines) {
+      for (const { line, events } of lines) {
         if (!live) return
+        const color = events.length ? FOUND : AMBER
+        for (const event of events) {
+          if (!event.position) continue
+          const title = t('wf.foundOn', { line: line.name, time: time(event.time, true), channel: t(event.note) })
+          pin(group, event.position, discoverySymbol('special', true), title,
+            { interactive: true, zIndexOffset: 920, riseOnHover: true }, 32)
+        }
         let path = cache.current.get(line.id)
         if (!path || path.revision !== line.revision) {
             try { path = await readRoute(line) } catch { continue }
             if (!live) return
             cache.current.set(line.id, path)
         }
-        const on = checked.has(line.id), current = line.id === selected
         const stops = path.points.filter(point => point.kind === 'stop')
-        if (layers.path && !current)
-          L.polyline(path.points.map(latLng), on ? {
-            pane: mapPanes.features, color: AMBER, opacity: .9, weight: 3,
-          } : {
-            pane: mapPanes.features, color: FAINT, opacity: .45, weight: 1.5, dashArray: '4 6', interactive: false,
-          }).bindTooltip(t('farmShiny.lineTip', { name: line.name, n: stops.length }), { sticky: true }).addTo(group)
+        if (layers.path) {
+          const tip = document.createElement('span')
+          tip.textContent = t('farmShiny.lineTip', { name: line.name, n: stops.length })
+          L.polyline(path.points.map(latLng), {
+            pane: mapPanes.features, color, opacity: .95, weight: events.length ? 4 : 3,
+          }).bindTooltip(tip, { sticky: true }).addTo(group)
+        }
+        if (!layers.points) continue
         for (const stop of stops) {
           const at = latLng(stop)
-          if (layers.points) {
-            L.circle(at, { radius: EARLY_ENGAGE_RADIUS_M, color: AMBER, weight: 1, dashArray: '5 6', fillOpacity: 0,
-              opacity: on ? .6 : .25, interactive: false }).addTo(group)
-            L.circle(at, { radius: FIGHT_LEASH_M, color: AMBER, weight: 1, fillColor: AMBER,
-              fillOpacity: on ? .12 : .04, opacity: on ? .5 : .2, interactive: false }).addTo(group)
-          }
-          L.marker(at, { interactive: false, icon: L.divIcon({ className: 'farm-shiny-stop' + (on ? ' on' : ''), iconSize: [9, 9] }) })
-            .addTo(group)
+          L.circle(at, { radius: EARLY_ENGAGE_RADIUS_M, color, weight: 1, dashArray: '5 6', fillOpacity: 0,
+            opacity: .6, interactive: false }).addTo(group)
+          L.circle(at, { radius: FIGHT_LEASH_M, color, weight: 1, fillColor: color,
+            fillOpacity: .12, opacity: .5, interactive: false }).addTo(group)
+          L.marker(at, { interactive: false, icon: L.divIcon({
+            className: 'farm-shiny-stop' + (events.length ? ' found' : ''), iconSize: [9, 9],
+          }) }).addTo(group)
         }
       }
     }
     void render()
     return () => { live = false }
-  }, [group, lines, checked, selected, layers.path, layers.points])
+  }, [group, lines, layers.path, layers.points])
 
   useEffect(() => {
     const fit = () => {
-      const known = lines.map(line => cache.current.get(line.id)).filter((path): path is Route => !!path)
-      if (known.length) fitPoints(map, ...known.map(path => path.points))
+      const known = lines.map(({ line }) => cache.current.get(line.id)).filter((path): path is Route => !!path)
+      const points = lines.flatMap(({ events }) => events.flatMap(event => event.position ? [event.position] : []))
+      fitPoints(map, points, ...known.map(path => path.points))
     }
     window.addEventListener(FIT_FARM_SHINY, fit)
     return () => window.removeEventListener(FIT_FARM_SHINY, fit)

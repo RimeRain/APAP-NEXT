@@ -18,5 +18,5 @@
 .farm-shiny-panel .log-list > li { padding: 5px 10px; }
 .farm-shiny-panel .log-list small { margin-top: 1px; }
 /* A combat point of a line of the batch; amber when the line is checked. */
-.leaflet-container .farm-shiny-stop { width: 9px; height: 9px; border-radius: 50%; background: #8b93a3; border: 2px solid white; box-shadow: 0 0 0 1px #0006 }
-.leaflet-container .farm-shiny-stop.on { background: #d9892b; box-shadow: 0 0 0 1px #b86a14 }
+.leaflet-container .farm-shiny-stop { width: 9px; height: 9px; border-radius: 50%; background: #d9892b; border: 2px solid white; box-shadow: 0 0 0 1px #0006 }
+.leaflet-container .farm-shiny-stop.found { background: #9245cf; box-shadow: 0 0 0 1px #59278b }

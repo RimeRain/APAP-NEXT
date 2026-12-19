@@ -1,21 +1,35 @@
 import { useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
-import { request } from './bridge'
+import { request, useRunningPlugin } from './bridge'
 import type { LineEvent } from './model'
 import { t, time } from './text'
 
 const shot = (name: string) => 'https://atlas.next.invalid/found.jpg?name=' + encodeURIComponent(name)
 
 /** Special kibo found on the lines of the farm batch. An open record holds its line until it is settled here. */
-export function useFoundEvents() {
+export function useFoundEvents(enabled = true) {
   const [events, setEvents] = useState<LineEvent[]>()
-  useEffect(() => { void request('lineEvents', { scope: 'farm_shiny', kind: 'found' }).then(setEvents, () => {}) }, [])
+  const [version, refresh] = useState(0)
+  const running = useRunningPlugin() === 'farm_shiny'
+  useEffect(() => {
+    if (!enabled) return
+    let live = true, timer: ReturnType<typeof setTimeout>
+    async function update() {
+      try {
+        const next = await request('lineEvents', { scope: 'farm_shiny', kind: 'found' })
+        if (live) setEvents(old => old && old.length === next.length &&
+          old.every((row, i) => row.id === next[i].id && row.state === next[i].state) ? old : next)
+      } catch { /* Keep the last known records until the next refresh. */ }
+      if (live && running) timer = setTimeout(update, 2000)
+    }
+    void update()
+    return () => { live = false; clearTimeout(timer) }
+  }, [enabled, running, version])
   function settle(id: number, state: 'caught' | 'false') {
-    void request('resolveLine', { id, state }).then(() => request('lineEvents', { scope: 'farm_shiny', kind: 'found' }), () => {})
-      .then(next => { if (next) setEvents(next) })
+    void request('resolveLine', { id, state }).then(() => refresh(n => n + 1), () => {})
   }
   function forget(id: number) {
-    void request('forgetLine', { id }).then(() => request('lineEvents', { scope: 'farm_shiny', kind: 'found' })).then(setEvents, () => {})
+    void request('forgetLine', { id }).then(() => refresh(n => n + 1), () => {})
   }
   return { events: events ?? [], loaded: events !== undefined, settle, forget }
 }

@@ -9,7 +9,7 @@ import { pin, useGroup } from './Drawing'
 import { bindPoint, type PointEvents } from './pointEvents'
 
 // 标记、图层开关和详情都读取用户本地的图标。无素材时保留形状和可访问名称。
-function symbol(kind: Category, batch = false) {
+export function discoverySymbol(kind: Category, batch = false) {
   const node = document.createElement('i')
   node.className = 'discovery-pin ' + kind
   if (kind !== 'manual') {
@@ -42,7 +42,7 @@ export function DiscoveryPins({ map, items, selected, events }: {
   useEffect(() => {
     for (const item of items) {
       const kind = markerType(item)
-      const node = symbol(kind, fromFarmShiny(item))
+      const node = discoverySymbol(kind, fromFarmShiny(item))
       if (item.review) node.classList.add(item.review)
       const order = kind === 'special' ? 920 : 900
       const point = displayPoint(item)

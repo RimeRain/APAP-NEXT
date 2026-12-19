@@ -342,7 +342,6 @@
   "task.retry": "当前任务异常，从起点重新尝试",
   "task.exhausted": "当前任务已达到重试上限，继续下一项",
   "discovery.review": "特殊奇波疑似，停车连续复核 3 秒",
-  "discovery.judged": "按小地图图标确认特殊奇波，已记录",
   "discovery.verified": "特殊奇波同帧双标识复核通过",
   "discovery.unverified": "复核未通过，未记为特殊奇波",
   "discovery.archive": "巡航小地图复检完成",

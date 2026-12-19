@@ -202,6 +202,7 @@ public sealed partial class FarmEngine : IDisposable
         long now = run.NowMs;
         if (frame.Sequence == _seen && _mode is Mode.Fight or Mode.Travel or Mode.Land) return FarmStep.Running;
         _content = frame.Content;
+        bool watch = false;
         if (frame.Sequence != _seen)
         {
             _seen = frame.Sequence;
@@ -211,7 +212,7 @@ public sealed partial class FarmEngine : IDisposable
                 _vision.ResetConfirm();
                 if (_mode == Mode.Fight && _fight == Stage.Search) return WaitForCombatView(run, "lock");
             }
-            else if (_vision.Watch() is { Detected: true } hit) return Found(run, hit);
+            else watch = true;
         }
         _flying = scene.Flying;
         _yaw = scene.CameraDeg ?? scene.HeadingDeg;
@@ -226,6 +227,14 @@ public sealed partial class FarmEngine : IDisposable
         }
         if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null);
+        if (watch)
+        {
+            var scan = state == LocationState.Measured && _game.Scanner is { } scanner
+                ? scanner.ScanFarm(frame, scene, _position.Position, run) : default;
+            if (scan.Reused) _vision.ResetVotes();
+            else if (_vision.Watch(scan.Candidate) is { Detected: true } hit)
+                return Found(run, hit, scan.Fix ?? (state == LocationState.Measured ? _position.Position : _lastHere));
+        }
         if (_mode == Mode.Fight)
         {
             if (state != LocationState.Measured) return WaitForCombatView(run, "position");
@@ -739,16 +748,16 @@ public sealed partial class FarmEngine : IDisposable
         return _plates;
     }
 
-    private FarmStep Found(RunContext run, SpecialHit hit)
+    private FarmStep Found(RunContext run, SpecialHit hit, WorldPoint? at)
     {
         run.Release();
         _script.Clear();
         _keys.Forget();
         Shiny = hit;
-        ShinyAt = _lastHere;
+        ShinyAt = at;
         run.Log.Add(hit.Channel, hit.Confidence.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
         run.Status(hit.Channel);
-        if (_picture is { } picture) SpecialFound?.Invoke(picture, hit, _lastHere);
+        if (_picture is { } picture) SpecialFound?.Invoke(picture, hit, at);
         return FarmStep.Shiny;
     }
 

@@ -46,17 +46,21 @@ internal sealed class FarmVision : IDisposable
         return true;
     }
 
-    /// <summary>Runs both special kibo channels and the four frame window on the prepared frame.</summary>
-    public SpecialHit Watch()
+    /// <summary>One vote per frame. Keep the fast screen fallback when the shared scanner has no target.</summary>
+    public SpecialHit Watch(IconHit? candidate)
     {
-        var hit = _frame is null ? SpecialHit.Miss : _special.Detect(_frame);
+        var hit = candidate is { } icon ? new SpecialHit(true, "farmShiny.hit.minimap", icon.Score) :
+            _frame is null ? SpecialHit.Miss : _special.Detect(_frame);
         return _confirm.ConfirmCurrent(hit.Detected) ? hit : SpecialHit.Miss;
     }
+
+    // A stale minimap invalidates votes, but combat still needs the prepared world picture.
+    public void ResetVotes() => _confirm.Reset();
 
     /// <summary>A menu, a popup or a lost picture interrupts the frame sequence: start the window over.</summary>
     public void ResetConfirm()
     {
-        _confirm.Reset();
+        ResetVotes();
         _frame = null;
     }
 

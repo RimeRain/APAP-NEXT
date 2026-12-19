@@ -100,7 +100,7 @@ public sealed class SpecialIcon : IDisposable
 /// <summary>
 /// Finds the special kibo marker on one 1920 x 1080 BGR frame. The minimap is checked first; only a
 /// miss there reaches the world view. Coordinates and thresholds are fixed 1080p reference values.
-/// The farm engine and patrol both use it; the farm engine keeps it as its only judgement.
+/// Used by shiny farming. Patrol tracks and locates icons through DiscoverySurvey instead.
 /// </summary>
 internal sealed class SpecialKibo(SpecialIcon icon)
 {

@@ -267,6 +267,7 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
         </>}
         {taskActive && liveVisible && (!shiny || plugin === 'farm_shiny') && <LiveDrawing map={map} layers={layers} follow={follow} adaptive={autoFocus} />}
       </>}
+      <div className="atlas-toolbar">
       <div className="atlas-controls">
         <div className="atlas-anchor">
           <button className="atlas-title float" aria-expanded={menu === 'atlas'}
@@ -312,6 +313,7 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
           label={t(panelOpen ? 'map.collapsePanel' : 'map.expandPanel')}
           onClick={() => { onTogglePanel(); setMenu(undefined) }} />}
         {menu === 'layers' && <LayerMenu shiny={shiny} layers={layers} set={setLayers} editing={editing} catalog={catalog} choose={view} />}
+      </div>
       </div>
       {empty && <div className="atlas-empty">
         <span className="atlas-emblem"><MapPinned size={32} /></span>

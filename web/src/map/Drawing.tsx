@@ -2,8 +2,9 @@ import L from 'leaflet'
 import { createPortal } from 'react-dom'
 import { PlayerCursor, usePlayer } from './PlayerCursor'
 import { corridor, pulseRadius, segments } from './track'
+import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
 import { followView, type FollowView } from './followView'
-import { useRelief } from './TerrainMap'
+import { useRouteRelief } from './TerrainMap'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Atlas, Plan, Point, Route, TrackPoint } from '../model'
 import { useBatchTracks } from '../batchTracks'
@@ -80,7 +81,15 @@ function line(group: L.LayerGroup, points: Point[], color: string, weight: numbe
     color, weight, dashArray, pane, interactive: false, lineCap: 'round', lineJoin: 'round',
   }).addTo(group)
 }
-export function drawPlan(group: L.LayerGroup, route: Route, plan: Plan, highlight = false, layer?: number) {
+function scaleBand(map: L.Map, band: L.Polyline, radius: number) {
+  function resize() {
+    band.setStyle({ weight: 2 * radius * map.options.crs!.scale(map.getZoom()) })
+  }
+  resize()
+  map.on('zoomend', resize)
+  return () => { map.off('zoomend', resize) }
+}
+export function drawPlan(group: L.LayerGroup, route: Pick<Route, 'points'>, plan: Plan, highlight = false, layer?: number) {
   const paths: L.LatLng[][] = []
   const pane = highlight ? mapPanes.highlight : mapPanes.route
   for (const leg of plan.legs) {
@@ -123,30 +132,74 @@ type Props = {
   focus?: Highlight
 }
 export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
-  const relief = useRelief()
+  const relief = useRouteRelief(route)
   const paths = useGroup(map)
   const markers = useGroup(map)
   const feature = useGroup(map)
   const sketch = ed?.sketch
   const active = ed?.index
+  const highlightPoint = useRef<((index?: number) => void) | undefined>(undefined)
   const visibleLayer = ed?.visibleLayer
   const draftMode = !!ed
-  const locked = ed?.busy
+  const spatialDraft = draftMode && route?.spatialVersion === 1
+  const points = route?.points
+  const roads = route?.roads, fences = route?.fences
+  const shiny = route?.purpose === 'farm_shiny'
+  const savedPlan = spatialDraft ? undefined : plan
+  const canEdit = draftMode && !ed.busy && !sketch
+  const canInsert = spatialDraft && canEdit && (ed.tool === 'point' || ed.tool === 'insert')
   const edits = useRef(ed)
   useLayoutEffect(() => { edits.current = ed }, [ed])
 
   useEffect(() => {
-    if (route && layers.path && plan) drawPlan(paths, route, plan, false, visibleLayer)
+    if (!points || !layers.path) return
+    if (!spatialDraft) {
+      if (savedPlan) drawPlan(paths, { points }, savedPlan, false, visibleLayer)
+      return () => { paths.clearLayers() }
+    }
+
+    const legs: L.LatLng[][] = []
+    const limit = boundsOf(atlas)
+    let previous: L.LatLng | undefined
+    points.forEach((point, i) => {
+      if (!validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) {
+        previous = undefined
+        return
+      }
+      const at = latLng(point)
+      if (previous) {
+        const leg = [previous, at]
+        legs.push(leg)
+        // routePane 不接收鼠标事件，透明命中线放在默认画布的点标记下方。
+        if (canInsert) L.polyline(leg, { weight: 12, opacity: 0, bubblingMouseEvents: false })
+          .on('click', e => {
+            if (limit.contains(e.latlng)) edits.current?.insertAt(toPoint(e.latlng), i)
+          }).addTo(paths).bringToBack()
+      }
+      previous = at
+      if (shiny && i > 0 && point.kind === 'stop') {
+        const ring = { pane: mapPanes.features, color: colors.target, weight: 1.5, interactive: false }
+        L.circle(at, { ...ring, radius: EARLY_ENGAGE_RADIUS_M, dashArray: '5 6', fill: false }).addTo(paths)
+        L.circle(at, { ...ring, radius: FIGHT_LEASH_M, fillOpacity: .14 }).addTo(paths)
+      }
+    })
+    if (legs.length) {
+      L.polyline(legs, { pane: mapPanes.route, color: colors.path, weight: 3.5, interactive: false }).addTo(paths)
+      if (!shiny) {
+        const band = L.polyline(legs, { pane: mapPanes.coverage, color: '#00a782', interactive: false,
+          noClip: true, smoothFactor: 0, lineCap: 'round' }).addTo(paths)
+        const unbind = scaleBand(map, band, corridor)
+        return () => { unbind(); paths.clearLayers() }
+      }
+    }
     return () => { paths.clearLayers() }
-  }, [route, plan, paths, layers.path, visibleLayer])
+  }, [points, shiny, savedPlan, paths, layers.path, visibleLayer, spatialDraft, canInsert, atlas, map])
 
   useEffect(() => {
-    if (!route || (!layers.points && !draftMode)) return
-    const canEdit = draftMode && !locked && !sketch
+    if (!points || (!layers.points && !draftMode)) return
     const limit = boundsOf(atlas)
-    route.points.forEach((point, i) => {
+    points.forEach((point, i) => {
       if (!validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
-      const selected = active === i
       if (point.station) {
         for (const key of ['soft','hard'] as const) {
           const polygon = point.station[key==='soft'?'inner':'outer']
@@ -161,34 +214,55 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
           }).addTo(markers)
         }
       }
-      if (selected) L.circle(latLng(point), {
-        radius: point.radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
-      }).addTo(markers)
       if (point.teleport) {
-        const tp = pin(markers, point.teleport, symbol('site-symbol tp'), t('map.teleport') + ' · ' + pointLabel(point.teleport, relief), { draggable: canEdit })
+        const tp = pin(markers, point.teleport, symbol('site-symbol tp'), t('map.teleport') + ' · ' + pointLabel(point.teleport, relief), { draggable: canEdit && (!spatialDraft || i === 0) })
         tp.on('dragend', () => {
           if (limit.contains(tp.getLatLng())) edits.current?.patch({ teleport: toPoint(tp.getLatLng()) }, '', i)
           else tp.setLatLng(latLng(point.teleport!))
         })
       }
-      if (!point.station && !selected && i > 0 && i < route.points.length - 1 && route.points.length > 180) {
+    })
+    const pins: L.Layer[] = []
+    const draw = (i: number, selected: boolean) => {
+      const point = points[i]
+      if (!point || !validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
+      if (pins[i]) markers.removeLayer(pins[i])
+      if (!point.station && !selected && i > 0 && i < points.length - 1 && points.length > 180) {
         // 密集点保留 Canvas 命中区。点选后才创建可拖动的 DOM 标记。
         const dot = L.circleMarker(latLng(point), {
-          pane: mapPanes.route, radius: 4, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
+          pane: spatialDraft ? 'overlayPane' : mapPanes.route, radius: 4, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
         }).addTo(markers)
+        pins[i] = dot
         if (canEdit) dot.on('click', () => edits.current?.select(i, false))
         return
       }
       const label = t('editor.number', { n: i + 1 }) + ' · ' + t(point.station?'farm.base':'kind.' + point.kind) + ' · ' + pointLabel(point, relief)
       const marker = pin(markers, point, symbol('wp ' + (point.station ? 'station' : point.kind) + (selected ? ' selected' : ''), String(i + 1)), label,
         { draggable: canEdit, zIndexOffset: selected ? 800 : 0 })
+      pins[i] = marker
       if (canEdit) marker.on('click', () => edits.current?.select(i, false)).on('dragend', () => {
         if (limit.contains(marker.getLatLng())) edits.current?.patch(toPoint(marker.getLatLng()), '', i)
         else marker.setLatLng(latLng(point))
       })
-    })
-    return () => { markers.clearLayers() }
-  }, [route, active, markers, layers.points, draftMode, locked, sketch, atlas, edits, visibleLayer, relief])
+    }
+    let previous: number | undefined, ring: L.Circle | undefined
+    const selected = edits.current?.index
+    points.forEach((_, i) => { if (i !== selected) draw(i, false) })
+    highlightPoint.current = index => {
+      if (previous === index) return
+      if (ring) markers.removeLayer(ring)
+      if (previous != null && pins[previous]) draw(previous, false)
+      previous = index
+      if (index == null || !points[index]) return
+      draw(index, true)
+      if (pins[index]) ring = L.circle(latLng(points[index]), {
+        radius: points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
+      }).addTo(markers)
+    }
+    highlightPoint.current(selected)
+    return () => { highlightPoint.current = undefined; markers.clearLayers() }
+  }, [points, markers, layers.points, draftMode, spatialDraft, canEdit, atlas, visibleLayer, relief])
+  useEffect(() => { highlightPoint.current?.(active) }, [active])
 
   useEffect(() => {
     function draw(points: Point[], fence: boolean) {
@@ -198,9 +272,9 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
         }).addTo(feature)
       } else line(feature, points, fence ? colors.fences : colors.roads, 3, '6 5', mapPanes.features)
     }
-    if (route && (layers.features || draftMode)) {
-      for (const type of ['roads', 'fences'] as const) {
-        route[type].forEach((points, i) => {
+    if (layers.features || draftMode) {
+      for (const [type, shapes] of [['roads', roads], ['fences', fences]] as const) {
+        shapes?.forEach((points, i) => {
           if (sketch?.type !== type || sketch.index !== i) draw(points, type === 'fences')
         })
       }
@@ -217,7 +291,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       })
     }
     return () => { feature.clearLayers() }
-  }, [feature, layers.features, route, draftMode, sketch, atlas, edits])
+  }, [feature, layers.features, roads, fences, draftMode, sketch, atlas])
 
   return focus ? <HistoryTrack map={map} focus={focus} layers={layers}/> : null
 }
@@ -235,11 +309,8 @@ function MeasuredTrack({ map, points, stroke, cover, color }: {
   useEffect(() => {
     if (stroke) group.addLayer(lines.path)
     if (cover) group.addLayer(lines.band)
-    function scale() {
-      lines.band.setStyle({ weight: 2 * corridor * map.options.crs!.scale(map.getZoom()) })
-    }
-    if (cover) { scale(); map.on('zoomend', scale) }
-    return () => { map.off('zoomend', scale); group.clearLayers() }
+    const unbind = cover && scaleBand(map, lines.band, corridor)
+    return () => { if (unbind) unbind(); group.clearLayers() }
   }, [map, group, lines, cover, stroke])
   useEffect(() => {
     const parts = segments(points).map(part => part.map(latLng))
@@ -324,13 +395,9 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
   }), [])
   useEffect(() => {
     if (!radius || !trail) return
-    function resize() {
-      coverage.setStyle({ weight: 2 * radius * map.options.crs!.scale(map.getZoom()) })
-    }
-    resize()
+    const unbind = scaleBand(map, coverage, radius)
     coverage.addTo(map)
-    map.on('zoomend', resize)
-    return () => { map.off('zoomend', resize); coverage.remove() }
+    return () => { unbind(); coverage.remove() }
   }, [map, coverage, radius, !!trail])
   useEffect(() => {
     if (trail) coverage.setLatLngs(segments(trail).map(part => part.map(latLng)))

@@ -9,7 +9,9 @@ public sealed record Settings(
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
-    string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original")
+    string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
+    bool ObserveAltitude = false, double? TakeoffRise = FlightHeight.GroundRise,
+    double? AirTeleportRise = FlightHeight.AirArrival)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
@@ -52,6 +54,8 @@ public sealed record Settings(
             UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
             MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),
             MoveMetersPerSecond = Math.Clamp(MoveMetersPerSecond, .5, 100),
+            TakeoffRise = TakeoffRise is >= 0 and <= 100 ? TakeoffRise : FlightHeight.GroundRise,
+            AirTeleportRise = AirTeleportRise is >= 0 and <= 100 ? AirTeleportRise : FlightHeight.AirArrival,
             SwitchParty = SwitchParty && !conflict, PartyKeys = partyKeys,
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
@@ -65,6 +69,8 @@ public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph 
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
     internal KiboSite[] Teleports { get; init; } = [];
+    internal Lazy<TerrainGrid?>? Relief { get; init; }
+    public TerrainGrid? Terrain => Relief?.Value;
     internal string? TerrainCache { get; init; }
 
     public Vision.MapLocator OpenLocator(Settings settings) =>

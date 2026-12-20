@@ -64,30 +64,37 @@ public sealed class GameLibrary
         Reload();
     }
 
-    private readonly Dictionary<string, KiboSite[]> _teleports = [];
+    private readonly Dictionary<string, (AtlasInfo Atlas, KiboSite[] Nodes, Lazy<TerrainGrid?>? Terrain)> _relief = [];
 
     public GameAssets Assets() => Assets(Atlas, MapPath);
 
     private GameAssets Assets(AtlasInfo atlas, string? image)
     {
-        if (!_teleports.TryGetValue(atlas.Id, out var nodes))
+        if (!_relief.TryGetValue(atlas.Id, out var relief) || relief.Atlas != atlas)
         {
             string path = Path.Combine(_content, "kibo", "v1", $"relief-{atlas.Id}.json");
-            nodes = [];
+            relief = (atlas, [], null);
             try
             {
                 if (File.Exists(path))
-                    nodes = (JsonFile.Read<ReliefNodes>(path).Teleports ?? []).Where(n => n is { Teleportable: true, Label.Length: > 0 }).ToArray();
+                {
+                    var data = JsonFile.Read<ReliefData>(path);
+                    relief.Nodes = (data.Teleports ?? []).Where(n => n is { Teleportable: true, Label.Length: > 0 }).ToArray();
+                    // The bundled v1 relief files have no explicit map version.
+                    if (data.MapId == atlas.Id && (data.MapVersion ?? "1") == atlas.Version &&
+                        data.Width == atlas.Width && data.Height == atlas.Height && data.Decimeters != null)
+                        relief.Terrain = new(() => TerrainGrid.Decode(atlas, data.Cols, data.Rows, data.Decimeters));
+                }
             }
             catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException)
             {
                 _log.Add("atlas.invalid", Path.GetFileName(path));
             }
-            _teleports[atlas.Id] = nodes;
+            _relief[atlas.Id] = relief;
         }
         return new(VisualRoot, ModelsPath, _graph, atlas, image, NavMeshFor(atlas.Id))
         {
-            Teleports = nodes, TerrainCache = Path.Combine(_home, "cache", "localization")
+            Teleports = relief.Nodes, Relief = relief.Terrain, TerrainCache = Path.Combine(_home, "cache", "localization")
         };
     }
 
@@ -346,6 +353,8 @@ public sealed class GameLibrary
     }
 
     private sealed record ReliefNodes(KiboSite[] Teleports);
+    private sealed record ReliefData(string MapId, int Width, int Height, int Cols, int Rows,
+        string? Decimeters, KiboSite[]? Teleports, string? MapVersion = null);
 
     public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
         RouteConversion.Read(source, fallbackMap, id =>

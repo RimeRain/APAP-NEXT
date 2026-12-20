@@ -100,6 +100,8 @@ internal static partial class Program
     {
         DailyChestsLogic();
         ChestPerceptionAndFlightChecks();
+        MotionChecks();
+        TerrainChecks();
         OverlayPins();
         CpuScheduling();
         InteractionMatching();
@@ -405,10 +407,12 @@ internal static partial class Program
         Check(!Route.LevelFlightLeg(takeoff, air with { Layer = 2 }, 0), "cannot change floor in level flight");
         Check(!Route.LevelFlightLeg(air, air with { Kind = WaypointKind.Land }, 0), "no landing from time alone");
         TimedFlight(takeoff, air);
+        SpatialRoutes(takeoff, air);
         Routing();
         NavMesh();
         DiscoveryGroups();
         FlightSpeeds();
+        FlightHeights();
         BossStart();
         KiboAssociations(new());
         PartyRotation();

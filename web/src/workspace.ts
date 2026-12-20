@@ -89,18 +89,20 @@ export function useWorkspaceState() {
     setHome(prev => prev && { ...prev, atlas, atlases, routes, preferredRoute })
     setSelected(id => preferred(routes, atlas.id, id, preferredRoute))
   }
-  async function selectMap(id: string) {
+  async function selectMap(id: string, confirmedEditId?: string) {
     if (!home || switchBusy.current) return
     if (home.atlas.id === id) return
-    if (draftChanged) throw new Error('atlas.unsaved')
+    if (draftChanged && !confirmedEditId) throw new Error('atlas.unsaved')
     switchBusy.current = true
     setSwitchingMap(true)
     try {
       const next = await request('selectMap', { id })
+      if (next.atlas.id !== id) throw new Error('atlas.invalid')
       previous.current.set(home.atlas.id, selected)
       setHome(prev => prev && { ...prev, ...next })
-      setSelected(preferred(next.routes, next.atlas.id, previous.current.get(id), next.preferredRoute))
-      setEditRequest(undefined)
+      setSelected(preferred(next.routes, next.atlas.id, confirmedEditId, previous.current.get(id), next.preferredRoute))
+      // MapWorkspace is keyed by atlas. Hand the confirmed request to the new editor.
+      setEditRequest(confirmedEditId ? { id: confirmedEditId } : undefined)
     } finally {
       setSwitchingMap(false)
       switchBusy.current = false

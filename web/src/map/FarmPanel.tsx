@@ -11,7 +11,7 @@ import { Settings } from '../WorkflowRows'
 import type { Route } from '../model'
 import './farmPanel.css'
 
-export function FarmPanel({route}: {route?:Route}) {
+export function FarmPanel({route: loaded}: {route?:Route}) {
   const { home, selected, setSelected, edit, start, enqueue, starting, switchingMap, selectMap } = useWorkspace()
   const active = useTaskActive()
   const live = useSnapshot()
@@ -24,25 +24,26 @@ export function FarmPanel({route}: {route?:Route}) {
     return row('farm')
   })
   const [changes, saveChanges] = useState<Record<string, Partial<Row>>>({})
-  const preset = route?.id === selected ? route.farmOptions : undefined
+  const routes = routesFor(home?.routes, 'patrol', home?.atlas.id)
+  const summary = routes.find(r => r.id === selected)
+  const route = summary && loaded?.id === selected ? loaded : undefined
+  const preset = route?.farmOptions
   const draft = preset ? { ...defaults, ...preset, axis: preset.axis, ...changes[selected] } : defaults
   const locked = busy || active || starting || switchingMap
-  // Ordinary lines only: the lines of the farm batch are not run by this task.
-  const routes = routesFor(home?.routes, 'patrol', home?.atlas.id)
   const bases = route?.points.flatMap((p,i)=>p.station ? [{...p.station,i}] : []) ?? []
   const job = {plugin:'farm' as const,category:'daily' as const,routeId:selected,rounds:draft.rounds || 1,resume:false,
     deathRetryCount:draft.deathRetryCount,
     smart:draft.smart,axis:draft.axis,delay:draft.delay,cooldown:draft.cooldown,dwell:draft.dwell,
     soft:draft.soft,hard:draft.hard,collect:draft.collect ?? true,fightSeconds:draft.seconds}
   const invalid = !!draft.hard && (draft.soft ?? 0) >= draft.hard
-  const ready = !locked && !invalid && route && route.id===selected && !routes.find(r=>r.id===selected)?.previewOnly
+  const ready = !locked && !invalid && !!route && summary?.previewOnly === false
   return <aside className="patrol-panel farm-panel">
     <div className="panel-scroll stack panel-section">
-      <div className="caption"><h2>{t('farm.runTitle')}</h2>{!locked && <ImportRoute onImported={setSelected}/>}</div>
+      <div className="caption"><h2>{t('farm.runTitle')}</h2>{!locked && <ImportRoute/>}</div>
       <select disabled={locked} value={home?.atlas.id} aria-label={t('wf.map')} onChange={e=>run(()=>selectMap(e.target.value))}>
         {home?.atlases?.map(a=><option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
       </select>
-      <select disabled={locked} value={routes.some(s=>s.id===selected)?selected:''} aria-label={t('task.route')} onChange={e=>setSelected(e.target.value)}>
+      <select disabled={locked} value={summary?.id ?? ''} aria-label={t('task.route')} onChange={e=>setSelected(e.target.value)}>
         <option value="" disabled>{t('farm.chooseLine')}</option>
         {routes.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}
       </select>

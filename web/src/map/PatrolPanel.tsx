@@ -19,16 +19,27 @@ import { routesFor } from '../routes'
 
 const limits = { min: 1, max: 999, step: 1 }
 const shortId = (id: string) => id.length > 14 ? id.slice(0, 5) + '…' + id.slice(-5) : id
-function LiveProgress() {
+function LiveProgress({ observe }: { observe: boolean }) {
   const data = useSnapshot()
   const { go } = useWorkspace()
   if (!data) return null
+  const fix = data.spatial
+  const measure = (value?: number | null, unit = 'unit.m') =>
+    value == null ? t('common.empty') : t(unit, { n: value.toFixed(1) })
   return <div className="patrol-live">
     <div className="caption"><StateTag snapshot={data} />
       <span className="line fill">{data.status !== 'task.' + data.state && t(data.status)}</span>
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
     <Progress data={data} />
+    {observe && <div className="two height-observation">
+        <small>{t('kibo.altitude')} {measure(fix?.groundZ)}</small>
+        <small>{t('patrol.estimatedZ')} {measure(fix?.z)}</small>
+        <small>{t('patrol.estimatedAgl')} {measure(fix?.heightAboveGround)}</small>
+        <small>{t('patrol.deltaZ')} {measure(fix?.deltaZ)}</small>
+        <small>{t('patrol.verticalSpeed')} {measure(fix?.verticalSpeed, 'unit.mps')}</small>
+        <small>{t('patrol.altitudeMode')} {fix?.altitudeMode ? t('patrol.' + fix.altitudeMode) : t('common.empty')}</small>
+      </div>}
     <RemainingPatrol data={data} />
     <details><summary>{t('task.currentFrame')}</summary><Frame snapshot={data} /></details>
   </div>
@@ -204,7 +215,8 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
           </button>)}
       </div>
       {!active && <PatrolReport/>}
-      {active ? <LiveProgress/> : <div className="patrol-filter">
+      {active ? <LiveProgress observe={!!home?.settings.observeAltitude && runningPatrol &&
+        home.routes.some(r => r.id === liveRoute && r.flight)}/> : <div className="patrol-filter">
         <label><Search size={14} /><input value={query} aria-label={t('patrol.search')} placeholder={t('patrol.search')}
           onChange={e => search(e.target.value)} />
           {query && <IconButton icon={X} label={t('common.clear')} onClick={() => search('')}/>}</label>

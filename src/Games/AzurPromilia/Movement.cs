@@ -4,7 +4,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut }
+public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut, Replanning }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
 public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
@@ -80,13 +80,18 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal void SuspendFlight() => _flight?.Suspend();
     internal double Speed => Math.Max(_speed, settings.MoveMetersPerSecond);
+    internal Action<long>? OnRelease { private get; set; }
     internal bool Recovering => _script.Busy;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
 
     public void Halt(RunContext run, bool worldVisible, bool releaseAll = false)
     {
-        if (_moving || releaseAll) run.Release();
+        if (_moving || releaseAll)
+        {
+            OnRelease?.Invoke(run.NowMs);
+            run.Release();
+        }
         _script.Clear();
         if (_moving) _stuck.Pause(run.NowMs / 1000d);
         if (_moving)
@@ -198,7 +203,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             Reset();
             _brakeUntil = now + 320;
             run.Update(run.Live with { Status = "nav.flightReplan", Rejoin = null, Prediction = null });
-            return DriveResult.Moving;
+            return DriveResult.Replanning;
         }
 
         if (_lastForward is { } since && _moving && since.DistanceTo(p) >= 1.4)

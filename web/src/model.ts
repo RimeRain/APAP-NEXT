@@ -1,7 +1,22 @@
 export type Point = { x: number; y: number; z?: number | null }
+/** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
+export type SpatialFix = Readonly<{
+  mapId: string; capturedMs: number; position: Readonly<Pick<Point, 'x' | 'y'>>
+  headingDeg?: number | null; cameraDeg?: number | null; mounted: boolean; flying: boolean
+  horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
+  panelSpeed?: number | null; panelCapturedMs?: number | null
+  groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
+  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | null
+}>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
+export type VerticalTarget = { tolerance: number } & (
+  { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
+)
 export type Waypoint = Point & {
+  dwellSeconds?: number | null
+  calibrateGround?: boolean
+  vertical?: VerticalTarget | null
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
@@ -20,7 +35,12 @@ export type Waypoint = Point & {
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
+export type RoutePurpose = 'patrol' | 'farm_shiny'
 export type Route = {
+  defaults?: { aboveGround: number; radius: number; tolerance: number } | null
+  purpose?: RoutePurpose
+  sourceId?: string | null
+  spatialVersion?: 1 | null
   id: string
   baseHash?: string
   name: string
@@ -46,7 +66,7 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   previewOnly: boolean
   manualStart: boolean
   /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
-  purpose?: 'patrol' | 'farm_shiny'
+  purpose?: RoutePurpose
 }
 export type Atlas = {
   id: string
@@ -89,6 +109,9 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  observeAltitude?: boolean
+  takeoffRise?: number | null
+  airTeleportRise?: number | null
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
@@ -188,6 +211,7 @@ export type Snapshot = {
     inputErrors: number
     heldCount: number
   }
+  spatial?: SpatialFix | null
   pose?: Point | null
   poseMs: number
   mounted: boolean

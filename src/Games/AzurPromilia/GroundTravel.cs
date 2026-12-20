@@ -27,6 +27,9 @@ public sealed class GroundTravel
     private readonly PatrolRotation _rotation;
     private long _missingFlightAt;
     private readonly VerticalMotion _vertical = new();
+    private readonly FlightHeight? _height;
+    private double? _launchGround;
+    private AltitudeMode _verticalMode;
     private bool _finishAfterVertical;
     private bool _arrived;
     private bool _lastPoint;
@@ -49,9 +52,27 @@ public sealed class GroundTravel
         _game = game;
         _rotation = new(allowPartySwitch && game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
+        if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
         _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed);
+        _movement.OnRelease = at =>
+        {
+            _vertical.Interrupt(at);
+            _height?.Release(at);
+        };
+        if (route.Flight && game.Settings.ObserveAltitude && game.Spatial.Altimeter == null)
+        {
+            _height = new FlightHeight(game.Speed);
+            game.Spatial.Attach(new Altimetry(Update: (_, fix, restart) =>
+            {
+                // The three taps and final settle exceed SpatialTrack's one-second continuity
+                // window. Reset the integrator, but keep a separately bounded pending launch.
+                if (restart) _height.Reset();
+                return fix.Flying ? _height.Read(fix.CapturedMs) : default;
+            }));
+            game.Spatial.Requested |= SpatialFields.Terrain | SpatialFields.Altitude;
+        }
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
         _mountedTeleportLift = Math.Clamp(mountedTeleportLiftMeters, 0, 12);
         _groundLaunchAdjustSeconds = double.IsFinite(groundLaunchAdjustSeconds)
@@ -84,11 +105,25 @@ public sealed class GroundTravel
         _wasControlling = carry;
         if (!continuous || point.Teleport != null)
         {
+            ResetHeight();
             _game.Scanner?.Reset();
             _position.Reset(point.Teleport, lastMeasured, point);
         }
         if (point.Teleport is { } a) _used.Add(a);
         _continuity = _game.Discontinuity;
+    }
+
+    private void ResetHeight()
+    {
+        _launchGround = null;
+        _height?.Reset();
+    }
+
+    private void LogHeight(RunContext run, string reason)
+    {
+        if (_height == null) return;
+        var h = _height.Read(run.NowMs);
+        run.Log.Add("nav.flightHeight", $"point={_index + 1} event={reason} mode={h.Mode} z={h.Z:F2} delta={h.DeltaZ:F2} speed={_game.Speed.Effective(run.NowMs):F0}");
     }
 
     public void Reobserve()
@@ -99,6 +134,7 @@ public sealed class GroundTravel
         _reviewing = false;
         _atOriginSince = null;
         _missingFlightAt = 0;
+        ResetHeight();
         _vertical.Interrupt(Environment.TickCount64);
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
@@ -113,6 +149,7 @@ public sealed class GroundTravel
             .ConfigureAwait(false);
         if (_game.Discontinuity != _continuity)
         {
+            _launchGround = null;
             // Never replay movement samples or a half-completed interaction after combat or capture loss.
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
@@ -127,8 +164,16 @@ public sealed class GroundTravel
             _movement.SuspendFlight();
             return Arrival.Approaching;
         }
-        if (_route.Flight && !_rotation.LightEffect(frame.CapturedMs))
-            _game.Hud.Observe(frame, scene, run, token, _movement.Cruising(run.NowMs) && !_reviewing);
+        if (_route.Flight && (_game.Spatial.Requested & SpatialFields.Panel) != 0 && _game.IsCurrent(frame))
+        {
+            // Settle the preceding interval before a new HUD estimate can change its rate.
+            _height?.Advance(frame.CapturedMs);
+            var (food, sample) = _game.Hud.Observe(frame, scene, token, calibrating: true,
+                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.LightEffect(frame.CapturedMs));
+            if (food is { } ratio) _game.Speed.Food(ratio);
+            if (sample is { } p && _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow))
+                run.Log.Add("nav.flightSpeed", $"panel={p.Speed} base={_game.Speed.Estimate?.Base} stacking={_game.Speed.Estimate?.Stacking}");
+        }
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
             !scene.Hits.ContainsKey("interact") && run.NowMs - _lastInteract < 4500)
@@ -141,7 +186,7 @@ public sealed class GroundTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
         bool current = _game.IsCurrent(frame);
         if (state != LocationState.Measured || !current) _movement.SuspendFlight();
         if (!current) return Arrival.Approaching;
@@ -174,7 +219,6 @@ public sealed class GroundTravel
             // Brake once. Releasing again on each frame could cut the reverse tap short.
             if (!_reviewing)
             {
-                _vertical.Interrupt(run.NowMs);
                 _movement.Halt(run, true, releaseAll: true);
                 _reviewing = true;
             }
@@ -192,19 +236,32 @@ public sealed class GroundTravel
         {
             _movement.Halt(run, true);
             _movement.SuspendFlight();
-            if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;
+            if (_missingFlightAt == 0)
+            {
+                _missingFlightAt = run.NowMs;
+                ResetHeight();
+            }
             run.Status("nav.checkFlight");
             return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Skip(run, "nav.flightLost");
         }
         _missingFlightAt = 0;
         if (_vertical.Pending)
         {
-            int ms = _vertical.Pulse(run.NowMs);
+            long at = run.NowMs;
+            int ms = _vertical.Pulse(at);
             if (ms > 0)
             {
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings[_vertical.Ascending ? "jump" : "descend"], ms));
+                if (!_movement.Recovering)
+                    _height?.Hold(at, ms, _vertical.Ascending ? VerticalDirection.Up : VerticalDirection.Down,
+                        _arrived || _finishAfterVertical ? AltitudeMode.Stop : _verticalMode);
                 run.Status(_vertical.Ascending ? "nav.ascend" : "nav.descend");
                 if (_arrived || _finishAfterVertical) return Arrival.Approaching;
+            }
+            else
+            {
+                _height?.Release(at);
+                LogHeight(run, "end");
             }
         }
         if (_finishAfterVertical) return Arrival.Confirmed;
@@ -222,7 +279,21 @@ public sealed class GroundTravel
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
                 bool adjustGround = !_departureHandled && _launchedAt != 0 && _index == 0 &&
                     Math.Abs(_groundLaunchAdjustSeconds) >= 0.05;
-                if (!_departureHandled && _launchedAt != 0) _game.Speed.Launch(_launchedAt);
+                if (compensate && _height != null)
+                {
+                    double? floor = run.Live.Spatial is { Flying: true } arrival && arrival.CapturedMs == frame.CapturedMs
+                        ? arrival.GroundZ : null;
+                    _height.Launch(floor, _game.Settings.AirTeleportRise);
+                    LogHeight(run, "airTeleport");
+                }
+                else if (!_departureHandled && _launchedAt != 0)
+                {
+                    _game.Speed.Launch(_launchedAt);
+                    if (_height != null && frame.CapturedMs - _launchedAt is >= 0 and <= 3500)
+                        _height.Launch(_launchGround, _game.Settings.TakeoffRise);
+                    _launchGround = null;
+                    LogHeight(run, "launch");
+                }
                 _departureHandled = true;
                 if (adjustGround)
                 {
@@ -253,6 +324,8 @@ public sealed class GroundTravel
             }
             if (scene.Mounted) return Skip(run, "nav.stillMounted");
             run.Status("nav.takeoff");
+            double? ground = _height != null && run.Live.Spatial is { } fix && fix.CapturedMs == frame.CapturedMs
+                ? fix.GroundZ : null;
             _launchedAt = run.NowMs;
             for (int press = 0; press < 3; press++)
             {
@@ -260,6 +333,7 @@ public sealed class GroundTravel
                 if (!_game.IsCurrent(frame) || !_game.Foreground) return Arrival.Approaching;
                 _game.Key(run, scene, "jump", 650);
             }
+            _launchGround = ground;
             return Arrival.Approaching;
         }
         if (remaining + 2 < _best)
@@ -268,6 +342,11 @@ public sealed class GroundTravel
             _best = remaining;
         }
         var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token, _vertical.Pending);
+        if (_height != null && (_movement.Recovering || result is DriveResult.Blocked or DriveResult.Reanchor or DriveResult.Replanning or DriveResult.TimedOut))
+        {
+            if (_height.Calibrated) LogHeight(run, "blocked");
+            ResetHeight();
+        }
         if (result == DriveResult.Moving && !_movement.Recovering && _game.Foreground && _game.IsCurrent(frame))
             _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
                 _vertical.BlocksParty(frame.CapturedMs));
@@ -331,6 +410,7 @@ public sealed class GroundTravel
     {
         long at = run.NowMs;
         double hold = _game.Speed.Duration(seconds, mode, at, extra);
+        _verticalMode = mode;
         _vertical.Start(hold);
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode={mode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
     }

@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Plugins/DailyChests/DailyChests.csproj" />
+    <ProjectReference Include="../../src/Windows/Windows.csproj" />
   </ItemGroup>
 </Project>

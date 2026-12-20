@@ -5,7 +5,7 @@
   "planner_defaults": {
     "viewpoint_lead_meters": 7.5,
     "viewpoint_waypoint_radius_meters": 2.0,
-    "default_viewpoint_altitude_above_chest_meters": 2.2,
+    "default_viewpoint_altitude_above_chest_meters": 1.8,
     "safe_obstacle_clearance_meters": 3.0,
     "takeoff_initial_lift_meters": 8.0,
     "horizontal_cruise_meters_per_second": 12.5,
@@ -25,14 +25,16 @@
   },
   "must_end_segment_chest_ids": [
     "chest-100-100801",
+    "chest-100-100802",
+    "chest-100-100901",
     "chest-100-100902",
-    "chest-100-100907",
     "chest-100-100909",
-    "chest-100-101004",
     "chest-100-101008"
   ],
   "excluded_chest_ids": [
     "chest-100-100805",
+    "chest-100-100907",
+    "chest-100-101004",
     "chest-100-101106"
   ],
   "cave_chains": [
@@ -44,9 +46,22 @@
       "touchdown_reset_lift_meters": 1.8,
       "steps": [
         { "chest_id": "chest-100-101007", "before_transit_map_xy": [],
-          "viewpoint_map_xy": [2213.0, -348.0], "viewpoint_altitude_above_chest_meters": 2.2 },
-        { "chest_id": "chest-100-101008", "before_transit_map_xy": [[2209.8, -188.0], [2410.3, -104.0], [2488.0, -207.9]],
+          "viewpoint_map_xy": [2286.0, -395.8], "viewpoint_altitude_above_chest_meters": 2.2 },
+        { "chest_id": "chest-100-101008", "before_transit_map_xy": [[2212.9, -166.0], [2403.7, -83.8], [2501.6, -274.9]],
           "viewpoint_map_xy": [2451.4, -345.2], "viewpoint_altitude_above_chest_meters": 4.1 }
+      ]
+    }
+  ],
+  "walk_chains": [
+    {
+      "id": "scld-mushroom-walk",
+      "teleport_name": "tp-boss-01",
+      "chest_id": "chest-100-100902",
+      "viewpoint_map_xy": [-1261.4, 581.9],
+      "key_steps": [
+        { "key": "A", "duration_ms": 1800 },
+        { "key": "W", "duration_ms": 2200 },
+        { "key": "A", "duration_ms": 800 }
       ]
     }
   ],
@@ -159,6 +174,32 @@
   ],
   "overrides": [
     {
+      "chest_id": "chest-100-100703",
+      "viewpoint_override_map_xy": [
+        -514.3,
+        -1763.7
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-100-100707",
+      "viewpoint_override_map_xy": [
+        -1168.1,
+        -1917.0
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff"
+    },
+    {
+      "chest_id": "chest-100-100709",
+      "viewpoint_override_map_xy": [
+        -78.2,
+        -2344.6
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8
+    },
+    {
       "chest_id": "chest-100-100801",
       "viewpoint_override_map_xy": [
         760.6,
@@ -180,12 +221,12 @@
     {
       "chest_id": "chest-100-100802",
       "viewpoint_override_map_xy": [
-        -280.0,
-        -1071.0
+        -279.6,
+        -1057.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
-      "exit_policy": "InPlaceTakeoff",
+      "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
       "is_review_flagged": false,
       "review_reason": "manual_f11_stream_side_clear_viewpoint"
@@ -196,12 +237,14 @@
         898.0,
         -997.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
-      "exit_policy": "InPlaceTakeoff",
+      "exit_policy": "SegmentEndTeleport",
+      "preferred_teleport": "tp-02",
+      "solo_segment": true,
       "before_transit_map_xy": [],
       "is_review_flagged": false,
-      "review_reason": "manual_f11_ruins_wall_front_clear_viewpoint"
+      "review_reason": "manual_f11_ruins_wall_front_clear_viewpoint_solo_from_tp02"
     },
     {
       "chest_id": "chest-100-100805",
@@ -217,12 +260,40 @@
       "review_reason": "open_meadow_viewpoint_clear_of_tree_canopy_and_crystal"
     },
     {
+      "chest_id": "chest-100-100807",
+      "after_chest_id": "chest-100-100808",
+      "is_review_flagged": false,
+      "review_reason": "defer_seg05_first_chest_next_to_100808_terminal"
+    },
+    {
+      "chest_id": "chest-100-100808",
+      "viewpoint_override_map_xy": [
+        441.3,
+        -1510.9
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "SegmentEndTeleport",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_seg05_04_open_sky_clear_viewpoint"
+    },
+    {
+      "chest_id": "chest-100-100810",
+      "viewpoint_override_map_xy": [
+        1474.1,
+        -1399.3
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_seg08_watchtower_clear_viewpoint"
+    },
+    {
       "chest_id": "chest-100-100902",
       "viewpoint_override_map_xy": [
         -1187.0,
         561.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -230,12 +301,70 @@
       "review_reason": "manual_f11_mushroom_canopy_a"
     },
     {
+      "chest_id": "chest-100-100903",
+      "viewpoint_override_map_xy": [
+        -2517.1,
+        472.0
+      ],
+      "viewpoint_altitude_above_chest_meters": -10.0,
+      "exit_policy": "SegmentEndTeleport",
+      "before_transit_map_xy": [
+        [
+          -2913.7,
+          209.0
+        ]
+      ],
+      "avoid_teleports": [
+        "tp-03"
+      ],
+      "after_chest_id": "chest-100-100904",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_wuyemilin_seg07_02_wide_platform_force_touchdown_bypass_tree"
+    },
+    {
+      "chest_id": "chest-100-100904",
+      "viewpoint_override_map_xy": [
+        -2920.1,
+        331.6
+      ],
+      "viewpoint_altitude_above_chest_meters": -10.0,
+      "exit_policy": "InPlaceTakeoff",
+      "avoid_teleports": [
+        "tp-03"
+      ],
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_wuyemilin_seg07_01_clear_road_force_touchdown"
+    },
+    {
+      "chest_id": "chest-100-100905",
+      "viewpoint_override_map_xy": [
+        -1462.5,
+        -177.4
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff",
+      "after_chest_id": "chest-100-100906",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_wuyemilin_seg01_01_clear_viewpoint"
+    },
+    {
+      "chest_id": "chest-100-100906",
+      "viewpoint_override_map_xy": [
+        -1624.5,
+        35.5
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_wuyemilin_old_seg08_01_clear_viewpoint"
+    },
+    {
       "chest_id": "chest-100-100907",
       "viewpoint_override_map_xy": [
         -1363.0,
         78.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -248,7 +377,7 @@
         -1202.0,
         285.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -261,7 +390,7 @@
         2017.0,
         -1111.0
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -269,12 +398,23 @@
       "review_reason": "manual_f11_cliff_shelter_terminal"
     },
     {
+      "chest_id": "chest-100-101006",
+      "viewpoint_override_map_xy": [
+        2142.5,
+        390.6
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.8,
+      "exit_policy": "InPlaceTakeoff",
+      "is_review_flagged": false,
+      "review_reason": "manual_f11_seg04_05_cliff_safe_grass_close_viewpoint"
+    },
+    {
       "chest_id": "chest-100-101007",
       "viewpoint_override_map_xy": [
-        2213.0,
-        -348.0
+        2286.0,
+        -395.8
       ],
-      "viewpoint_altitude_above_chest_meters": 2.2,
+      "viewpoint_altitude_above_chest_meters": 1.8,
       "force_approach": false,
       "exit_policy": "InPlaceTakeoff",
       "before_transit_map_xy": [
@@ -296,25 +436,30 @@
       "viewpoint_altitude_above_chest_meters": 4.1,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
-      "before_transit_map_xy": [[2209.8, -188.0], [2410.3, -104.0], [2488.0, -207.9]],
+      "before_transit_map_xy": [[2212.9, -166.0], [2403.7, -83.8], [2501.6, -274.9]],
       "under_canopy": true,
       "is_review_flagged": true,
       "review_reason": "under_yjj_cave_manual_route_pair_terminal"
     }
   ],
   "teleports": [
-    { "name": "tp-01", "label": "狼嚎平原·星脉节点", "map_unit_x": -929.7, "map_unit_y": -2179.9 },
-    { "name": "tp-02", "label": "倚风林地·星脉节点", "map_unit_x": 1106.9, "map_unit_y": -1185.7 },
-    { "name": "tp-03", "label": "雾叶密林·星脉节点", "map_unit_x": -1587.8, "map_unit_y": -51.1 },
-    { "name": "tp-04", "label": "缘岩山地·星脉节点", "map_unit_x": 1686.9, "map_unit_y": -245.2 },
-    { "name": "tp-05", "label": "迹影崖谷·星脉节点", "map_unit_x": -312.5, "map_unit_y": 1952.4 },
-    { "name": "tp-06", "label": "灰石遗迹·简易节点", "map_unit_x": -1431.5, "map_unit_y": -1158.0 },
-    { "name": "tp-07", "label": "残迹深涧·简易节点", "map_unit_x": -117.3, "map_unit_y": -2133.9 },
-    { "name": "tp-08", "label": "沐风小径·简易节点", "map_unit_x": 359.6, "map_unit_y": -1134.0 },
-    { "name": "tp-09", "label": "风障山坞·简易节点", "map_unit_x": 1348.9, "map_unit_y": 275.6 },
-    { "name": "tp-10", "label": "唤雷遗迹·简易节点", "map_unit_x": 436.7, "map_unit_y": 2180.8 },
-    { "name": "tp-11", "label": "帝那图姆·简易节点", "map_unit_x": -1640.8, "map_unit_y": 1658.5 },
-    { "name": "tp-12", "label": "幽湾白陵·简易节点", "map_unit_x": -229.9, "map_unit_y": 3031.4 }
+    { "name": "tp-01", "label": "狼嚎平原·星脉节点", "map_unit_x": -929.7, "map_unit_y": -2179.9, "elevation_meters": 137.31 },
+    { "name": "tp-02", "label": "倚风林地·星脉节点", "map_unit_x": 1106.9, "map_unit_y": -1185.7, "elevation_meters": 144.767 },
+    { "name": "tp-03", "label": "雾叶密林·星脉节点", "map_unit_x": -1587.8, "map_unit_y": -51.1, "elevation_meters": 166.21, "departure_clear_map_xy": [[-1543.9, -7.1]] },
+    { "name": "tp-04", "label": "缘岩山地·星脉节点", "map_unit_x": 1686.9, "map_unit_y": -245.2, "elevation_meters": 105.171 },
+    { "name": "tp-05", "label": "迹影崖谷·星脉节点", "map_unit_x": -312.5, "map_unit_y": 1952.4, "elevation_meters": 128.74 },
+    { "name": "tp-06", "label": "灰石遗迹·简易节点", "map_unit_x": -1431.5, "map_unit_y": -1158.0, "elevation_meters": 105.639 },
+    { "name": "tp-07", "label": "残迹深涧·简易节点", "map_unit_x": -117.3, "map_unit_y": -2133.9, "elevation_meters": 121.356, "departure_clear_map_xy": [[117.1, -2196.7]] },
+    { "name": "tp-08", "label": "沐风小径·简易节点", "map_unit_x": 359.6, "map_unit_y": -1134.0, "elevation_meters": 151.099 },
+    { "name": "tp-09", "label": "风障山坞·简易节点", "map_unit_x": 1348.9, "map_unit_y": 275.6, "elevation_meters": 178.657 },
+    { "name": "tp-10", "label": "唤雷遗迹·简易节点", "map_unit_x": 436.7, "map_unit_y": 2180.8, "elevation_meters": 102.78 },
+    { "name": "tp-11", "label": "帝那图姆·简易节点", "map_unit_x": -1640.8, "map_unit_y": 1658.5, "elevation_meters": 104.773 },
+    { "name": "tp-12", "label": "幽湾白陵·简易节点", "map_unit_x": -229.9, "map_unit_y": 3031.4, "elevation_meters": 109.443 },
+    { "name": "tp-boss-01", "label": "森彩灵蝶·首领传送", "map_unit_x": -1219.1, "map_unit_y": 824.4, "landing_map_unit_x": -1219.16, "landing_map_unit_y": 554.48, "elevation_meters": 165.3, "boss_name": "森彩灵蝶", "boss_locale": "zh-CN", "departure_clear_map_xy": [[-1152.8, 571.4]] },
+    { "name": "tp-boss-02", "label": "铁鬃霸主·首领传送", "map_unit_x": -644.1, "map_unit_y": -1102.2, "landing_map_unit_x": -673.67, "landing_map_unit_y": -1259.22, "elevation_meters": 106.5, "boss_name": "铁鬃霸主", "boss_locale": "zh-CN" },
+    { "name": "tp-boss-03", "label": "怯影之翼·首领传送", "map_unit_x": -2773.6, "map_unit_y": 936.2, "landing_map_unit_x": -2798.87, "landing_map_unit_y": 740.38, "elevation_meters": 103.0, "boss_name": "怯影之翼", "boss_locale": "zh-CN", "departure_clear_map_xy": [[-2880.6, 542.2]] },
+    { "name": "tp-boss-04", "label": "巨刺凶鸟·首领传送", "map_unit_x": 765.4, "map_unit_y": 829.3, "landing_map_unit_x": 1004.53, "landing_map_unit_y": 765.53, "elevation_meters": 255.66, "boss_name": "巨刺凶鸟", "boss_locale": "zh-CN" },
+    { "name": "tp-boss-05", "label": "角斗蜥·首领传送", "map_unit_x": 317.1, "map_unit_y": -1692.0, "landing_map_unit_x": 223.09, "landing_map_unit_y": -1632.46, "elevation_meters": 132.8, "boss_name": "角斗蜥", "boss_locale": "zh-CN" }
   ],
   "chests": [
     {

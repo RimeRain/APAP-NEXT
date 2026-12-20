@@ -56,7 +56,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
         {!hidden.includes('farm') && item('farm', 'farm', Swords)}
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
-        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
+        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
         {item('plugins', 'plugins', Puzzle)}
       </div>

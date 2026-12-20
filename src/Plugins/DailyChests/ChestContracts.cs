@@ -140,7 +140,7 @@ public sealed record ChestCheckpointSpec(
             throw new DataError("dailyChests.invalidSpec");
         if (!double.IsFinite(ViewpointPosition.X) || !double.IsFinite(ViewpointPosition.Y))
             throw new DataError("dailyChests.invalidSpec");
-        if (!double.IsFinite(ViewpointAltitudeAboveChestMeters) || ViewpointAltitudeAboveChestMeters is < -2.0 or > 12.0)
+        if (!double.IsFinite(ViewpointAltitudeAboveChestMeters) || ViewpointAltitudeAboveChestMeters is < -15.0 or > 12.0)
             throw new DataError("dailyChests.invalidSpec");
         if (!double.IsFinite(ApproachRadiusMeters) || ApproachRadiusMeters <= 0)
             throw new DataError("dailyChests.invalidSpec");

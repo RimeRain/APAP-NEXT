@@ -9,10 +9,26 @@ internal static partial class Program
     private static void DailyChestsLogic()
     {
         BossEscapeChecks();
+        AmountChecks();
         DailyChestsLedgerChecks();
         DailyChestsPolicyChecks();
         DailyChestsPlannerChecks();
         CaveChainChecks();
+    }
+
+    private static void AmountChecks()
+    {
+        static int? Parse(string text) => ChestAmountParser.ParseYuniAmount([new(text, default)]);
+        foreach (var text in new[] { "200", "x200", "×200", "+200", " 2 O o ", "X 2O0" })
+            Check(Parse(text) == 200, "currency prefix and OCR normalization");
+        Check(Parse("I,2O0") == 1200 && Parse("l 2 0 0") == 1200 && Parse("999,999") == 999999,
+            "grouped amounts and upper bound");
+        foreach (var text in new[] { "", "O", "-200", "1,00", "1,000,000", "200.5", "x+20", "no 20", "4/5" })
+            Check(Parse(text) == null, "invalid currency");
+        Check(ChestAmountParser.ParseYuniAmount([]) == null &&
+            ChestAmountParser.ParseYuniAmount([new("17", default), new("200", default)]) == null, "ambiguous OCR");
+        Check(ChestAmountParser.ValidHeights(1080, 1800) && ChestAmountParser.ValidHeights(1080, 1080) &&
+            !ChestAmountParser.ValidHeights(1079, 1800) && !ChestAmountParser.ValidHeights(1080, 1079), "digit height bounds");
     }
 
     private static void CaveChainChecks()
@@ -84,6 +100,12 @@ internal static partial class Program
         Close(Arrival(multiple, 4), 109.0816, "latest prior reset discards old holds");
 
         var resume = planner.BuildSegments(config.MapId, atlas, mesh, ["a"]).Single();
+        var selectedCave = DailyChestSelection.ForRun(planner, atlas, mesh, [segment], segment.SegmentId, ["a"]).Single();
+        Check(selectedCave.Route.Points.SequenceEqual(resume.Route.Points) &&
+            selectedCave.TouchdownResetsByWaypointIndex![1] == reset &&
+            DailyChestSelection.ChestIds(selectedCave).SequenceEqual(["b"]), "single cave job resumes through entry and turns");
+        Check(DailyChestSelection.ForRun(planner, atlas, mesh, [segment], segment.SegmentId, ["a", "b"]).Count == 0,
+            "fully collected cave job is empty");
         var recovery = planner.BuildRecoverySegment(config.MapId, atlas, mesh, points[0].Position, ["b"])!;
         foreach (var leg in new[] { resume, recovery })
         {
@@ -162,6 +184,9 @@ internal static partial class Program
         var full = Band(3840, 2160, 1315, 2525, 187, 203);
         Check(full is { Hit: true, FillRatio: 1, MaxContiguousRunRatio: 1, AboveRedRatio: 0 }, "4K full boss bar");
         var quarter = Band(1920, 1080, 658, 809, 93, 102);
+        Check(Band(2560, 1080, 978, 1129, 93, 102) == quarter, "1080p wide center shift");
+        Check(Band(3440, 1440, 1317, 2123, 125, 135) == Band(2560, 1440, 877, 1683, 125, 135),
+            "1440p wide center shift");
         Check(quarter.Hit && quarter.FillRatio == .25, "quarter health inclusive");
         Check(!Band(1920, 1080, 658, 808, 93, 102).Hit, "below quarter health");
         Check(!Band(1920, 1080, 658, 1262, 84, 102).Hit, "red flash above bar");
@@ -248,6 +273,16 @@ internal static partial class Program
         var restored = new DailyChestLedger();
         restored.ImportJson(json);
         Check(restored.IsCompletedForCycle("chest-100-100701", cycleCurr), "ledger snapshot round-trips");
+        var empty = new ChestOutcome(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "empty");
+        restored.RecordOutcome("other", cycleCurr, empty, atReset);
+        restored.RecordOutcome("chest-100-100701", cyclePrev, empty, atReset.AddDays(-1));
+        Check(restored.ClearChests(cycleCurr, ["chest-100-100701", "missing", "chest-100-100701"]) == 1,
+            "partial reset counts each existing chest once");
+        var saved = new DailyChestLedger();
+        saved.ImportJson(restored.ExportJson(cycleCurr));
+        Check(saved.CompletedChestIds(cycleCurr).SequenceEqual(["other"]) &&
+            restored.IsCompletedForCycle("chest-100-100701", cyclePrev), "partial reset preserves other segments and cycles");
+        Check(restored.ClearChests(cycleCurr.AddDays(1), ["other"]) == 0, "absent cycle stays empty");
 
         bool rejectedCorrupt = false;
         try { restored.ImportJson("{corrupt"); }
@@ -417,6 +452,20 @@ internal static partial class Program
         Check(segments.Count == 1, "single teleport with one terminal chest packs into one segment");
 
         var seg = segments[0];
+        var statusLedger = new DailyChestLedger();
+        var at = DateTimeOffset.UnixEpoch;
+        var day = statusLedger.ResolveCycleDate(at);
+        var ids = DailyChestSelection.ChestIds(seg);
+        Check(statusLedger.SegmentStatus(day, seg, null) == "pending", "unattempted segment");
+        foreach (var status in new[] { "task.partial", "task.failed", "task.stopped", "task.unavailable" })
+            Check(statusLedger.SegmentStatus(day, seg, status) == "failed", "latest failed attempt");
+        statusLedger.RecordOutcome(ids[0], day, new(ChestOutcomeStatus.Review, RecoveryHint.NearPointMounted, "review"), at);
+        Check(statusLedger.SegmentStatus(day, seg, null) == "failed", "review on ledger");
+        foreach (var id in ids)
+            statusLedger.RecordOutcome(id, day, new(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "empty"), at);
+        Check(statusLedger.SegmentStatus(day, seg, "task.failed") == "done", "ledger completion takes priority");
+        statusLedger.ClearChests(day, [ids[0]]);
+        Check(statusLedger.SegmentStatus(day, seg, "task.done") == "pending", "partially cleared ledger is resumable");
         var orderedSpecs = seg.CheckpointsByWaypointIndex.OrderBy(kv => kv.Key).Select(kv => kv.Value).ToArray();
         Check(orderedSpecs.Length == 3, "all three chests bound to explicit viewpoint waypoints");
         Check(orderedSpecs[^1].ChestId == "chest-indoor-end" && orderedSpecs[^1].ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
@@ -438,8 +487,26 @@ internal static partial class Program
             Chests = [chestA, chestB, chestC, chestD],
             MustEndSegmentChestIds = ["chest-indoor-end", "chest-cave-end"]
         };
-        var multiSegs = new ChestRoutePlanner([multiTermCfg]).BuildSegments("sprout-valley", atlas, mesh, []);
+        var multiPlanner = new ChestRoutePlanner([multiTermCfg]);
+        var multiSegs = multiPlanner.BuildSegments("sprout-valley", atlas, mesh, []);
         Check(multiSegs.Count >= 2, "two SegmentEndTeleport chests split into distinct segments");
+        var job = new Job("daily-chests", multiSegs[1].SegmentId, Resume: true, Category: atlas.Id);
+        Check(DailyChestSelection.Accepts(job) && DailyChestSelection.Accepts(new Job("daily-chests")) &&
+            !DailyChestSelection.Accepts(job with { Loop = true }), "single segment and legacy full jobs accept no loop");
+        var prior = DailyChestSelection.ChestIds(multiSegs[0]);
+        var selected = DailyChestSelection.ForRun(multiPlanner, atlas, mesh, multiSegs, job.RouteId, prior);
+        Check(ReferenceEquals(selected.Single(), multiSegs[1]), "earlier completions cannot renumber requested segment");
+        Check(DailyChestSelection.ForRun(multiPlanner, atlas, mesh, multiSegs, multiSegs[0].SegmentId, prior).Count == 0,
+            "finished segment never falls through to another segment");
+        Check(DailyChestSelection.ForRun(multiPlanner, atlas, mesh, multiSegs, "", []).SequenceEqual(multiSegs),
+            "empty route selects complete map");
+        var pending = DailyChestSelection.ForRun(multiPlanner, atlas, mesh, multiSegs, "", prior);
+        Check(pending.SelectMany(DailyChestSelection.ChestIds).Order().SequenceEqual(
+            multiSegs.Skip(1).SelectMany(DailyChestSelection.ChestIds).Order()), "legacy full map honors ledger");
+        bool unknown = false;
+        try { DailyChestSelection.ForRun(multiPlanner, atlas, mesh, multiSegs, "unknown", []); }
+        catch (DataError) { unknown = true; }
+        Check(unknown, "unknown segment cannot clear or run the entire map");
         foreach (var ms in multiSegs)
         {
             var cps = ms.CheckpointsByWaypointIndex.OrderBy(kv => kv.Key).Select(kv => kv.Value).ToArray();

@@ -34,15 +34,17 @@ internal sealed class ChestHealthBars : IDisposable
             if (bh is < 3 or > 22 || bw < 6) continue;
             double aspect = (double)bw / bh, fill = Cv2.ContourArea(contour) / (bw * bh);
             if (fill < .58 || aspect < (bw < 24 ? .55 : 2.8) || !Gradient(source, w, rows, box)) continue;
-            bool boss = box.X >= .28 * w && box.X <= .65 * w && box.Y >= .04 * h && box.Y <= .14 * h &&
-                bw >= (int)(.18 * w) && bh >= 12 && aspect >= 10 && fill >= .70;
-            int estimate = boss ? (int)Math.Round(.30 * w) : bh >= 8 ? (int)Math.Round(23.6 * bh) - 8 : 25 * bh - 2;
+            double hudWidth = h * 16.0 / 9, offset = (w - hudWidth) / 2;
+            bool boss = box.X - offset >= .28 * hudWidth && box.X - offset <= .65 * hudWidth &&
+                box.Y >= .04 * h && box.Y <= .14 * h && bw >= (int)(.18 * hudWidth) && bh >= 12 && aspect >= 10 && fill >= .70;
+            int estimate = boss ? (int)Math.Round(.30 * hudWidth) : bh >= 8 ? (int)Math.Round(23.6 * bh) - 8 : 25 * bh - 2;
             double length = Math.Max(bw, estimate);
-            double x = (box.X + length / 2) / w, y = (box.Y + bh * .5) / h;
-            if (x < .145 && y < .235 || x <= 90.0 / 1920 && y >= 220.0 / 1080 && y <= 380.0 / 1080 ||
-                x > .65 && y < .11 || x > .86 && y < .48 || x < .22 && y > .84 ||
-                x is > .25 and < .75 && y > .875 || x > .78 && y > .8) continue;
-            hits.Add(new(Math.Min(1, x), y, length / w, (double)bh / h, 1));
+            double x = box.X + length / 2, y = (box.Y + bh * .5) / h;
+            double left = x / hudWidth, right = (x - 2 * offset) / hudWidth, center = (x - offset) / hudWidth;
+            if (left < .145 && y < .235 || left <= 90.0 / 1920 && y >= 220.0 / 1080 && y <= 380.0 / 1080 ||
+                right > .65 && y < .11 || right > .86 && y < .48 || left < .22 && y > .84 ||
+                center is > .25 and < .75 && y > .875 || right > .78 && y > .8) continue;
+            hits.Add(new(Math.Min(1, x / w), y, length / w, (double)bh / h, 1));
         }
         return [.. hits.OrderBy(b => Math.Abs(b.CenterX - .5)).ThenByDescending(b => b.Width)];
     }

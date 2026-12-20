@@ -19,7 +19,10 @@ public sealed record ChestVisionOptions(string ModelPath, string TemplateDirecto
     public double EssenceScore { get; init; } = .90;
     public double MountOn { get; init; } = .80;
     public double MountOff { get; init; } = .67;
-    public int MinDigitHeight { get; init; } = 1800;
+    public int MinDigitHeight { get; init; } = 1080;
+    public int NativeDigitTemplateMinHeight { get; init; } = 1800;
+    public double DenseStrokeCoverage { get; init; } = .055;
+    public int DenseStrokeContrast { get; init; } = 110;
     public double DigitIou { get; init; } = .82;
     public double DigitMargin { get; init; } = .08;
     public int[] StrokeThresholds { get; init; } = [105, 120, 130];
@@ -31,6 +34,8 @@ public sealed record ChestVisionOptions(string ModelPath, string TemplateDirecto
 public sealed class ChestPerceptionEngine : IChestPerceptionEngine
 {
     private readonly ChestVisionOptions _options;
+    private readonly ReadText? _readText;
+    private readonly string _locale;
     private readonly ChestHud _hud;
     private readonly ChestRewardTracker _tracker;
     private readonly ChestHealthBars _bars = new();
@@ -45,20 +50,24 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
     private bool _disposed;
 
     public IReadOnlyList<(bool Mimic, ChestDetectionBox Box)> Detections { get; private set; } = [];
+    public double LastPromptScore { get; private set; }
 
-    public ChestPerceptionEngine(ChestVisionOptions options)
+    public ChestPerceptionEngine(ChestVisionOptions options, ReadText? readText = null, string locale = "zh-CN")
     {
         _options = options;
+        _readText = readText;
+        _locale = locale;
         _tracker = new(options.EpisodeGapMs);
         _hud = new(options);
         try
         {
             options.BossBar.Validate();
-            if (options.EpisodeGapMs <= 0 || options.MinDigitHeight < 1800 || options.MaxDetections < 1 ||
+            if (options.EpisodeGapMs <= 0 || !ChestAmountParser.ValidHeights(options.MinDigitHeight, options.NativeDigitTemplateMinHeight) ||
+                options.MaxDetections < 1 || options.DenseStrokeContrast is < 1 or > 255 ||
                 options.StrokeThresholds.Length == 0 || options.InferenceThreads < 1 ||
                 new[] { options.CandidateScore, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
                     options.PromptScore, options.CurrencyScore, options.EssenceScore, options.MountOn, options.MountOff,
-                    options.DigitIou, options.DigitMargin }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1))
+                    options.DigitIou, options.DigitMargin, options.DenseStrokeCoverage }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1))
                 throw new DataError("dailyChests.invalidVisionOptions");
             _hud.Load();
             using var config = new SessionOptions { IntraOpNumThreads = options.InferenceThreads };
@@ -94,6 +103,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
     {
         _last = null;
         Detections = [];
+        LastPromptScore = 0;
         _tracker.Reset();
     }
 
@@ -106,6 +116,36 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
 
     public ChestPerceptionSnapshot Inspect(Frame frame, Scene scene, long nowMs, bool detectObjects)
     {
+        var prior = Prepare(frame, nowMs, detectObjects, out var hud, out long stamp);
+        return prior ?? Complete(frame, scene, stamp, detectObjects, hud, null);
+    }
+
+    public ValueTask<ChestPerceptionSnapshot> InspectAsync(Frame frame, Scene scene, long nowMs, CancellationToken cancel = default)
+        => InspectAsync(frame, scene, nowMs, true, cancel);
+
+    public ValueTask<ChestPerceptionSnapshot> InspectAsync(Frame frame, Scene scene, long nowMs, bool detectObjects,
+        CancellationToken cancel = default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var prior = Prepare(frame, nowMs, detectObjects, out var hud, out long stamp);
+        if (prior != null) return ValueTask.FromResult(prior);
+        if (hud.Currency && hud.Amount == null && hud.LowRoi.Width > 0 && _readText != null)
+            return WithOcrAsync(frame, scene, stamp, detectObjects, hud, cancel);
+        return ValueTask.FromResult(Complete(frame, scene, stamp, detectObjects, hud, null));
+    }
+
+    private async ValueTask<ChestPerceptionSnapshot> WithOcrAsync(Frame frame, Scene scene, long stamp,
+        bool detectObjects, ChestHud.Reading hud, CancellationToken cancel)
+    {
+        using var image = _hud.OcrImage(_native, hud.LowRoi);
+        var hits = await _readText!(image, image.Content, _locale, cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        return Complete(frame, scene, stamp, detectObjects, hud, hits == null ? null : ChestAmountParser.ParseYuniAmount(hits));
+    }
+
+    private ChestPerceptionSnapshot? Prepare(Frame frame, long nowMs, bool detectObjects, out ChestHud.Reading hud, out long stamp)
+    {
+        hud = default;
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_captureId != frame.CaptureId || _last is { } previous &&
             (previous.NativeHeight != frame.Height || previous.NativeWidth != frame.Width))
@@ -114,21 +154,53 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             _last = null;
             _tracker.ChangeSource();
         }
-        long stamp = frame.CapturedMs > 0 ? frame.CapturedMs : nowMs;
+        stamp = frame.CapturedMs > 0 ? frame.CapturedMs : nowMs;
         if (_last is { } prior && (frame.Sequence > 0 && frame.Sequence <= prior.FrameSequence ||
-            stamp <= prior.CapturedMs) && (!detectObjects || _inferred)) return prior;
+            stamp <= prior.CapturedMs))
+        {
+            if (!detectObjects || _inferred) return prior;
+            if (frame.Height < _options.NativeDigitTemplateMinHeight && frame.Sequence == prior.FrameSequence &&
+                stamp == prior.CapturedMs)
+            {
+                // Upgrade a HUD-only pass without reissuing OCR or replaying the tracker.
+                var (chest, mimic) = DetectObjects(true);
+                return _last = prior with { BestChest = chest, BestMimic = mimic };
+            }
+        }
         using var pixels = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
         Cv2.CvtColor(pixels, _native, ColorConversionCodes.BGRA2BGR);
-        var hud = _hud.Read(_native);
-        var reward = _tracker.Observe(frame.Sequence, stamp, hud.Currency, hud.Amount, hud.Essence);
-        Cv2.Resize(_native, _combat, new Size(1920, 1080), 0, 0, InterpolationFlags.Area);
-        var hp = _bars.Detect(_combat);
+        hud = _hud.Read(_native);
+        return null;
+    }
+
+    private ChestPerceptionSnapshot Complete(Frame frame, Scene scene, long stamp, bool detectObjects,
+        ChestHud.Reading hud, int? ocr)
+    {
+        int? amount = hud.Amount ?? ocr;
+        if (!amount.HasValue && hud.LowRoi.Width > 0) amount = _hud.ReadEnlarged(_native, hud.LowRoi);
+        var reward = _tracker.Observe(frame.Sequence, stamp, hud.Currency, amount, hud.Essence);
+        if (hud.LowRoi.Width > 0 && reward.YuniAmount.HasValue)
+            reward = reward with { EvidenceSource = ocr.HasValue ? "currency_ocr" : "digit_bank_enlarged" };
+        if (_native.Height != 1080)
+        {
+            int combatW = Math.Max(1, (int)Math.Round(_native.Width * 1080.0 / _native.Height));
+            Cv2.Resize(_native, _combat, new Size(combatW, 1080), 0, 0,
+                _native.Height < _options.NativeDigitTemplateMinHeight ? InterpolationFlags.Cubic : InterpolationFlags.Area);
+        }
+        var hp = _bars.Detect(_native.Height == 1080 ? _native : _combat);
+        var (chest, mimic) = DetectObjects(detectObjects);
+        LastPromptScore = hud.PromptScore;
+        return _last = new(frame.Sequence, stamp, frame.Width, frame.Height, hud.Prompt, hud.Mount, scene.Flying,
+            chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit);
+    }
+
+    private (ChestDetectionBox? Chest, ChestDetectionBox? Mimic) DetectObjects(bool detectObjects)
+    {
         Detections = detectObjects ? Infer() : [];
         _inferred = detectObjects;
         var chest = Detections.FirstOrDefault(d => !d.Mimic && d.Box.Confidence >= _options.ChestConfidence).Box;
         var mimic = Detections.FirstOrDefault(d => d.Mimic && d.Box.Confidence >= _options.MimicConfidence).Box;
-        return _last = new(frame.Sequence, stamp, frame.Width, frame.Height, hud.Prompt, hud.Mount, scene.Flying,
-            chest, mimic, hp, reward, DetectBossHpBar(frame, BossBar).Hit);
+        return (chest, mimic);
     }
 
     private static void Suppress(Mat image, Rect roi)

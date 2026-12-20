@@ -10,6 +10,9 @@ namespace Apap.Plugins.DailyChests;
 public interface IChestPerceptionEngine : IDisposable
 {
     ChestPerceptionSnapshot Inspect(Frame frame, Scene scene, long nowMs);
+    ValueTask<ChestPerceptionSnapshot> InspectAsync(
+        Frame frame, Scene scene, long nowMs, CancellationToken cancel = default)
+        => ValueTask.FromResult(Inspect(frame, scene, nowMs));
     void ResetForNewRun();
 }
 
@@ -75,4 +78,6 @@ public sealed record PlannedChestSegment(
     string SegmentId,
     Route Route,
     IReadOnlyDictionary<int, ChestCheckpointSpec> CheckpointsByWaypointIndex,
-    IReadOnlyDictionary<int, CaveTouchdownResetSpec>? TouchdownResetsByWaypointIndex = null);
+    IReadOnlyDictionary<int, CaveTouchdownResetSpec>? TouchdownResetsByWaypointIndex = null,
+    double? DepartureLaunchLiftMeters = null,
+    WalkApproachSpec? WalkApproach = null);

@@ -18,7 +18,17 @@ public sealed record TeleportAnchorConfig(
     string Name,
     double MapUnitX,
     double MapUnitY,
-    double? ElevationMeters = null);
+    double? ElevationMeters = null,
+    double? LandingMapUnitX = null,
+    double? LandingMapUnitY = null,
+    string? BossName = null,
+    string? BossLocale = null,
+    double[][]? DepartureClearMapXY = null,
+    double? DepartureLiftMeters = null)
+{
+    public double EffectiveLandingMapUnitX => LandingMapUnitX ?? MapUnitX;
+    public double EffectiveLandingMapUnitY => LandingMapUnitY ?? MapUnitY;
+}
 
 public sealed record ChestWaypointOverride(
     string ChestId,
@@ -29,7 +39,11 @@ public sealed record ChestWaypointOverride(
     double[][]? BeforeTransitMapXY = null,
     bool IsReviewFlagged = false,
     string ReviewReason = "",
-    bool UnderCanopy = false);
+    bool UnderCanopy = false,
+    string[]? AvoidTeleports = null,
+    string? AfterChestId = null,
+    string? PreferredTeleport = null,
+    bool SoloSegment = false);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -54,6 +68,15 @@ public sealed record CaveChainConfig(
     int TouchdownResetHoldMs = 1600,
     double TouchdownResetLiftMeters = 1.8);
 
+public sealed record WalkKeyStepConfig(string Key, int DurationMs);
+
+public sealed record WalkChainConfig(
+    string Id,
+    string TeleportName,
+    string ChestId,
+    WalkKeyStepConfig[] KeySteps,
+    double[]? ViewpointMapXY = null);
+
 public sealed record ChestMapPlanConfig(
     string MapId,
     string DisplayName,
@@ -63,16 +86,16 @@ public sealed record ChestMapPlanConfig(
     ChestWaypointOverride[]? Overrides = null,
     string[]? ExcludedChestIds = null,
     BossAvoidZoneConfig[]? BossAvoidZones = null,
-    CaveChainConfig[]? CaveChains = null)
+    CaveChainConfig[]? CaveChains = null,
+    WalkChainConfig[]? WalkChains = null)
 {
     internal void ValidateCaves()
     {
-        if (CaveChains is not { Length: > 0 }) return;
         static bool ValidXY(double[]? xy) => xy is [var x, var y] && double.IsFinite(x) && double.IsFinite(y);
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var available = Chests.Where(c => double.IsFinite(c.HeightY)).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         available.ExceptWith(ExcludedChestIds ?? []);
-        foreach (var cave in CaveChains)
+        foreach (var cave in CaveChains ?? [])
         {
             if (cave == null || string.IsNullOrWhiteSpace(cave.Id) || !ids.Add(cave.Id) ||
                 !ValidXY(cave.EntryMapXY) || cave.Steps is not { Length: > 0 } ||
@@ -86,6 +109,21 @@ public sealed record ChestMapPlanConfig(
                     !ValidXY(step.ViewpointMapXY) || step.BeforeTransitMapXY?.Any(p => !ValidXY(p)) == true ||
                     !double.IsFinite(step.ViewpointAltitudeAboveChestMeters) ||
                     step.ViewpointAltitudeAboveChestMeters is < -2 or > 12)
+                    throw new DataError("dailyChests.invalidCatalog");
+            }
+        }
+        var tpNames = Teleports.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var walk in WalkChains ?? [])
+        {
+            if (walk == null || string.IsNullOrWhiteSpace(walk.Id) || !ids.Add(walk.Id) ||
+                string.IsNullOrWhiteSpace(walk.TeleportName) || !tpNames.Contains(walk.TeleportName) ||
+                string.IsNullOrWhiteSpace(walk.ChestId) || !available.Remove(walk.ChestId) ||
+                walk.KeySteps is not { Length: > 0 } ||
+                (walk.ViewpointMapXY != null && !ValidXY(walk.ViewpointMapXY)))
+                throw new DataError("dailyChests.invalidCatalog");
+            foreach (var ks in walk.KeySteps)
+            {
+                if (ks == null || WalkApproachSpec.NormalizeBinding(ks.Key) == null || ks.DurationMs is < 100 or > 15000)
                     throw new DataError("dailyChests.invalidCatalog");
             }
         }
@@ -296,7 +334,35 @@ public static class ChestCoordinateTransform
             double mx = tp.GetProperty("map_unit_x").GetDouble();
             double my = tp.GetProperty("map_unit_y").GetDouble();
             double? elev = tp.TryGetProperty("elevation_meters", out var ev) && ev.ValueKind == JsonValueKind.Number ? ev.GetDouble() : null;
-            teleports.Add(new TeleportAnchorConfig(name, mx, my, elev));
+            double? lmx = tp.TryGetProperty("landing_map_unit_x", out var lxe) && lxe.ValueKind == JsonValueKind.Number ? lxe.GetDouble() : null;
+            double? lmy = tp.TryGetProperty("landing_map_unit_y", out var lye) && lye.ValueKind == JsonValueKind.Number ? lye.GetDouble() : null;
+            if ((lmx == null || lmy == null) && tp.TryGetProperty("landing_map_xy", out var lxy) &&
+                lxy.ValueKind == JsonValueKind.Array && lxy.GetArrayLength() >= 2)
+            {
+                lmx = lxy[0].GetDouble();
+                lmy = lxy[1].GetDouble();
+            }
+            string? bossName = tp.TryGetProperty("boss_name", out var bn) && bn.ValueKind == JsonValueKind.String
+                ? bn.GetString()?.Trim() : null;
+            if (string.IsNullOrWhiteSpace(bossName)) bossName = null;
+            string? bossLocale = tp.TryGetProperty("boss_locale", out var bl) && bl.ValueKind == JsonValueKind.String
+                ? bl.GetString()?.Trim() : null;
+            if (bossName != null && string.IsNullOrWhiteSpace(bossLocale)) bossLocale = "zh-CN";
+            List<double[]> clearPts = [];
+            if (tp.TryGetProperty("departure_clear_map_xy", out var dcEl) && dcEl.ValueKind == JsonValueKind.Array && dcEl.GetArrayLength() > 0)
+            {
+                if (dcEl[0].ValueKind == JsonValueKind.Number && dcEl.GetArrayLength() >= 2)
+                    clearPts.Add([dcEl[0].GetDouble(), dcEl[1].GetDouble()]);
+                else
+                {
+                    foreach (var pt in dcEl.EnumerateArray())
+                        if (pt.ValueKind == JsonValueKind.Array && pt.GetArrayLength() >= 2)
+                            clearPts.Add([pt[0].GetDouble(), pt[1].GetDouble()]);
+                }
+            }
+            double? depLift = tp.TryGetProperty("departure_lift_meters", out var dlEl) && dlEl.ValueKind == JsonValueKind.Number ? dlEl.GetDouble() : null;
+            teleports.Add(new TeleportAnchorConfig(name, mx, my, elev, lmx, lmy, bossName, bossLocale,
+                clearPts.Count > 0 ? [.. clearPts] : null, depLift));
         }
 
         List<ChestCatalogEntry> chests = [];
@@ -361,7 +427,24 @@ public static class ChestCoordinateTransform
                 bool flagged = ov.TryGetProperty("is_review_flagged", out var flEl) && flEl.ValueKind == JsonValueKind.True;
                 string reason = ov.TryGetProperty("review_reason", out var rrEl) ? (rrEl.GetString() ?? "") : "";
                 bool underCanopy = ov.TryGetProperty("under_canopy", out var ucEl) && ucEl.ValueKind == JsonValueKind.True;
-                overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy));
+                List<string> avoidTps = [];
+                if (ov.TryGetProperty("avoid_teleports", out var atEl) && atEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in atEl.EnumerateArray())
+                    {
+                        string s = item.GetString() ?? "";
+                        if (!string.IsNullOrWhiteSpace(s)) avoidTps.Add(s);
+                    }
+                }
+                string? afterChestId = ov.TryGetProperty("after_chest_id", out var acEl) && acEl.ValueKind == JsonValueKind.String
+                    ? acEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(afterChestId)) afterChestId = null;
+                string? prefTp = ov.TryGetProperty("preferred_teleport", out var ptEl) && ptEl.ValueKind == JsonValueKind.String
+                    ? ptEl.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(prefTp)) prefTp = null;
+                bool solo = ov.TryGetProperty("solo_segment", out var slEl) && slEl.ValueKind == JsonValueKind.True;
+                overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo));
             }
         }
 
@@ -390,7 +473,16 @@ public static class ChestCoordinateTransform
             }
             catch (JsonException) { throw new DataError("dailyChests.invalidCatalog"); }
         }
-        var cfg = new ChestMapPlanConfig(mapId, displayName, [.. teleports], [.. chests], [.. mustEnd], [.. overrides], [.. excluded], [.. bossZones], caves);
+        WalkChainConfig[]? walks = null;
+        if (root.TryGetProperty("walk_chains", out var wChains))
+        {
+            try
+            {
+                walks = wChains.Deserialize<WalkChainConfig[]>(CaveJson) ?? throw new DataError("dailyChests.invalidCatalog");
+            }
+            catch (JsonException) { throw new DataError("dailyChests.invalidCatalog"); }
+        }
+        var cfg = new ChestMapPlanConfig(mapId, displayName, [.. teleports], [.. chests], [.. mustEnd], [.. overrides], [.. excluded], [.. bossZones], caves, walks);
         cfg.ValidateCaves();
         return (cfg, options);
     }

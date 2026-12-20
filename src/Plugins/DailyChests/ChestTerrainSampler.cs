@@ -319,15 +319,26 @@ internal static class ChestTerrainSampler
         double fallbackAltitude,
         IReadOnlyList<ResolvedBossZone>? bossZones = null,
         double fromAlt = double.NaN,
-        double toAlt = double.NaN)
+        double toAlt = double.NaN,
+        ChestBakedStaticNav? baked = null,
+        Action<WorldPoint, WorldPoint, double>? terrainSampled = null,
+        Action<WorldPoint, WorldPoint>? missingTerrain = null)
     {
         double dist = a.DistanceTo(b);
         int steps = Math.Max(1, (int)Math.Ceiling(dist / sampleStepMeters));
         double maxAlt = double.NegativeInfinity;
-        bool sampledAny = false;
+        double bossTop = double.NegativeInfinity;
+        if (navMesh == null && baked != null)
+        {
+            if (baked.TryGetLegTerrainCeiling(atlas, a, b, out double ceiling)) maxAlt = ceiling;
+            else missingTerrain?.Invoke(a, b);
+        }
         double legHighAlt = double.IsFinite(fromAlt) && double.IsFinite(toAlt)
             ? Math.Max(fromAlt, toAlt)
             : fallbackAltitude;
+
+        if (navMesh == null && bossZones is not { Count: > 0 })
+            return double.IsFinite(maxAlt) ? maxAlt : fallbackAltitude;
 
         for (int i = 0; i <= steps; i++)
         {
@@ -339,12 +350,10 @@ internal static class ChestTerrainSampler
                 if (navMesh.TryGroundHeight(atlas, p, out float gh) && float.IsFinite(gh))
                 {
                     maxAlt = Math.Max(maxAlt, gh);
-                    sampledAny = true;
                 }
                 if (navMesh.TryObstacleHeight(atlas, p, out float oh) && float.IsFinite(oh))
                 {
                     maxAlt = Math.Max(maxAlt, oh);
-                    sampledAny = true;
                 }
             }
 
@@ -357,12 +366,13 @@ internal static class ChestTerrainSampler
                     if (legHighAlt < boss.ElevationMeters - boss.ClearanceBelowMeters) continue;
                     if (p.DistanceTo(boss.Position) < boss.RadiusMeters)
                     {
-                        maxAlt = Math.Max(maxAlt, boss.ElevationMeters + boss.ClearanceAboveMeters);
-                        sampledAny = true;
+                        bossTop = Math.Max(bossTop, boss.ElevationMeters + boss.ClearanceAboveMeters);
                     }
                 }
             }
         }
-        return sampledAny ? maxAlt : fallbackAltitude;
+        if (navMesh != null) terrainSampled?.Invoke(a, b, maxAlt);
+        maxAlt = Math.Max(maxAlt, bossTop);
+        return double.IsFinite(maxAlt) ? maxAlt : fallbackAltitude;
     }
 }

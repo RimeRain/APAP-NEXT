@@ -43,7 +43,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         var completed = new HashSet<string>(completedChestIds, StringComparer.Ordinal);
         var bossZones = ResolveBossZones(config.BossAvoidZones, atlas);
         var nodes = ResolveActiveNodes(config, atlas, navMesh, completed, bossZones);
-        if (nodes.Count == 0 && config.CaveChains is not { Length: > 0 }) return [];
+        if (nodes.Count == 0 && config.CaveChains is not { Length: > 0 } && config.WalkChains is not { Length: > 0 }) return [];
 
         var teleports = ResolveTeleports(config.Teleports, atlas, navMesh);
         var bestTpMap = ComputeBestTeleportCosts(nodes, teleports, atlas, navMesh, bossZones);
@@ -69,11 +69,11 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             }
         }
         foreach (var cave in config.CaveChains ?? [])
-        {
-            var segment = BuildCaveSegment(config, cave, atlas, navMesh, teleports, bossZones,
-                id => !completed.Contains(id));
-            if (segment != null) segments.Add(segment);
-        }
+            if (BuildCaveSegment(config, cave, atlas, navMesh, teleports, bossZones, id => !completed.Contains(id)) is { } seg)
+                segments.Add(seg);
+        foreach (var walk in config.WalkChains ?? [])
+            if (BuildWalkSegment(config, walk, atlas, teleports, id => !completed.Contains(id)) is { } wSeg)
+                segments.Add(wSeg);
         return segments;
     }
 
@@ -94,11 +94,14 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         var mustEnd = new HashSet<string>(config.MustEndSegmentChestIds ?? [], StringComparer.Ordinal);
         var excluded = new HashSet<string>(config.ExcludedChestIds ?? [], StringComparer.Ordinal);
         var bossZones = ResolveBossZones(config.BossAvoidZones, atlas);
+        var teleports = ResolveTeleports(config.Teleports, atlas, navMesh);
+        var matchedAnchor = teleports.Find(tp =>
+            tp.TeleportPin.DistanceTo(teleportAnchor) < 1.0 || tp.Position.DistanceTo(teleportAnchor) < 1.0);
         foreach (var cave in config.CaveChains ?? [])
         {
             if (!cave.Steps.Any(s => remainingSet.Contains(s.ChestId))) continue;
-            var anchor = ResolveTeleports(config.Teleports, atlas, navMesh).Find(tp => tp.Position == teleportAnchor)
-                ?? new ResolvedTeleport("tp-recovery", teleportAnchor,
+            var anchor = matchedAnchor
+                ?? new ResolvedTeleport("tp-recovery", teleportAnchor, teleportAnchor,
                     ChestTerrainSampler.SampleTerrainAltitude(atlas, navMesh, teleportAnchor, 0));
             return BuildCaveSegment(config, cave, atlas, navMesh, [anchor], bossZones, remainingSet.Contains);
         }
@@ -110,9 +113,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         }
         if (candidates.Count == 0) return null;
 
-        var teleports = ResolveTeleports(config.Teleports, atlas, navMesh);
-        var recoveryTp = new ResolvedTeleport(
+        var recoveryTp = matchedAnchor ?? new ResolvedTeleport(
             "tp-recovery",
+            teleportAnchor,
             teleportAnchor,
             ChestTerrainSampler.SampleTerrainAltitude(atlas, navMesh, teleportAnchor, candidates[0].ChestPosition.Z));
 
@@ -131,7 +134,15 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             bossZones: bossZones);
     }
 
-    private sealed record ResolvedTeleport(string Name, WorldPoint Position, double GroundAltitudeMeters);
+    private sealed record ResolvedTeleport(
+        string Name,
+        WorldPoint TeleportPin,
+        WorldPoint Position,
+        double GroundAltitudeMeters,
+        string? BossName = null,
+        string? BossLocale = null,
+        WorldPoint[]? DepartureClearPoints = null,
+        double? DepartureLiftMeters = null);
 
     private sealed record ResolvedChestNode(
         ChestCatalogEntry Entry,
@@ -143,10 +154,15 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         WorldPoint[] BeforeTransitPoints,
         bool IsReviewFlagged,
         string ReviewReason,
-        bool UnderCanopy)
+        bool UnderCanopy,
+        HashSet<string> AvoidTeleports,
+        string? AfterChestId,
+        string? PreferredTeleport,
+        bool SoloSegment)
     {
-        public double ViewpointAltitude => ChestPosition.Z + ViewpointAltitudeAboveChestMeters;
+        public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;
+        public bool AllowsTeleport(string teleportName) => AvoidTeleports.Count == 0 || !AvoidTeleports.Contains(teleportName);
     }
 
     private sealed class SegmentBucket(ResolvedTeleport teleport)
@@ -194,6 +210,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         var excluded = new HashSet<string>(config.ExcludedChestIds ?? [], StringComparer.Ordinal);
         foreach (var cave in config.CaveChains ?? [])
             excluded.UnionWith(cave.Steps.Select(s => s.ChestId));
+        foreach (var walk in config.WalkChains ?? [])
+            excluded.Add(walk.ChestId);
         List<ResolvedChestNode> nodes = [];
         foreach (var entry in config.Chests)
         {
@@ -228,11 +246,18 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 .ToArray();
         }
 
-        double vpAltOffset = ov?.ViewpointAltitudeAboveChestMeters ?? _options.DefaultViewpointAltitudeAboveChestMeters;
-        bool underCanopy = (ov?.UnderCanopy ?? false) ||
+        ChestBakedStaticNav.Chest? baked = null;
+        Baked(atlas, navMesh)?.TryGetChest(entry.Id, out baked);
+        double vpAltOffset = ov?.ViewpointAltitudeAboveChestMeters ??
+            baked?.ViewpointAltitudeAboveChestMeters ?? _options.DefaultViewpointAltitudeAboveChestMeters;
+        bool underCanopy = ov?.UnderCanopy == true || baked?.UnderCanopy == true ||
             ChestTerrainSampler.HasOverheadCanopy(atlas, navMesh, world2d, entry.HeightY, vpAltOffset, _options.ViewpointLeadMeters, bossZones);
-        var exitPolicy = ov?.ExitPolicy ??
+        var exitPolicy = ov?.ExitPolicy ?? baked?.ExitPolicy ??
             (mustEnd.Contains(entry.Id) || underCanopy ? ChestExitPolicy.SegmentEndTeleport : ChestExitPolicy.InPlaceTakeoff);
+
+        var avoidTps = ov?.AvoidTeleports is { Length: > 0 }
+            ? new HashSet<string>(ov.AvoidTeleports, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         return new ResolvedChestNode(
             entry,
@@ -244,22 +269,11 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             transits,
             ov?.IsReviewFlagged ?? false,
             ov?.ReviewReason ?? "",
-            underCanopy);
-    }
-
-    private static List<ResolvedTeleport> ResolveTeleports(
-        TeleportAnchorConfig[] configs,
-        AtlasInfo atlas,
-        NavMeshPack? navMesh)
-    {
-        List<ResolvedTeleport> result = [];
-        foreach (var tp in configs)
-        {
-            var pos = ChestCoordinateTransform.MapUnitsToWorld(atlas, tp.MapUnitX, tp.MapUnitY);
-            double alt = tp.ElevationMeters ?? ChestTerrainSampler.SampleTerrainAltitude(atlas, navMesh, pos, fallbackAltitude: 0.0);
-            result.Add(new ResolvedTeleport(tp.Name, pos, alt));
-        }
-        return result;
+            underCanopy,
+            avoidTps,
+            ov?.AfterChestId,
+            ov?.PreferredTeleport,
+            ov?.SoloSegment ?? false);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -275,7 +289,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ResolvedTeleport bestTp = teleports[0];
             double bestSec = double.PositiveInfinity;
             var anchor = NodeAnchor(node);
-            foreach (var tp in teleports)
+            foreach (var tp in FilterTeleportsForNode(node, teleports))
             {
                 var leg = EstimateLeg3DCost(atlas, navMesh, tp.Position, tp.GroundAltitudeMeters, anchor, node.ViewpointAltitude, bossZones);
                 if (leg.TimeSeconds < bestSec)
@@ -302,6 +316,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         List<ResolvedBossZone> bossZones)
     {
         var unvisited = new List<ResolvedChestNode>(nodes);
+        var soloBuckets = ExtractSoloSegments(unvisited, bestTpMap);
         List<SegmentBucket> buckets = [];
 
         while (unvisited.Count > 0)
@@ -336,7 +351,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             while (!bucket.Chests[^1].IsTerminal && unvisited.Count > 0 && bucket.Chests.Count < _options.MaxChestsPerSegment)
             {
                 bool onlyLastSlotLeft = bucket.Chests.Count == _options.MaxChestsPerSegment - 1;
-                if (!onlyLastSlotLeft && TryPickNext(unvisited, terminalOnly: false, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var nextReg, out double regDist))
+                if (!onlyLastSlotLeft && TryPickNext(unvisited, terminalOnly: false, seedTp.Name, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var nextReg, out double regDist))
                 {
                     bucket.Chests.Add(nextReg);
                     unvisited.Remove(nextReg);
@@ -345,13 +360,13 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                     curAlt = nextReg.ViewpointAltitude;
                     continue;
                 }
-                if (TryPickNext(unvisited, terminalOnly: true, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var bestTerm, out double termDist))
+                if (TryPickNext(unvisited, terminalOnly: true, seedTp.Name, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var bestTerm, out double termDist))
                 {
                     bucket.Chests.Add(bestTerm);
                     unvisited.Remove(bestTerm);
                     usedDist += termDist;
                 }
-                else if (onlyLastSlotLeft && TryPickNext(unvisited, terminalOnly: false, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var lastReg, out _))
+                else if (onlyLastSlotLeft && TryPickNext(unvisited, terminalOnly: false, seedTp.Name, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var lastReg, out _))
                 {
                     bucket.Chests.Add(lastReg);
                     unvisited.Remove(lastReg);
@@ -362,6 +377,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             buckets.Add(bucket);
         }
 
+        buckets.AddRange(soloBuckets);
         return buckets;
     }
 
@@ -373,7 +389,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         NavMeshPack? navMesh,
         List<ResolvedBossZone> bossZones)
     {
-        var pool = new List<ResolvedChestNode>(candidates);
+        var allowedPool = candidates.Where(c => c.AllowsTeleport(teleport.Name)).ToList();
+        var pool = new List<ResolvedChestNode>(allowedPool.Count > 0 ? allowedPool : candidates);
         var regulars = pool.Where(c => !c.IsTerminal).ToList();
         var firstPool = regulars.Count > 0 ? regulars : pool;
         var first = firstPool
@@ -389,7 +406,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         while (!picked[^1].IsTerminal && pool.Count > 0 && picked.Count < _options.MaxChestsPerSegment)
         {
             bool lastSlot = picked.Count == _options.MaxChestsPerSegment - 1;
-            if (!lastSlot && TryPickNext(pool, terminalOnly: false, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var nextReg, out double nextDist))
+            if (!lastSlot && TryPickNext(pool, terminalOnly: false, teleport.Name, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var nextReg, out double nextDist))
             {
                 picked.Add(nextReg);
                 pool.Remove(nextReg);
@@ -398,7 +415,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 curAlt = nextReg.ViewpointAltitude;
                 continue;
             }
-            if (TryPickNext(pool, terminalOnly: true, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var bestTerm, out _))
+            if (TryPickNext(pool, terminalOnly: true, teleport.Name, curPos, curAlt, usedDist, bestTpMap, atlas, navMesh, bossZones, out var bestTerm, out _))
             {
                 picked.Add(bestTerm);
                 pool.Remove(bestTerm);
@@ -411,6 +428,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
     private bool TryPickNext(
         List<ResolvedChestNode> pool,
         bool terminalOnly,
+        string segmentTeleportName,
         WorldPoint curPos,
         double curAlt,
         double usedDist,
@@ -426,7 +444,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         double bestTime = double.PositiveInfinity;
         foreach (var cand in pool)
         {
-            if (cand.IsTerminal != terminalOnly) continue;
+            if (cand.IsTerminal != terminalOnly || !cand.AllowsTeleport(segmentTeleportName)) continue;
             var leg = EstimateLeg3DCost(atlas, navMesh, curPos, curAlt, NodeAnchor(cand), cand.ViewpointAltitude, bossZones);
             double tpAlt = _options.TeleportOverheadSeconds + bestTpMap[cand.Entry.Id].TimeSeconds;
             if (leg.TimeSeconds <= tpAlt && leg.HorizontalMeters <= _options.MaxDirectLegMeters &&
@@ -452,7 +470,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         double hDist = fromPos.DistanceTo(toPos);
         double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
             atlas, navMesh, fromPos, toPos, _options.SampleStepMeters, Math.Max(fromAlt, toTargetAlt),
-            bossZones, fromAlt, toTargetAlt);
+            bossZones, fromAlt, toTargetAlt, Baked(atlas, navMesh), TerrainSampled, MissingTerrain);
         double cruiseAlt = Math.Max(Math.Max(fromAlt, toTargetAlt), maxCeiling + _options.SafeObstacleClearanceMeters);
         double climb = Math.Max(0.0, cruiseAlt - fromAlt);
         double descend = Math.Max(0.0, cruiseAlt - toTargetAlt);
@@ -505,8 +523,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         NavMeshPack? navMesh,
         List<ResolvedBossZone> bossZones)
     {
-        var terminals = chests.Where(c => c.IsTerminal).ToList();
-        var regulars = chests.Where(c => !c.IsTerminal).ToList();
+        var (free, deferred) = SeparateDeferredFollowers(chests);
+        var terminals = free.Where(c => c.IsTerminal).ToList();
+        var regulars = free.Where(c => !c.IsTerminal).ToList();
         var orderedRegulars = OrderNearestBy3DCost(start, regulars, atlas, navMesh, bossZones);
 
         double TotalChainTime(List<ResolvedChestNode> seq)
@@ -553,7 +572,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         }
 
         orderedRegulars.AddRange(terminals);
-        return orderedRegulars;
+        return InsertDeferredFollowers(orderedRegulars, deferred);
     }
 
     /// <summary>
@@ -578,7 +597,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             var next = ordered[i];
             var direct = EstimateLeg3DCost(atlas, navMesh, NodeAnchor(prev), prev.ViewpointAltitude, NodeAnchor(next), next.ViewpointAltitude, bossZones);
             double tpAlt = _options.TeleportOverheadSeconds + bestTpMap[next.Entry.Id].TimeSeconds;
-            if (direct.TimeSeconds > tpAlt || direct.HorizontalMeters > _options.MaxDirectLegMeters)
+            if ((!IsOrderBoundPair(prev, next) && direct.TimeSeconds > tpAlt) || direct.HorizontalMeters > _options.MaxDirectLegMeters)
             {
                 result.Add(current);
                 current = new SegmentBucket(bestTpMap[next.Entry.Id].Teleport);
@@ -607,23 +626,43 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             Kind: WaypointKind.Takeoff,
             Radius: _options.TakeoffWaypointRadiusMeters,
             Travel: Travel.Ground,
-            Teleport: teleport.Position,
+            Teleport: teleport.TeleportPin,
             AltitudeSeconds: 0,
-            AltitudeMode: AltitudeMode.Stop));
+            AltitudeMode: AltitudeMode.Stop,
+            BossName: teleport.BossName,
+            BossLocale: teleport.BossLocale));
 
         var currentPos = teleport.Position;
-        double currentAlt = teleport.GroundAltitudeMeters + _options.TakeoffInitialLiftMeters;
+        bool hasClear = teleport.DepartureClearPoints is { Length: > 0 };
+        double? clearLaunchLift = hasClear ? Math.Clamp(teleport.DepartureLiftMeters ?? 1.0, 1.0, 6.0) : null;
+        double currentAlt = teleport.GroundAltitudeMeters + (clearLaunchLift ?? _options.TakeoffInitialLiftMeters);
         int departureWaypointIdx = 0;
+        if (hasClear)
+        {
+            for (int d = 0; d < teleport.DepartureClearPoints!.Length; d++)
+            {
+                var pt = teleport.DepartureClearPoints[d];
+                bool isLast = d == teleport.DepartureClearPoints.Length - 1;
+                waypoints.Add(new Waypoint(pt.X, pt.Y, Kind: isLast ? WaypointKind.Stop : WaypointKind.Pass,
+                    Radius: isLast ? _options.ViewpointWaypointRadiusMeters : _options.TransitWaypointRadiusMeters,
+                    Travel: Travel.Air, AltitudeSeconds: 0, AltitudeMode: AltitudeMode.Stop));
+                currentPos = pt;
+                departureWaypointIdx = waypoints.Count - 1;
+            }
+        }
 
         for (int cIdx = 0; cIdx < orderedChests.Count; cIdx++)
         {
             var chest = orderedChests[cIdx];
             var chest2d = chest.ChestPosition.ToWorld2D();
             var approachOrigin = chest.BeforeTransitPoints.Length > 0 ? chest.BeforeTransitPoints[^1] : currentPos;
-            var viewpoint = chest.ViewpointOverride ?? ChestTerrainSampler.ComputeLeadViewpoint(
-                approachOrigin, chest2d, chest.ChestPosition.Z, chest.ViewpointAltitudeAboveChestMeters,
-                _options.ViewpointLeadMeters, atlas, navMesh, bossZones);
-            double targetViewpointAlt = chest.ViewpointAltitude;
+            // Keep NodeAnchor unchanged for costing. Only the final approach uses the baked lead.
+            var viewpoint = chest.ViewpointOverride
+                ?? Baked(atlas, navMesh)?.Viewpoint(atlas, chest.Entry.Id, teleport.Position, checkpoints.Values)
+                ?? ChestTerrainSampler.ComputeLeadViewpoint(approachOrigin, chest2d, chest.ChestPosition.Z,
+                    chest.ViewpointAltitudeAboveChestMeters, _options.ViewpointLeadMeters, atlas, navMesh, bossZones);
+            CanopyResolved?.Invoke(chest.Entry.Id, chest.UnderCanopy);
+            double targetViewpointAlt = chest.ChestPosition.Z + chest.ViewpointAltitudeAboveChestMeters;
 
             List<WorldPoint> legTargets = [.. chest.BeforeTransitPoints, viewpoint];
             bool underCanopyEntry = chest.UnderCanopy && chest.BeforeTransitPoints.Length > 0;
@@ -638,11 +677,12 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 {
                     double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
                         atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
-                        fallbackAltitude: Math.Max(currentAlt, targetViewpointAlt),
+                        fallbackAltitude: Math.Max(currentAlt, chest.ViewpointAltitude),
                         bossZones: bossZones,
                         fromAlt: currentAlt,
-                        toAlt: targetViewpointAlt);
-                    double safeCruiseAlt = Math.Max(Math.Max(currentAlt, targetViewpointAlt), maxCeiling + _options.SafeObstacleClearanceMeters);
+                        toAlt: chest.ViewpointAltitude, baked: Baked(atlas, navMesh),
+                        terrainSampled: TerrainSampled, missingTerrain: MissingTerrain);
+                    double safeCruiseAlt = Math.Max(Math.Max(currentAlt, chest.ViewpointAltitude), maxCeiling + _options.SafeObstacleClearanceMeters);
 
                     double climbDelta = safeCruiseAlt - currentAlt;
                     double climbSec = ComputeAltitudeSeconds(climbDelta);
@@ -681,7 +721,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 {
                     double descendDelta = targetViewpointAlt - currentAlt;
                     descendSec = ComputeAltitudeSeconds(descendDelta);
-                    if (descendSec < 0) currentAlt = targetViewpointAlt;
+                    if (descendSec < 0) currentAlt = Math.Max(targetViewpointAlt, chest.ChestPosition.Z);
                 }
 
                 waypoints.Add(new Waypoint(
@@ -726,7 +766,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             Points: [.. waypoints],
             Flight: true).Checked(atlas);
 
-        return new PlannedChestSegment(segmentId, route, checkpoints);
+        return new PlannedChestSegment(segmentId, route, checkpoints, DepartureLaunchLiftMeters: clearLaunchLift);
     }
 
     private double ComputeAltitudeSeconds(double deltaMeters)

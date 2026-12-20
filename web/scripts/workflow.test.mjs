@@ -1,10 +1,21 @@
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, copy, flatten, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
+import { appendJobs, compile, copy, flatten, fromJob, insert, readWorkflow, row, valid, workflowFile } from '../src/workflowPlan.ts'
 
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
+
+test('daily chests preserve segment order, map and resume while old rows run the active map', () => {
+  const jobs = [['cave', 'map-b', false], ['seg-07', 'map-a', true], ['', '', true]].map(([routeId, category, resume]) =>
+    ({ plugin: 'daily-chests', routeId, category, resume, rounds: 1 }))
+  const rows = jobs.map(fromJob)
+  assert.equal(rows[0].map, 'map-b')
+  assert.equal(rows[2].map, undefined)
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(...rows), '')), []).plan
+  assert.deepEqual(compile(saved, [], '').jobs, jobs)
+  assert.deepEqual(compile(plan(row('dailyChests')), [], '').jobs, [jobs[2]])
+})
 
 test('home daily template imports and compiles without local routes', () => {
   const file = readFileSync(new URL('../../docs/workflows/home-daily.workflow.json', import.meta.url), 'utf8')

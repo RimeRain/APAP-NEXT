@@ -1,4 +1,7 @@
 import { FarmOptions } from './FarmOptions'
+import { useEffect, useState } from 'react'
+import { request } from './bridge'
+import type { DailyChestsPlan } from './model'
 import { GitBranch, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
@@ -105,6 +108,16 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
 export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
   const { home, patrol } = useWorkspace()
+  const [chests, setChests] = useState<DailyChestsPlan[]>([])
+  const mapsKey = JSON.stringify([...new Set(list.filter(r => r.kind === 'dailyChests' && r.route)
+    .map(r => r.map || home?.atlas.id || ''))])
+  useEffect(() => {
+    let live = true
+    const ids: string[] = JSON.parse(mapsKey)
+    if (ids.length) void Promise.all(ids.map(mapId => request('dailyChestsPlan', { mapId })))
+      .then(plans => { if (live) setChests(plans) }, () => { if (live) setChests([]) })
+    return () => { live = false }
+  }, [mapsKey])
   const count = list.filter(s => s.kind !== 'shutdown').length
   function move(from: number, to: number) {
     const next = list.slice()
@@ -112,6 +125,7 @@ export function WorkflowRows(props: Props) {
     set(next)
   }
   function summary(r: Row) {
+    const chestMap = r.map || home?.atlas.id
     const route = patrol.routes.find(s => s.id === r.route)
     const routes = patrol.checked.filter(s => !r.map || r.map === s.mapId)
     const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || mapName(r.map || home?.atlas.id)
@@ -120,6 +134,8 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
+        chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
       : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''

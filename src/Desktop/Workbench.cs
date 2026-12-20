@@ -212,10 +212,12 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview)
     {
-        SaveChestLedger();
+        lock (_chestLedger) SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
+        var chest = state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display &&
+            display.Id == state.RouteId ? display : null;
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
             ? _exploration : null;
         var live = state.Live;
@@ -233,9 +235,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
-            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
+            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName,
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
@@ -468,7 +470,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
             bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
             if (patrol && blocked.TryGetValue(job.RouteId, out var error)) throw error;
-            var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
+            var target = patrol ? byMap[routes[job.RouteId].MapId] :
+                dailyChests && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
             if (dailyChests && target.MapPath == null) throw new DataError("atlas.required");
             var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
@@ -484,9 +487,9 @@ internal sealed partial class Workbench : IAsyncDisposable
                 {
                     var now = DateTimeOffset.UtcNow;
                     var cycle = _chestLedger.ResolveCycleDate(now);
-                    if (job.Resume) LoadChestLedger(cycle);
-                    else _chestLedger.ClearCycle(cycle);
-                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!, calibration, now);
+                    var plan = PrepareChests(job, target, cycle);
+                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
+                        calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());

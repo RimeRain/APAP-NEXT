@@ -40,7 +40,11 @@ public sealed class GroundTravel
     private bool _nudged;
     private long _nextNudge;
 
-    public GroundTravel(GameSession game, AtlasInfo atlas, Route route)
+    private readonly double _mountedTeleportLift;
+    private readonly double _groundLaunchAdjustSeconds;
+
+    public GroundTravel(GameSession game, AtlasInfo atlas, Route route, double mountedTeleportLiftMeters = 3,
+        double groundLaunchAdjustSeconds = 0)
     {
         _game = game;
         _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
@@ -49,6 +53,9 @@ public sealed class GroundTravel
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
         _movement = new Movement(game.Settings, _planner, game.Calibration);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
+        _mountedTeleportLift = Math.Clamp(mountedTeleportLiftMeters, 0, 12);
+        _groundLaunchAdjustSeconds = double.IsFinite(groundLaunchAdjustSeconds)
+            ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0;
     }
 
     public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null)
@@ -207,17 +214,26 @@ public sealed class GroundTravel
             {
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
+                bool adjustGround = !_departureHandled && _launchedAt != 0 && _index == 0 &&
+                    Math.Abs(_groundLaunchAdjustSeconds) >= 0.05;
                 if (!_departureHandled && _launchedAt != 0) _game.Speed.Launch(_launchedAt);
                 _departureHandled = true;
-                if (compensate && (target.AltitudeMode == AltitudeMode.Smooth || target.AltitudeSeconds < 0))
+                if (adjustGround)
+                {
+                    _movement.Halt(run, true);
+                    _arrived = true;
+                    StartVertical(_groundLaunchAdjustSeconds, AltitudeMode.Stop, run, 0);
+                    return Arrival.Approaching;
+                }
+                if (compensate && _mountedTeleportLift > 0 && (target.AltitudeMode == AltitudeMode.Smooth || target.AltitudeSeconds < 0))
                 {
                     // Establish the ground-launch height at rest before starting a moving segment.
                     _movement.Halt(run, true);
                     _arrived = true;
-                    StartVertical(0, AltitudeMode.Stop, run, 3);
+                    StartVertical(0, AltitudeMode.Stop, run, _mountedTeleportLift);
                     return Arrival.Approaching;
                 }
-                return FinishFlight(target, run, compensate ? 3 : 0);
+                return FinishFlight(target, run, compensate ? _mountedTeleportLift : 0);
             }
             if (_launchedAt != 0)
                 return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");

@@ -1,0 +1,30 @@
+.daily-chests-workspace .patrol-maps { overflow-x: auto; }
+.daily-chests-workspace .patrol-maps button { flex: 1 0 auto; }
+.daily-chests-workspace .route-list { flex: 1; overflow-y: auto; }
+.daily-chests-workspace .route-card + .route-card { margin-top: 6px; }
+.daily-chests-workspace .route-state.done { background: #0eaa51; }
+.daily-chests-workspace .route-state.failed { background: #f53a48; border-color: #f53a48; }
+.daily-chests-workspace .route-preview { align-items: center; }
+.daily-chests-workspace .route-preview span:last-child { flex: none; color: var(--sub); }
+.daily-chests-workspace .job-buttons { gap: 6px; }
+.daily-chests-workspace .job-buttons .button { padding-inline: 8px; gap: 4px; white-space: nowrap; }
+.daily-chests-workspace .switch-field { gap: 5px; font-size: 12px; white-space: nowrap; }
+.daily-chests-workspace .dc-takeoff { background: none; border: 0; }
+.daily-chests-workspace .dc-takeoff span {
+  display: block; width: 8px; height: 8px; margin: 1px; transform: rotate(45deg);
+  background: #67d5ff; border: 1.5px solid #ffffff; border-radius: 1.5px;
+  box-shadow: 0 1px 3px rgba(10, 26, 40, .55);
+}
+.daily-chests-workspace .dc-takeoff.focus span { background: #ffffff; border-color: #2da8e0; }
+.daily-chests-workspace .dc-chest { background: none; border: 0; filter: drop-shadow(0 1px 2.5px rgba(10, 20, 32, .65)); }
+.daily-chests-workspace .dc-chest-box { fill: #f7c948; stroke: #ffffff; stroke-width: 1.5; }
+.daily-chests-workspace .dc-chest-band { stroke: #7a4b06; stroke-width: 1.6; }
+.daily-chests-workspace .dc-chest-lock { fill: #fff8db; stroke: #7a4b06; stroke-width: 1.2; }
+.daily-chests-workspace .dc-chest.done { opacity: .72; }
+.daily-chests-workspace .dc-chest.done .dc-chest-box { fill: #2ecc71; stroke: #ecfdf5; }
+.daily-chests-workspace .dc-chest.done .dc-chest-band { stroke: #0d5c32; }
+.daily-chests-workspace .dc-chest.done .dc-chest-lock { fill: #ecfdf5; stroke: #0d5c32; }
+.daily-chests-workspace .dc-chest.focus svg { transform: scale(1.16); }
+@media (max-width: 1120px) {
+  .daily-chests-workspace .job-buttons .button { padding-inline: 5px; font-size: 12px; }
+}

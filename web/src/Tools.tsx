@@ -14,16 +14,17 @@ import './tools.css'
 import RouteConverter from './RouteConverter'
 import OverlayTool from './OverlayTool'
 
-type Tool = typeof utilityKinds[number]
+type Tool = Exclude<typeof utilityKinds[number], 'dailyChests'>
+const toolUtilityKinds = utilityKinds.filter((k): k is Tool => k !== 'dailyChests')
 
-const toolKinds = ['convert', 'overlay', 'smelt', 'mill', ...utilityKinds.filter(k => k !== 'smelt' && k !== 'mill')] as const
+const toolKinds = ['convert', 'overlay', 'smelt', 'mill', ...toolUtilityKinds.filter(k => k !== 'smelt' && k !== 'mill')] as const
 type ToolKind = typeof toolKinds[number]
 const toolName = (kind: ToolKind) => t((kind === 'daily' || kind === 'mail' ? 'tools.' : 'task.') + kind)
 const orderKey = 'apap.tools.order'
 function loadOrder(): ToolKind[] {
   try {
     const ids = (localStorage.getItem(orderKey) ?? '').split(',')
-    if (ids.join() === ['overlay', 'convert', ...utilityKinds].join()) return [...toolKinds]
+    if (ids.join() === ['overlay', 'convert', ...toolUtilityKinds].join()) return [...toolKinds]
     const known = ids.filter((id): id is ToolKind => toolKinds.some(k => k === id))
     return [...new Set([...known, ...toolKinds])]
   } catch { return [...toolKinds] }

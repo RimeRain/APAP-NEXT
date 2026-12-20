@@ -151,7 +151,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         quantity: r.quantity, preferHighQuality: r.high }); break
       case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
-      case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', resume: r.resume }); break
+      case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', routeId: r.route, category: r.map ?? '', resume: r.resume }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan, ...(r.autoVisit && { autoVisit: true }) }); break
       case 'wait': break
       default: throw new Error('error.job')
@@ -185,9 +185,11 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
 }
 
 export function fromJob(job: Job): Row {
-  const kind = job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin
+  const kind = job.plugin === 'rewards' ? (job.category === 'mail' ? 'mail' : 'daily') :
+    job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin
   const item = row(kind)
   return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    ...(kind === 'dailyChests' && job.category && { map: job.category }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,

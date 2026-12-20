@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Apap.Core;
+using Apap.Games.AzurPromilia;
 
 namespace Apap.Plugins.DailyChests;
 
@@ -32,6 +33,31 @@ public sealed record DailyChestLedgerSnapshot(
     DateOnly CycleDate,
     DailyChestLedgerConfig Config,
     ChestLedgerEntry[] Entries);
+
+// Resolve against the full daily plan before applying the ledger. Outdoor IDs are ordinal.
+public static class DailyChestSelection
+{
+    public static bool Accepts(Job job) => !job.Loop;
+
+    public static PlannedChestSegment Find(IReadOnlyList<PlannedChestSegment> baseline, string id) =>
+        baseline.FirstOrDefault(s => s.SegmentId == id) ?? throw new DataError("dailyChests.invalidSpec");
+
+    public static string[] ChestIds(PlannedChestSegment segment) =>
+        [.. segment.CheckpointsByWaypointIndex.Values.Select(c => c.ChestId)];
+
+    public static IReadOnlyList<PlannedChestSegment> ForRun(ChestRoutePlanner planner, AtlasInfo atlas,
+        NavMeshPack? mesh, IReadOnlyList<PlannedChestSegment> baseline, string? segmentId, IReadOnlyCollection<string> completed)
+    {
+        if (string.IsNullOrWhiteSpace(segmentId))
+            return completed.Count == 0 ? baseline : planner.BuildSegments(atlas.Id, atlas, mesh, completed);
+
+        var segment = Find(baseline, segmentId);
+        var ids = ChestIds(segment);
+        if (ids.All(completed.Contains)) return [];
+        if (segment.TouchdownResetsByWaypointIndex == null || !ids.Any(completed.Contains)) return [segment];
+        return [Find(planner.BuildSegments(atlas.Id, atlas, mesh, completed), segmentId)];
+    }
+}
 
 public sealed class DailyChestLedger : IDailyChestLedger
 {
@@ -141,6 +167,32 @@ public sealed class DailyChestLedger : IDailyChestLedger
             return _byCycle.TryGetValue(cycleDate, out var map) && map.TryGetValue(chestId, out var entry)
                 ? entry
                 : null;
+        }
+    }
+
+    public int ClearChests(DateOnly cycleDate, IEnumerable<string> chestIds)
+    {
+        lock (_gate)
+        {
+            if (!_byCycle.TryGetValue(cycleDate, out var map)) return 0;
+            return chestIds.Count(map.Remove);
+        }
+    }
+
+    public string SegmentStatus(DateOnly cycleDate, PlannedChestSegment segment, string? latestRun)
+    {
+        lock (_gate)
+        {
+            _byCycle.TryGetValue(cycleDate, out var map);
+            bool done = segment.CheckpointsByWaypointIndex.Count > 0;
+            bool failed = latestRun is "task.partial" or "task.failed" or "task.stopped" or "task.unavailable";
+            foreach (var checkpoint in segment.CheckpointsByWaypointIndex.Values)
+            {
+                var entry = map?.GetValueOrDefault(checkpoint.ChestId);
+                done &= entry != null && IsCompletedStatus(entry.Status);
+                failed |= entry?.Status is ChestOutcomeStatus.Review or ChestOutcomeStatus.Cancelled;
+            }
+            return done ? "done" : failed ? "failed" : "pending";
         }
     }
 

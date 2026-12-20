@@ -90,6 +90,7 @@ internal sealed partial class Workbench
                 return file;
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
+            case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "batches":
                 await _journal.FlushAsync(cancel).ConfigureAwait(false);

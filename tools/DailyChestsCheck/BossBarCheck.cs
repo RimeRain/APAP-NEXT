@@ -19,6 +19,13 @@ internal static class BossBarCheck
         var paths = Directory.GetFiles(directory, "*.png").Order(StringComparer.OrdinalIgnoreCase).ToArray();
         if (paths.Length == 0) return 2;
         BossBarOptions.Default.Validate();
+        bool native = Test(paths, false);
+        bool scaled = Test(paths, true);
+        return native && scaled ? 0 : 1;
+    }
+
+    private static bool Test(string[] paths, bool scaled)
+    {
         int found = 0, positive = 0, falseHits = 0;
         var times = new List<double>();
         foreach (var path in paths)
@@ -28,7 +35,12 @@ internal static class BossBarCheck
             if (bgr.Empty())
             {
                 Console.Error.WriteLine($"Cannot decode {name}");
-                return 2;
+                return false;
+            }
+            if (scaled)
+            {
+                int width = (int)Math.Round(bgr.Width * 1080.0 / bgr.Height);
+                Cv2.Resize(bgr, bgr, new Size(width, 1080), 0, 0, InterpolationFlags.Area);
             }
             using var bgra = new Mat();
             Cv2.CvtColor(bgr, bgra, ColorConversionCodes.BGR2BGRA);
@@ -53,9 +65,9 @@ internal static class BossBarCheck
                 $"above={reading.AboveRedRatio:F4} hit={reading.Hit} ms={ms:F4}");
         }
         times.Sort();
-        Console.WriteLine($"total={paths.Length} detected={found + falseHits} positives={found}/{positive} " +
+        Console.WriteLine($"boss={(scaled ? "1080p" : "native")} total={paths.Length} detected={found + falseHits} positives={found}/{positive} " +
             $"falsePositives={falseHits}/{paths.Length - positive} medianMs={times[times.Count / 2]:F4} " +
             $"meanMs={times.Average():F4} maxMeanMs={times[^1]:F4} repeatsPerImage=32");
-        return found == Positives.Count && paths.Length - positive == 42 && falseHits == 0 && times[^1] < 1 ? 0 : 1;
+        return found == Positives.Count && paths.Length - positive >= 42 && falseHits == 0 && times[^1] < 1;
     }
 }

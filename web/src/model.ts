@@ -105,8 +105,14 @@ export type Job = {
   routeId: string
   rounds: number
   resume: boolean
-  category: 'daily' | 'mail'
+  category: string
 }
+export type DailyChestMarker = Point & { done: boolean }
+export type DailyChestSegment = {
+  id: string; title: string; mapId: string; chestCount: number; waypointCount: number
+  distanceMeters: number; isCave: boolean; status: 'pending' | 'done' | 'failed'; points: Point[]; chests: DailyChestMarker[]
+}
+export type DailyChestsPlan = { mapId: string; configured: boolean; cycleDate: string; segments: DailyChestSegment[] }
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type OverlayOptions = {
@@ -258,6 +264,7 @@ type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export interface Commands {
+  dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
   cycles: [void, Cycles]

@@ -9,6 +9,8 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    // Imported by the x64 inference runtime. Accept both app-local and system deployment.
+    private static readonly string[] RuntimeFiles = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
     private string? _chosenExe;
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
@@ -80,6 +82,16 @@ internal sealed partial class Workbench
             case "stop":
             case "resume":
             case "ping": return Snapshot(false);
+            case "readiness":
+                return new
+                {
+                    Runtime = RuntimeFiles.All(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
+                        File.Exists(Path.Combine(Environment.SystemDirectory, name))),
+                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId)
+                };
+            case "downloadRuntime":
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true })) return true;
             case "windows": return GameDevice.Windows();
             case "watchPreview": return true;
             case "screenshot": return SaveScreenshot();

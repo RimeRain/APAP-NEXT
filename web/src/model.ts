@@ -322,6 +322,8 @@ export interface Commands {
   lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
   resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
   forgetLine: [{ id: number }, boolean]
+  readiness: [void, { runtime: boolean; display?: boolean | null }]
+  downloadRuntime: [void, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]

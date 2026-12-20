@@ -35,5 +35,11 @@ internal static partial class Program
         var after = east with { Position = new(4, 0), CapturedMs = 500 };
         Check(track.Read(2, 2, after, SpatialFields.Motion).CourseDeg == null,
             "different capture cannot inherit a motion baseline");
+        Check(Altimetry.SignedSpeed(-3, VerticalDirection.Down) == -3 &&
+            Altimetry.SignedSpeed(3, VerticalDirection.Up) == 3, "signed vertical metres per second");
+        Check(Altimetry.SignedSpeed(3, VerticalDirection.Down) == null &&
+            Altimetry.SignedSpeed(double.PositiveInfinity, VerticalDirection.Up) == null &&
+            Altimetry.SignedSpeed(0, VerticalDirection.Up) == null &&
+            new Altimetry().VerticalSpeed(30, VerticalDirection.Up) == null, "reject unusable vertical rates");
     }
 }

@@ -3,9 +3,27 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia;
 
 public readonly record struct AltitudeReading(double? Z, double? VerticalSpeed);
+public enum VerticalDirection { Up, Down }
+
+/// <summary>Optional session-local callbacks. The frame is borrowed only during the call.</summary>
+public sealed record Altimetry(
+    Func<Frame, SpatialFix, double?>? MeasureStatic = null,
+    Func<Frame, SpatialFix, bool, AltitudeReading>? Update = null,
+    Func<int, VerticalDirection, double?>? MapSpeed = null,
+    Action? Release = null)
+{
+    public double? VerticalSpeed(int panelSpeed, VerticalDirection direction)
+    {
+        if (panelSpeed <= 0 || direction is not (VerticalDirection.Up or VerticalDirection.Down)) return null;
+        return SignedSpeed(MapSpeed?.Invoke(panelSpeed, direction), direction);
+    }
+
+    internal static double? SignedSpeed(double? speed, VerticalDirection direction) =>
+        speed is double v && double.IsFinite(v) && (direction == VerticalDirection.Up ? v > 0 : v < 0) ? v : null;
+}
 
 [Flags]
-public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Panel = 8 }
+public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Panel = 8, StaticZ = 16 }
 
 /// <summary>One writer per map and capture stream. Read never publishes trail points or starts OCR.</summary>
 public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
@@ -18,20 +36,35 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
 
     public SpatialFields Requested { get; set; }
 
-    /// <summary>Optional synchronous estimator. The first sample after a break has restart=true.
-    /// Return null components when uncalibrated; never substitute the terrain for the rider.</summary>
-    public Func<SpatialFix, bool, AltitudeReading>? Altimeter { get; set; }
+    public Altimetry? Altimeter { get; private set; }
+
+    public void Attach(Altimetry? module)
+    {
+        if (ReferenceEquals(module, Altimeter)) return;
+        var previous = Altimeter;
+        Altimeter = module;
+        Reset();
+        previous?.Release?.Invoke();
+    }
 
     public void Reset()
     {
         _last = null;
+        _computed = SpatialFields.None;
         _motion?.Reset();
         _restart = true;
     }
 
-    public SpatialFix Read(long capture, long sequence, SpatialFix measurement, SpatialFields fields)
+    public SpatialFix Read(Frame frame, SpatialFix measurement, SpatialFields fields)
     {
-        if (_capture != capture || _last != null && measurement.CapturedMs - _last.CapturedMs is < 0 or > 1000)
+        if (frame.CapturedMs != measurement.CapturedMs) throw new ArgumentException(nameof(measurement));
+        return Read(frame.CaptureId, frame.Sequence, measurement, fields, frame);
+    }
+
+    internal SpatialFix Read(long capture, long sequence, SpatialFix measurement, SpatialFields fields, Frame? frame = null)
+    {
+        if (_capture != capture || _last != null && (_last.MapId != measurement.MapId ||
+            measurement.CapturedMs - _last.CapturedMs is < 0 or > 1000))
             Reset();
         if (_sequence != sequence || _last == null)
         {
@@ -50,13 +83,21 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
         }
         if ((needed & SpatialFields.Terrain) != 0)
             _last = _last with { GroundZ = terrain?.Value?.Elevation(_last.Position) };
-        if ((needed & SpatialFields.Altitude) != 0 && Altimeter is { } estimate)
+        if ((needed & SpatialFields.StaticZ) != 0 && frame != null)
         {
-            var altitude = estimate(_last, _restart);
-            _last = _last with { Z = altitude.Z, VerticalSpeed = altitude.VerticalSpeed };
+            if ((_computed & SpatialFields.Altitude) != 0) throw new InvalidOperationException("Request static Z before dynamic altitude");
+            _last = _last with { Z = Finite(Altimeter?.MeasureStatic?.Invoke(frame, _last)) };
+            _restart = true;
+        }
+        if ((needed & SpatialFields.Altitude) != 0 && frame != null && Altimeter?.Update is { } estimate)
+        {
+            var altitude = estimate(frame, _last, _restart);
+            _last = _last with { Z = _last.Z ?? Finite(altitude.Z), VerticalSpeed = Finite(altitude.VerticalSpeed) };
             _restart = false;
         }
         _computed |= fields;
         return _last;
     }
+
+    private static double? Finite(double? value) => value is double v && double.IsFinite(v) ? v : null;
 }

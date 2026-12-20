@@ -412,11 +412,15 @@ public sealed partial class GameSession : IDisposable
     public void Dispose()
     {
         _watch?.Dispose();
-        try { Scanner?.Dispose(); }
+        try { Spatial.Attach(null); }
         finally
         {
-            _vision.Dispose();
-            Locator?.Dispose();
+            try { Scanner?.Dispose(); }
+            finally
+            {
+                _vision.Dispose();
+                Locator?.Dispose();
+            }
         }
     }
 }

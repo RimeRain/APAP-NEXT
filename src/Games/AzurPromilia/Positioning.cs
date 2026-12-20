@@ -322,7 +322,9 @@ public sealed class Positioning(GameSession game)
             {
                 var sample = new SpatialFix(game.TargetMap, frame.CapturedMs, Position, scene.HeadingDeg,
                     scene.CameraDeg, scene.Mounted, scene.Flying, PanelSpeed: panel?.Speed, PanelCapturedMs: panel?.At);
-                run.Measure(game.Spatial.Read(frame.CaptureId, frame.Sequence, sample, fields), fix!.Score);
+                var spatial = game.Spatial.Read(frame, sample, fields);
+                game.Spatial.Requested &= ~SpatialFields.StaticZ;
+                run.Measure(spatial, fix!.Score);
             }
             return LocationState.Measured;
         }

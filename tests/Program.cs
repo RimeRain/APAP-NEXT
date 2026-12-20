@@ -107,6 +107,7 @@ internal static partial class Program
         MotionChecks();
         TerrainChecks();
         OverlayPins();
+        UpdateReleases();
         CpuScheduling();
         InteractionMatching();
         ConvertRoutes();
@@ -382,6 +383,17 @@ internal static partial class Program
         Check(MillView.RecipesBySlot([(0, 0), (1, 5), (1, 5)])[5] == -1, "do not use an unread card's original position");
         Check(MillView.RecipesBySlot([(1, 5), (5, 5)]).All(id => id == -1), "reject duplicate names across cards");
         var order = new Apap.Plugins.Home.MillOrder([5, 1, 3, 0]);
+        var continuous = new Job("mill", Recipes: [5, 1], MillUntilEmpty: true);
+        Check(Apap.Plugins.Home.MillOrder.ValidMode(continuous) && !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Loop = true }) &&
+            !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Rounds = 2 }) && !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Recipes = null }),
+            "continuous milling requires one finite ordered job");
+        Check(!order.Drained(4, false), "empty slots alone cannot complete a mill order");
+        Check(Apap.Plugins.Home.MillOrder.CanRefresh(0, true) && !Apap.Plugins.Home.MillOrder.CanRefresh(0, false),
+            "refresh starts only on original quality");
+        Check(!Apap.Plugins.Home.MillOrder.CanRefresh(1, true) && Apap.Plugins.Home.MillOrder.CanRefresh(1, false),
+            "a stale frame after the first click must not trigger a second click");
+        Check(!Apap.Plugins.Home.MillOrder.CanRefresh(2, false) && Apap.Plugins.Home.MillOrder.CanRefresh(2, true),
+            "finish refresh only after original quality returns");
         for (int frame = 1; frame <= 5; frame++)
             Check(!order.ConfirmGray(frame, false) && order.Current == 5, "keep the same recipe beyond four slots");
         Check(!order.ConfirmGray(6, true) && !order.ConfirmGray(6, true) && !order.ConfirmGray(7, false)
@@ -391,6 +403,7 @@ internal static partial class Program
             Check(order.Current == id && !order.ConfirmGray(grayFrame++, true) && order.ConfirmGray(grayFrame++, true),
                 "advance only after persistent gray in selection order");
         Check(order.Current == null && !order.ConfirmGray(grayFrame, true), "do not return to depleted recipes");
+        Check(!order.Drained(3, false) && !order.Drained(4, true) && order.Drained(4, false), "collect the final batch before finishing");
         Check(MillView.ShouldWait("ap.mill", "ap.blocker", false), "wait through temporary mill obstruction");
         Check(!MillView.ShouldWait("ap.mill", null, false), "resume verification on clear mill frame");
         Check(!MillView.ShouldWait("ap.unknown", "ap.settlement", true), "process expected collection reward");

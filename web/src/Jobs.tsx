@@ -51,6 +51,10 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
       {data.rounds === 0 && data.round > 0 && <small>{t('task.roundInfo', { n: data.round, all: '∞' })}</small>}
     </div>
     {data.plugin === 'mill' && <small>{t('home.count', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
+    {data.plugin === 'mill' && data.millProgress && <small>
+      {data.millProgress.recipe != null && t('recipe.' + data.millProgress.recipe) + ' · '}
+      {t('home.millProgress', { n: data.millProgress.completed, all: data.millProgress.total, slots: data.millProgress.occupied })}
+    </small>}
     {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })} · {t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}

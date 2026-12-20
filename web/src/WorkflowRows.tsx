@@ -116,9 +116,13 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
           {has && (r.recipes.indexOf(n) + 1) + '. '}{t('recipe.' + n)}</label>
       })}</div>
       {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
+      <label><input type="checkbox" checked={!!r.millUntilEmpty} disabled={!!r.bindings?.rounds || !!r.binding && r.target === 'rounds'}
+        onChange={e => patch({ millUntilEmpty: e.target.checked, rounds: 1 })} />{t('home.millUntilEmpty')}</label>
+      {r.millUntilEmpty && <small className="wf-hint">{t('home.millUntilEmptyHint')}</small>}
+      {(r.bindings?.rounds || (r.binding && r.target === 'rounds')) && <small>{t('home.millBound')}</small>}
     </>}
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
-    {utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {!r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {compact ? <details>
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
@@ -162,6 +166,7 @@ export function WorkflowRows(props: Props) {
         t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
         t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
+        + (r.millUntilEmpty ? ' · ' + t('home.millUntilEmpty') : '')
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
       : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),

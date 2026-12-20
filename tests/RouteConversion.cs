@@ -56,5 +56,23 @@ internal static partial class Program
             {"name":"mount","actions_version":1,"waypoints":[{"x":8,"y":20,"actions":[{"kind":"mount"}]}]}
             """, "felis", Map).Single();
         Check(unsupported is { Error: "convert.action", Route: null }, "unhandled actions are not silently discarded");
+        const string missing = """
+            {"name":"cliff","actions_version":1,"waypoints":[{"x":0,"y":0},
+              {"x":60,"y":0,"actions":[{"kind":"descend","seconds":2,"mode":"smooth"}]},
+              {"x":120,"y":0,"actions":[{"kind":"ascend","seconds":14,"mode":"stop"}]}]}
+            """;
+        var map = Map("felis") with { Origins = [] };
+        var terrain = TerrainGrid.Create(map.Atlas, 2, 2, new byte[8]);
+        var inferred = RouteConversion.Read(missing, "felis", _ => map with { Terrain = terrain }).Single();
+        Check(inferred is { Issue: "route.flightOrigin", Choices.Length: 1, Route.Flight: true } &&
+            inferred.Notes.Contains("convert.inferred") && inferred.Route.Points[0].Teleport == null &&
+            inferred.Choices[0].Start.Teleport == map.Nodes[0] && inferred.Route.Points[2].AltitudeSeconds == 14,
+            "infer missing departure but never silently substitute a nearby pin");
+        Check(RouteConversion.Read(missing, "felis", Map).Single() is { Issue: "route.flightTerrain", Choices: null },
+            "missing terrain prevents a ready flight even before origin selection");
+        Check(RouteConversion.Read(missing, "felis", _ => map with { Terrain = terrain, Nodes = [new(100, 75)] })
+            .Single() is { Issue: null, Route.Flight: true, Choices: null }, "inferred flight passes real migration with an exact pin");
+        Check(RouteConversion.Read(missing.Replace("\"x\":60", "\"ground_arrival\":true,\"x\":60"), "felis", Map)
+            .Single() is { Route: null, Error: "route.flight" }, "ground arrivals contradict an inferred flight");
     }
 }

@@ -40,3 +40,9 @@
 @media (max-width: 740px) {
   .preferences .three, .preferences .stat-grid { grid-template-columns: 1fr; }
 }
+.update-notes {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 12rem;
+  overflow: auto;
+}

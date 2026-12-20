@@ -5,9 +5,12 @@ using Apap.Core;
 namespace Apap.Games.AzurPromilia;
 
 public sealed record ConvertedLine(string Name, string MapId, string Folder, bool Farm, string[] Notes,
-    Route? Route = null, Route? Approach = null, string? Error = null);
+    Route? Route = null, Route? Approach = null, string? Error = null,
+    string? Issue = null, OriginChoice[]? Choices = null);
 
-public sealed record ConversionMap(AtlasInfo Atlas, Waypoint[] Origins, WorldPoint[] Nodes);
+public sealed record OriginChoice(string Label, double Distance, Waypoint Start);
+public sealed record ConversionMap(AtlasInfo Atlas, Waypoint[] Origins, WorldPoint[] Nodes,
+    TerrainGrid? Terrain = null, string[]? Labels = null);
 
 // V92 uses centered pixels and north-positive Y. NEXT stores meters from the upper left.
 public static class RouteConversion
@@ -72,7 +75,11 @@ public static class RouteConversion
                 }
                 if (!maps.TryGetValue(mapId, out var map)) maps[mapId] = map = lookup(mapId);
                 var (route, approach) = Build(obj, name, points, farm, map, notes, cancel);
-                results.Add(new(name, mapId, folder, farm, [.. notes], route, approach));
+                var initial = approach ?? route;
+                string? issue = Inspect(initial, map);
+                var choices = issue is "route.flightOrigin" or "convert.startHere" && notes.Contains("convert.manual")
+                    ? Choices(initial, map, cancel) : null;
+                results.Add(new(name, mapId, folder, farm, [.. notes], route, approach, Issue: issue, Choices: choices));
             }
             catch (Exception ex) when (ex is DataError or JsonException or InvalidOperationException or FormatException
                 or OverflowException or ArgumentException or IOException or UnauthorizedAccessException)
@@ -80,6 +87,41 @@ public static class RouteConversion
                 results.Add(new(name, mapId, folder, farm, [.. notes], Error: ex is DataError e ? e.Key : "error.json"));
             }
         }
+    }
+
+    // Keep timed points until save: a different start changes the entire height profile.
+    private static string? Inspect(Route route, ConversionMap map)
+    {
+        if (!route.Flight) return route.Points[0].Teleport == null ? "convert.startHere" : null;
+        try
+        {
+            var spatial = FlightMigration.Upgrade(route, map.Atlas, map.Terrain);
+            return spatial.PreviewReason(() => (map.Atlas.Version, map.Terrain));
+        }
+        catch (DataError error) { return error.Key; }
+    }
+
+    private static OriginChoice[] Choices(Route route, ConversionMap map, CancellationToken cancel)
+    {
+        var first = route.Points[0];
+        var nearby = map.Nodes.Select((pin, i) => new OriginChoice(map.Labels?[i] ?? "", pin.DistanceTo(first.Position),
+            first with { X = pin.X, Y = pin.Y, Teleport = pin, Interaction = map.Labels?[i] ?? "" }))
+            .Where(c => c.Distance <= 250).OrderBy(c => c.Distance).Take(3);
+        List<OriginChoice> valid = [];
+        foreach (var choice in nearby)
+        {
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                var candidate = (route with { Points = [choice.Start, .. route.Points.Skip(1)] }).Checked(map.Atlas);
+                if (Inspect(candidate, map) != null) continue;
+                if (candidate.Fences is { Length: > 0 } && new GroundPlanner(map.Atlas, candidate)
+                    .Plan(candidate, cancel).Legs.Any(l => l.Gap)) continue;
+                valid.Add(choice);
+            }
+            catch (DataError) { /* A bad alternative must not invalidate the original. */ }
+        }
+        return [.. valid];
     }
 
     private static (Route Route, Route? Approach) Build(JsonObject obj, string name, JsonArray points, bool farm,
@@ -96,6 +138,15 @@ public static class RouteConversion
         bool groundStart = points.Count > 1 && points[1]?["ground_arrival"]?.GetValue<bool>() == true;
         bool flying = actions ? ArrayOf(first["actions"]).Any(a => Text(a?["kind"]) == "takeoff")
             : points.Count > 1 && !groundStart && Number(first["farm_seconds"]) == 0;
+        bool inferred = actions && !flying && points.Count > 1 && !groundStart && Number(first["farm_seconds"]) == 0 &&
+            !points.Any(p => ArrayOf(p?["actions"]).Any(a => Text(a?["kind"]) == "takeoff")) &&
+            points.TakeWhile(p => p?["ground_arrival"]?.GetValue<bool>() != true)
+                .Any(p => ArrayOf(p?["actions"]).Any(a => Text(a?["kind"]) is "ascend" or "descend"));
+        if (inferred)
+        {
+            flying = true;
+            notes.Add("convert.inferred");
+        }
         var fences = ArrayOf(profile?["hard_fences"]).Select(f => Line(f?["points"]) ?? throw new DataError("route.geometry")).ToArray();
         var legs = new List<Waypoint>();
         Route? approach = null;
@@ -113,7 +164,7 @@ public static class RouteConversion
                 if (legs.Count < 2) throw new DataError("convert.transition");
                 Split();
             }
-            bool takeoff = false;
+            bool takeoff = inferred && i == 0;
             foreach (var action in ArrayOf(p["actions"]))
             {
                 if (!actions || land) throw new DataError("convert.action");

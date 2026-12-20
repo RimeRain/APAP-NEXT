@@ -5,7 +5,7 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
 internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
-    string ocrEngine, PageGraph? graph) : IDisposable
+    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null) : IDisposable
 {
     private static readonly string[] HeaderExtras = ["activeRegion"];
     private static readonly string[] RegionEntryExtras = ["teleportButton", "changeWorld", "details"];
@@ -84,8 +84,26 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                     hits.ContainsKey("danger");
                 mapFastPath = mapHit && !otherPage;
             }
-            if (!mapFastPath)
+            if (millLabels != null && !popup && mini == null)
+            {
+                await RecognizeText("startAction", token).ConfigureAwait(false);
+                if (Shape("millInside") is { } stone) hits["millTitle"] = stone;
+                else await RecognizeText("facility", token).ConfigureAwait(false);
+                if (hits.ContainsKey("millTitle") && hits.ContainsKey("produce"))
+                {
+                    // Keep the warning/confirmation area live even on the local path.
+                    await RecognizeText("dialog", token, ["dialogButton", "all", "subscriptionArea", "receiptHeader", "receiptFooter", "details"]).ConfigureAwait(false);
+                    localMill = !rules.Overlays.Any(rule => rule.Matches(hits));
+                }
+            }
+            if (!mapFastPath && !localMill)
+            {
+                millLabels?.Clear();
                 await RecognizeText("all", token).ConfigureAwait(false);
+                // An empty full-frame read must not prevent a targeted retry of both mill anchors.
+                if (target == "ap.mill" && !popup && !hits.ContainsKey("millTitle") && !hits.ContainsKey("produce"))
+                    await RecognizeText("facility", token).ConfigureAwait(false);
+            }
         }
         else if (mini is not null)
         {

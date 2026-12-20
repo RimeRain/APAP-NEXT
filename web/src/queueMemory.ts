@@ -47,11 +47,16 @@ function parseJob(value: unknown): Job | undefined {
   }
   if (plugin === 'mill' && typeof recipe === 'number' && Number.isInteger(recipe) && recipe >= 0 && recipe < 7 &&
     typeof quantity === 'number' && Number.isInteger(quantity) && quantity >= 0 && quantity <= 99) {
-    const base: Job = { plugin, routeId: '', rounds, resume, category: 'daily', recipe, quantity }
+    const { millUntilEmpty } = value as Record<string, unknown>
+    if (millUntilEmpty !== undefined && typeof millUntilEmpty !== 'boolean') return
+    if (millUntilEmpty && (rounds !== 1 || loop || intervalSec || recipes == null)) return
+    const base: Job = { plugin, routeId: '', rounds, resume, category: 'daily', recipe, quantity,
+      ...(millUntilEmpty && { millUntilEmpty: true }) }
     if (recipes == null && !loop && !preferHighQuality && !intervalSec) return base
     if (!Array.isArray(recipes) || !recipes.length || recipes.length > 7 || new Set(recipes).size !== recipes.length ||
-        recipes.some(i => !Number.isInteger(i) || i < 0 || i > 6) || typeof preferHighQuality !== 'boolean' ||
-        typeof loop !== 'boolean' || (loop && rounds !== 1) || typeof intervalSec !== 'number' ||
+        recipes.some(i => !Number.isInteger(i) || i < 0 || i > 6) || typeof preferHighQuality !== 'boolean') return
+    if (loop === undefined && intervalSec === undefined) return { ...base, recipes, preferHighQuality }
+    if (typeof loop !== 'boolean' || (loop && rounds !== 1) || typeof intervalSec !== 'number' ||
         !Number.isInteger(intervalSec) || intervalSec < 0 || intervalSec > 86400) return
     return { ...base, recipes, preferHighQuality, loop, intervalSec }
   }

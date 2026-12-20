@@ -11,6 +11,13 @@ public sealed class GameVision : IDisposable
     private readonly string ocrEngine;
     private LineReader? model;
     private bool modelLoaded;
+    private readonly MillLabels millLabels = new();
+
+    internal bool MillReady(Frame frame)
+    {
+        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph);
+        return analysis.MillBasket() != null;
+    }
 
     public GameVision(string visualRoot, string locale, ReadText readText, string? modelRoot = null,
         PageGraph? graph = null, string ocrEngine = "windows")
@@ -34,10 +41,12 @@ public sealed class GameVision : IDisposable
     }
 
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
-        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false)
+        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false)
     {
         token.ThrowIfCancellationRequested();
-        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph);
+        bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
+        if (!local) millLabels.Clear();
+        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null);
         return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive).ConfigureAwait(false);
     }
 

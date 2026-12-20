@@ -119,6 +119,8 @@
 .convert-line:has(input:checked) { background: var(--wash); }
 .convert-line + .convert-line { margin-top: 3px; }
 .convert-line label { cursor: pointer; }
+.convert-origin { display: flex; align-items: center; gap: 8px; margin: 8px 0 0 25px; font-size: 12px; }
+.convert-origin select { flex: 1; min-width: 0; }
 .convert-line svg, .convert-line summary { color: var(--green-text); }
 .convert-line small { display: block; margin-top: 4px; line-height: 1.5; }
 .convert-line details { margin-top: 5px; font-size: 12px; }

@@ -7,7 +7,12 @@ import { mapName, message, t } from './text'
 import { Dialog, useAction } from './ui'
 import { useWorkspace } from './workspace'
 
-type Line = ConvertedLine & { file: string; checked: boolean; saved?: Route; failure?: string }
+type Line = ConvertedLine & { file: string; checked: boolean; saved?: Route; failure?: string; choice?: number }
+
+function issue(line: Line) {
+  if (line.notes.includes('convert.noStations')) return 'convert.noStations'
+  return line.choice === undefined ? line.issue : undefined
+}
 
 export default function RouteConverter({ locked }: { locked: boolean }) {
   const { home, refreshRoutes, focusRoute, selectMap, go, setSelected, disabledPlugins, edit } = useWorkspace()
@@ -23,6 +28,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
   const visible = lines.filter(l => (!kind || (l.farm ? 'farm' : 'patrol') === kind) && (!mapId || l.mapId === mapId)
     && [l.file, l.name, l.folder, l.saved?.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   const available = visible.filter(l => !!l.route && !l.saved)
+  const ready = available.filter(l => !issue(l))
   const checked = lines.filter(l => l.checked)
   const failed = lines.filter(l => l.failure || l.error).length
   const saved = lines.filter(l => l.saved).length
@@ -45,7 +51,10 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
             if (line.approach) {
               const name = t('convert.approach', { name: line.name.slice(0, 88) })
               next.push({ ...common, name, farm: false, route: { ...line.approach, name },
-                notes: line.notes.filter(k => ['convert.manual', 'convert.landing', 'convert.fallback', 'convert.sprint', 'convert.name'].includes(k)) })
+                notes: line.notes.filter(k => ['convert.manual', 'convert.landing', 'convert.fallback', 'convert.sprint', 'convert.name', 'convert.inferred'].includes(k)) })
+              common.issue = 'convert.startHere'
+              common.choices = undefined
+              common.notes = line.notes.filter(k => k !== 'convert.inferred' && k !== 'convert.manual')
             }
             next.push(common)
           }
@@ -60,13 +69,16 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
       update(next)
     })
   }
-  function save() {
+  function save(items: Line[]) {
+    const selected = new Set(items)
     void run(async () => {
       const result: Line[] = []
       for (const line of lines) {
-        if (!line.checked || !line.route || line.saved) { result.push(line); continue }
+        if (!selected.has(line) || !line.route || line.saved) { result.push(line); continue }
         try {
-          const copy = await request('saveRoute', { route: line.route, asCopy: true })
+          const start = line.choice === undefined ? undefined : line.choices?.[line.choice]?.start
+          const route = start ? { ...line.route, points: [start, ...line.route.points.slice(1)] } : line.route
+          const copy = await request('saveRoute', { route, asCopy: true })
           result.push({ ...line, saved: copy, checked: false, failure: undefined })
         } catch (err) {
           result.push({ ...line, failure: message(err) })
@@ -108,7 +120,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
           total: lines.length, count: done ? saved : checked.length, failed,
         })}</span>
         <button className="button" disabled={busy} onClick={() => update([])}>{t('common.close')}</button>
-        <button className="button primary" disabled={busy || locked || !checked.length} onClick={save}>
+        <button className="button primary" disabled={busy || locked || !checked.length} onClick={() => save(checked)}>
           {t(busy ? 'common.loading' : 'convert.save', { n: checked.length })}</button>
       </>}>
         <p>{t('convert.help')}</p>
@@ -128,6 +140,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
           <label className="check"><input type="checkbox" disabled={busy || !available.length}
             checked={!!available.length && available.every(l => l.checked)}
             onChange={e => check(available, e.target.checked)} />{t('convert.select', { n: available.length })}</label>
+          <button className="link" disabled={busy || locked || !ready.length} onClick={() => save(ready)}>{t('convert.batch', { n: ready.length })}</button>
           <button className="link" disabled={busy || !checked.length} onClick={() => check(checked, false)}>{t('convert.clear')}</button>
         </div>
         <div className="convert-list">
@@ -135,7 +148,9 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
           {visible.map((line, i) => {
             const { route, saved: copy, error, failure } = line
             const stations = route?.points.filter(p => p.station).length ?? 0
-            const manual = route && !route.points[0]?.teleport
+            const reason = issue(line)
+            const notes = line.notes.filter(k => !['convert.landing', 'convert.inferred', 'convert.noStations'].includes(k)
+              && !(k === 'convert.manual' && line.choice !== undefined))
             const landing = line.notes.includes('convert.landing')
             return <div className="convert-line" key={[line.file, line.mapId, line.folder, line.name, i].join()}>
               <div className="h-stack">
@@ -148,16 +163,29 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
                       !!stations && t('convert.stations', { n: stations, walls: route?.fences.length ?? 0 })].filter(Boolean).join(' · ')}</small>
                   </span>
                 </label>
+                <span className={reason || !route ? 'warn-ink' : 'tag'}>{t(!route ? 'convert.unsupported' : reason ? 'convert.repair' : 'convert.ready')}</span>
                 {route && <span className="tag">{t(line.farm ? 'task.farm' : 'task.patrol')}</span>}
                 {copy && <button className="link h-stack" disabled={busy || locked}
                   onClick={() => open(copy, line.farm)}>{t('convert.open')}<ChevronRight size={14}/></button>}
               </div>
               {(error || failure) && <small className="warn-ink">{failure ?? t(error!)}</small>}
               {landing && <small className="warn-ink">{t('convert.landing')}</small>}
-              {manual && (!landing || route.flight) && <small className="warn-ink">{t(route.flight ? 'route.flightOrigin' : 'convert.startHere')}</small>}
-              {line.notes.some(k => k !== 'convert.landing') && <details>
+              {route && line.notes.includes('convert.inferred') && <small>{t('convert.inferred')}</small>}
+              {reason && <small className="warn-ink">{t(reason)}</small>}
+              {!!line.choices?.length && <label className="convert-origin">{t('convert.origin')}
+                <select disabled={busy || !!copy} value={line.choice ?? ''} onChange={e => {
+                  const choice = e.target.value === '' ? undefined : Number(e.target.value)
+                  update(prev => prev.map(l => l === line ? { ...l, choice, failure: undefined } : l))
+                }}>
+                  <option value="">{t('convert.original')}</option>
+                  {line.choices.map((c, j) => <option key={j} value={j}>{t('convert.candidate', {
+                    name: c.label, distance: c.distance.toFixed(1), x: c.start.x.toFixed(1), y: c.start.y.toFixed(1),
+                  })}</option>)}
+                </select>
+              </label>}
+              {!!notes.length && <details>
                 <summary>{t('convert.notes')}</summary>
-                {line.notes.filter(k => k !== 'convert.landing').map(k => <small key={k}>{t(k)}</small>)}
+                {notes.map(k => <small key={k}>{t(k)}</small>)}
               </details>}
             </div>
           })}

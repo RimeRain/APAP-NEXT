@@ -15,6 +15,8 @@ internal sealed partial class Workbench
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
     private volatile AtlasProgress? _mapProgress;
+    private readonly AppUpdate _update = new();
+    private bool _updating;
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
     {
@@ -69,6 +71,17 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "checkUpdate":
+                await _update.CheckAsync(Build, cancel);
+                return _update.Status();
+            case "downloadUpdate":
+                await _update.DownloadAsync(_root, cancel);
+                return _update.Status();
+            case "cancelUpdate": _update.Cancel(); return true;
+            case "updateStatus": return _update.Status();
+            case "openReleases":
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    AppUpdate.Repository + "/releases") { UseShellExecute = true })) return true;
             case "wikiSpecies": return SpeciesNames();
             case "updateWiki":
                 await UpdateWiki(cancel).ConfigureAwait(false);
@@ -185,17 +198,23 @@ internal sealed partial class Workbench
             string Ver() => ReadString(body, "version");
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
+            if (_updating) throw new DataError("update.busy");
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
             switch (command)
             {
+                case "applyUpdate":
+                    if (_engine.Active) throw new DataError("settings.running");
+                    _update.Install((zip, release) => UpdateInstaller.Launch(zip, release, _root, Program.Text("update.failed"), cancel));
+                    _updating = true;
+                    return true;
                 case "init":
                     return new
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, DataRoot = _root,
+                        Version = VersionText, DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":

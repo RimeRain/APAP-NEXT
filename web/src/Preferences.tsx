@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AppWindow, Check, FolderOpen, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
+import { UpdatePanel } from './UpdatePanel'
 import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
@@ -341,6 +342,7 @@ function General({ settings, update }: SectionProps) {
   const { home } = useWorkspace()
   const { run, busy } = useAction()
   return <>
+    <UpdatePanel />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">

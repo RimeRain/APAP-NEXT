@@ -6,6 +6,20 @@ import { appendJobs, compile, copy, flatten, fromJob, insert, readWorkflow, row,
 const plan = (...rows) => ({ name: 'test', id: 'plan', rows })
 const check = (...rows) => valid({ plans: [plan(...rows)], selected: 'plan' })
 
+test('continuous mill survives workflow exchange as a finite step before hatch', () => {
+  const mill = { ...row('mill'), recipes: [4, 0], millUntilEmpty: true, rounds: 1 }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(mill, row('hatch')), '')), []).plan
+  const { jobs } = compile(saved, [], '')
+  assert.equal(jobs[0].millUntilEmpty, true)
+  assert.equal(jobs[0].rounds, 1)
+  assert.ok(!jobs[0].loop)
+  assert.deepEqual(fromJob(jobs[0]).recipes, [4, 0])
+  assert.equal(fromJob(jobs[0]).millUntilEmpty, true)
+  assert.equal(jobs[1].plugin, 'hatch')
+  assert.ok(!check({ ...mill, rounds: 2 }) && !check({ ...mill, millUntilEmpty: 'true' }))
+  assert.ok(!compile(plan(row('mill')), [], '').jobs[0].millUntilEmpty)
+})
+
 test('daily chests preserve segment order, map and resume while old rows run the active map', () => {
   const jobs = [['cave', 'map-b', false], ['seg-07', 'map-a', true], ['', '', true]].map(([routeId, category, resume]) =>
     ({ plugin: 'daily-chests', routeId, category, resume, rounds: 1 }))

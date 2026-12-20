@@ -125,6 +125,30 @@ public sealed class FlightSpeed
         return up ? rate : -rate;
     }
 
+    private long NextBoundary(long at) => _stacking && _launch is { } start && Stage(at) < 3
+        ? start + (Stage(at) + 1) * 10000 : long.MaxValue;
+
+    // Anchor the startup offset to the action, even when observations split it into many intervals.
+    public double VerticalDelta(long startMs, long fromMs, long toMs, VerticalDirection direction, AltitudeMode mode)
+    {
+        bool up = direction == VerticalDirection.Up;
+        var (rate, dead) = Parameters(mode, up);
+        lock (_gate) return (up ? 1 : -1) * Distance(startMs, fromMs, toMs, rate, dead);
+    }
+
+    private double Distance(long startMs, long fromMs, long toMs, double rate, double dead)
+    {
+        long t = Math.Max(fromMs, startMs + (long)Math.Round(dead * 1000));
+        double meters = 0;
+        while (t < toMs)
+        {
+            long end = Math.Min(toMs, NextBoundary(t));
+            meters += RateAt(rate, Speed(t) * _food) * ((end - t) / 1000d);
+            t = end;
+        }
+        return meters;
+    }
+
     public double Duration(double seconds, AltitudeMode mode, long at, double extraMeters = 0)
     {
         lock (_gate)
@@ -141,8 +165,9 @@ public sealed class FlightSpeed
                 long t = at + (long)Math.Round(elapsed * 1000);
                 double velocity = RateAt(rate, Speed(t) * _food);
                 double segment = remaining / velocity;
-                if (!_stacking || _launch is not { } start || Stage(t) >= 3) { elapsed += segment; break; }
-                double until = (start + (Stage(t) + 1) * 10000 - t) / 1000d;
+                long boundary = NextBoundary(t);
+                if (boundary == long.MaxValue) { elapsed += segment; break; }
+                double until = (boundary - t) / 1000d;
                 if (segment <= until) { elapsed += segment; break; }
                 elapsed += until;
                 remaining -= velocity * until;

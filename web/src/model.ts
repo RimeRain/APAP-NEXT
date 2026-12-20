@@ -6,6 +6,7 @@ export type SpatialFix = Readonly<{
   horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
   panelSpeed?: number | null; panelCapturedMs?: number | null
   groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
+  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | null
 }>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
@@ -14,6 +15,7 @@ export type VerticalTarget = { tolerance: number } & (
 )
 export type Waypoint = Point & {
   dwellSeconds?: number | null
+  calibrateGround?: boolean
   vertical?: VerticalTarget | null
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
@@ -107,6 +109,8 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  observeAltitude?: boolean
+  takeoffRise?: number | null
   switchParty: boolean
   switchSeconds: number
   partyKeys: string

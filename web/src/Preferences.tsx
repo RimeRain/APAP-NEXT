@@ -222,6 +222,7 @@ const limits = {
   switchSeconds: { min: 1.8, max: 12, step: 0.1 },
 }
 const scales = Object.keys(limits) as (keyof typeof limits)[]
+const riseLimits = { min: 0, max: 100 }
 
 function partyIssue(settings: Settings) {
   if (!settings.switchParty) return ''
@@ -236,6 +237,13 @@ function PatrolOptions({ settings, update }: SectionProps) {
   const issue = partyIssue(settings)
   return <section className="panel panel-section stack">
     <Caption>{t('settings.patrol')}</Caption>
+    <Switch label={t('settings.observeAltitude')} checked={settings.observeAltitude ?? false}
+      onChange={observeAltitude => update({ observeAltitude })} />
+    {settings.observeAltitude && <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
+      <input type="number" step="any" {...riseLimits} value={settings.takeoffRise ?? ''}
+        aria-invalid={settings.takeoffRise != null && !validNumber(settings.takeoffRise, riseLimits)}
+        onChange={({ target }) => update({ takeoffRise: target.value === '' ? null : target.valueAsNumber })} />
+    </Field>}
     <div className="two">
       <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
         <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
@@ -378,7 +386,8 @@ export default function Preferences() {
       notify(t('common.saved'))
     })
   }
-  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
+  const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key]))
+    || (draft.observeAltitude && draft.takeoffRise != null && !validNumber(draft.takeoffRise, riseLimits)))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">

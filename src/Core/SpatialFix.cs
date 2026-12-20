@@ -6,7 +6,7 @@ public sealed record SpatialFix(string MapId, long CapturedMs, WorldPoint Positi
     double? HeadingDeg, double? CameraDeg, bool Mounted, bool Flying,
     double? HorizontalSpeed = null, double? CourseDeg = null, bool? IsMoving = null,
     int? PanelSpeed = null, long? PanelCapturedMs = null, double? GroundZ = null,
-    double? Z = null, double? VerticalSpeed = null)
+    double? Z = null, double? VerticalSpeed = null, double? DeltaZ = null, string? AltitudeMode = null)
 {
     public double? HeightAboveGround => Z - GroundZ;
 }

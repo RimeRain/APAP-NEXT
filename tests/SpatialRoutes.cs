@@ -16,6 +16,13 @@ internal static partial class Program
         Route RoundTrip(Route r) => JsonSerializer.Deserialize<Route>(
             JsonSerializer.Serialize(r, JsonFile.Options), JsonFile.Options)!.Checked(atlas);
         var saved = RoundTrip(route);
+        var calibration = absolute with { CalibrateGround = true };
+        foreach (var purpose in new[] { RoutePurpose.Patrol, RoutePurpose.FarmShiny })
+        {
+            var marked = RoundTrip(route with { Purpose = purpose, Points = [origin, calibration, relative] });
+            Check(marked.PreviewOnly && marked.Points[1].CalibrateGround && marked.Points[1].Vertical == absolute.Vertical &&
+                marked.Points[2] == saved.Points[2], "touchdown preserves arrival height and the following air leg");
+        }
         var configured = RoundTrip(route with { Defaults = new(30, 5, 4),
             Points = [origin, absolute with { DwellSeconds = 2.5 }] });
         Check(configured.Defaults == new FlightDefaults(30, 5, 4) && configured.Points[1].DwellSeconds == 2.5 &&
@@ -34,6 +41,20 @@ internal static partial class Program
         Check(target.Absolute(null) == null && target.Absolute(-5) == 5 && target.Tolerance == 3,
             "relative target requires terrain, preserving tolerance");
         var legacy = RoundTrip(route with { SpatialVersion = null, Points = [origin, air with { AltitudeSeconds = -2, Altitude = 100 }] });
+        Check(!JsonSerializer.Serialize(legacy, JsonFile.Options).Contains("calibrateGround") &&
+            JsonSerializer.Serialize(calibration, JsonFile.Options).Contains("\"calibrateGround\""),
+            "only marked stops add the calibration key");
+        foreach (var invalid in new[] {
+            legacy with { Points = [origin, air with { CalibrateGround = true }] },
+            route with { Points = [calibration, relative] },
+            route with { Points = [origin, calibration with { Travel = Travel.Ground }] },
+            route with { Points = [origin, calibration with { Kind = WaypointKind.Pass }] } })
+        {
+            bool rejected = false;
+            try { invalid.Checked(atlas, editing: true); }
+            catch (DataError e) when (e.Key == "route.calibrateGround") { rejected = true; }
+            Check(rejected, "even drafts restrict calibration to non-origin XYZ air stops");
+        }
         Check(!legacy.PreviewOnly && legacy.Points[1] is { AltitudeSeconds: -2, Altitude: 100, Vertical: null },
             "legacy time and recorded height retain independent meanings");
         foreach (var invalid in new Route[] {
@@ -42,6 +63,7 @@ internal static partial class Program
             route with { Points = [origin, relative with { DwellSeconds = 601 }] },
             route with { SpatialVersion = 2 }, route with { SpatialVersion = null },
             route with { Points = [origin] }, route with { Points = [origin, air] },
+            route with { Points = [origin, calibration with { Vertical = null }] },
             route with { Points = [origin, absolute with { AltitudeSeconds = 1 }] },
             route with { Points = [origin, relative with { Altitude = 20 }] },
             route with { Points = [origin, air with { Vertical = new(1, 10, 20) }] },

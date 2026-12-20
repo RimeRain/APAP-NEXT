@@ -37,7 +37,16 @@ export function flightDraft(route: Route, purpose: RoutePurpose): Route {
   return { ...route, purpose, defaults: { ...flightDefaults }, spatialVersion: 1, flight: true, loop: false, previewOnly: true }
 }
 
+export function airStop(point: Waypoint, index: number) {
+  return index > 0 && point.travel === 'air' && point.kind === 'stop'
+}
+
+export function changePointKind(kind: Waypoint['kind']): Partial<Waypoint> {
+  return { kind, station: null, dwellSeconds: undefined, calibrateGround: undefined }
+}
+
 export function validVertical(point: Waypoint, index: number) {
+  if (point.calibrateGround && !airStop(point, index)) return false
   const target = point.vertical
   if (!target) return index === 0
   const { z, aboveGround, tolerance } = target

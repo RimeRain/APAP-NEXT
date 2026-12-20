@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/SpatialTrack.cs" Link="Spatial/SpatialTrack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/TerrainGrid.cs" Link="Spatial/TerrainGrid.cs"/>

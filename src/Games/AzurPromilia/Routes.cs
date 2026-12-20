@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
@@ -71,14 +72,16 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
 /// Height is an estimate of the floor for layered ground routes. Altitude is different: the world
 /// height a point was recorded at, kept only for tasks that climb and descend by the difference
 /// between points. The editor does not estimate it and the patrol ignores it.
+/// At a calibration stop, Vertical is the arrival target before touchdown. The next leg starts with takeoff.
 /// </summary>
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
     AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
-    double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null, double? DwellSeconds = null)
+    double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null, double? DwellSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CalibrateGround = false)
 {
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public WorldPoint Position => new(X, Y);
 }
 
@@ -183,6 +186,9 @@ public sealed record Route(
             if (point.DwellSeconds is { } dwell && (SpatialVersion == null || Purpose != RoutePurpose.Patrol ||
                 point.Kind != WaypointKind.Stop || i == 0 || !(dwell is >= 0 and <= 600)))
                 throw new DataError("route.dwell");
+            if (point.CalibrateGround && (SpatialVersion == null || i == 0 ||
+                point.Kind != WaypointKind.Stop || point.Travel != Travel.Air))
+                throw new DataError("route.calibrateGround");
             if (SpatialVersion == null ? point.Vertical != null :
                 point.Altitude != null || point.AltitudeSeconds != 0 || point.AltitudeMode != AltitudeMode.Stop ||
                 point.Height != null || point.Vertical is { Valid: false } ||

@@ -410,6 +410,7 @@ internal static partial class Program
         NavMesh();
         DiscoveryGroups();
         FlightSpeeds();
+        FlightHeights();
         BossStart();
         KiboAssociations(new());
         PartyRotation();

@@ -15,7 +15,7 @@ import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon 
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
-import { flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
+import { airStop, changePointKind, flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -279,7 +279,7 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
     </div>
     <div className="point-travel">
       <Field label={t('editor.kind')}>
-        <select value={wp.kind} onChange={e => patch({ station: null, kind: e.target.value as PointKind, dwellSeconds: undefined })}>
+        <select value={wp.kind} onChange={e => patch(changePointKind(e.target.value as PointKind))}>
           {(ed.route?.flight ? ed.index === 0 ? ['takeoff'] : ['stop', 'pass'] : ['stop', 'pass', 'interact', 'takeoff', 'land']).map(kind =>
             <option key={kind} value={kind}>{t(xyz && !shiny && kind === 'stop' ? 'editor.pausePoint' : shiny && kind === 'stop' ? 'editor.combat' : 'kind.' + kind)}</option>)}
         </select>
@@ -294,7 +294,7 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
       </Field>
       <Field label={t('editor.layer')}><Numeric value={wp.layer} {...waypointLimits.layer}
         onChange={layer => patch({ layer }, 'layer')}/></Field></>}
-      {xyz && !shiny && wp.kind === 'stop' && <Field label={t('editor.dwell')}><Numeric value={wp.dwellSeconds ?? 0} min={0} max={600}
+      {xyz && !shiny && airStop(wp, ed.index) && <Field label={t('editor.dwell')}><Numeric value={wp.dwellSeconds ?? 0} min={0} max={600}
         onChange={dwellSeconds => patch({ dwellSeconds }, 'dwell')}/></Field>}
     </div>
     {wp.kind === 'interact' && <Field label={t('editor.interaction')} help={t('editor.interactionHint')}>
@@ -308,6 +308,11 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
     {xyz ? (ed.index > 0 || wp.vertical) && <VerticalFields ed={ed} wp={wp}/>
       : ed.route?.flight ? !shiny && <FlightFields ed={ed} wp={wp}/>
       : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
+    {xyz && airStop(wp, ed.index) && <>
+      <Switch label={t('editor.calibrateGround')} checked={!!wp.calibrateGround}
+        onChange={enabled => patch({ calibrateGround: enabled || undefined })}/>
+      {wp.calibrateGround && <small>{t('editor.calibrateGroundHint')}</small>}
+    </>}
     {canCamp && <StationFields ed={ed} wp={wp}/>}
     {(!xyz || !ed.index) && <div className="point-transfer">
       <span className="line fill copy" title={wp.teleport ? pointLabel(wp.teleport, relief) : t('editor.tpHint')}>
@@ -379,7 +384,7 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
             {wp.teleport && <Signpost size={14} className="waypoint-tp" aria-label={t('map.teleport')}/>}
             {!valid && <AlertCircle size={15} className="danger" aria-label={t('editor.invalidPoint', { n: i + 1 })}/>}
             <span className={'waypoint-mode ' + wp.travel}>
-              {wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
+              {wp.calibrateGround ? t('editor.calibrateGround') : wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
                 : wp.interaction && (wp.kind === 'takeoff' || wp.kind === 'land' || wp.kind === 'interact')
                   ? t('kind.' + wp.kind) : t('travel.' + wp.travel)}
             </span>

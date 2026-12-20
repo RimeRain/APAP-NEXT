@@ -2,7 +2,7 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
-public readonly record struct AltitudeReading(double? Z, double? VerticalSpeed);
+public readonly record struct AltitudeReading(double? Z, double? VerticalSpeed, double? DeltaZ = null, string? Mode = null);
 public enum VerticalDirection { Up, Down }
 
 /// <summary>Optional session-local callbacks. The frame is borrowed only during the call.</summary>
@@ -120,7 +120,8 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
         if ((needed & SpatialFields.Altitude) != 0 && frame != null && Altimeter?.Update is { } estimate)
         {
             var altitude = estimate(frame, _last, _restart);
-            _last = _last with { Z = _last.Z ?? Finite(altitude.Z), VerticalSpeed = Finite(altitude.VerticalSpeed) };
+            _last = _last with { Z = _last.Z ?? Finite(altitude.Z), VerticalSpeed = Finite(altitude.VerticalSpeed),
+                DeltaZ = Finite(altitude.DeltaZ), AltitudeMode = altitude.Mode };
             _restart = false;
         }
         _computed |= fields;

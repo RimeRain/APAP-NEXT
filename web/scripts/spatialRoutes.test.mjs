@@ -1,6 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+
+test('XYZ touchdown requires an air stop and keeps its arrival target across kind changes', () => {
+  const draft = flightDraft({ points: [] }, 'patrol')
+  const stop = newWaypoint(draft, { x: 1, y: 2 }, 1, 0, 'stop')
+  assert.equal(stop.calibrateGround, undefined)
+  const marked = { ...stop, calibrateGround: true, dwellSeconds: 3 }
+  assert.ok(validVertical(marked, 1))
+  assert.ok(!validVertical(marked, 0))
+  assert.ok(!validVertical({ ...marked, travel: 'ground' }, 1))
+  assert.ok(!validVertical({ ...marked, kind: 'pass' }, 1))
+  assert.ok(!validVertical({ ...marked, vertical: null }, 1))
+  const pass = { ...marked, ...changePointKind('pass') }
+  assert.ok(validVertical(pass, 1))
+  assert.equal(pass.calibrateGround, undefined)
+  assert.equal(pass.dwellSeconds, undefined)
+  assert.deepEqual(pass.vertical, stop.vertical)
+})
 
 test('a draft can only be saved on its own atlas even when coordinates fit both maps', () => {
   const route = { mapId: 'b', name: 'import', points: [{ x: 10, y: 10 }] }

@@ -34,6 +34,18 @@ internal static partial class Program
             speed.Effective(30000) == 1035 && speed.Effective(600000) == 1035, "continuous flight retains capped speed");
         double cross = speed.Duration(4.5, AltitudeMode.Smooth, 28000);
         Check(Math.Abs(cross - (2 + (4.22 - 1.72 * 1.1) / 1.15)) < .001, "one hold spans a layer boundary");
+        foreach (var mode in new[] { AltitudeMode.Stop, AltitudeMode.Smooth })
+        foreach (var direction in new[] { VerticalDirection.Up, VerticalDirection.Down })
+        {
+            double Delta(long from, long to) => speed.VerticalDelta(9000, from, to, direction, mode);
+            double meters = Delta(9000, 31000);
+            double sign = direction == VerticalDirection.Up ? 1 : -1;
+            Check(Delta(9000, 9020) == 0 && Math.Abs(meters - Delta(9020, 9700) -
+                Delta(9700, 20000) - Delta(20000, 31000)) < 1e-9, "split holds charge startup only once");
+            Check(Math.Sign(meters) == sign, "signed net displacement across three stages");
+        }
+        Check(Math.Abs(speed.VerticalDelta(28000, 28000, 32000, VerticalDirection.Up, AltitudeMode.Smooth)
+            - 6.21 * (1.72 * 1.1 + 2 * 1.15)) < 1e-9, "integrate both sides of the last speed change");
         speed.Observe(32000, 1035, now);
         speed.Observe(35000, 1035, now);
         var resumed = new FlightSpeed(speed.Estimate);
@@ -42,6 +54,9 @@ internal static partial class Program
             "hovering launch compensates three metres at effective speed");
         Check(Math.Abs(resumed.Duration(-2, AltitudeMode.Stop, 1) + .03 + 1.97 / 1.15) < .001,
             "descent keeps its own dead time");
+        for (int i = 0; i < 3; i++) resumed.Food(1.2);
+        double fed = resumed.VerticalDelta(1000, 1000, 2030, VerticalDirection.Down, AltitudeMode.Stop);
+        Check(Math.Abs(fed + 10.35 * 1.2) < 1e-9, "confirmed food multiplier applies to displacement");
         foreach (int panel in new[] { 850, 875, 900, 925, 929, 950, 1026 })
         {
             var flight = new FlightSpeed(new(panel, null, false, now));

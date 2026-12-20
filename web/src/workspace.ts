@@ -164,7 +164,7 @@ export function useWorkspaceState() {
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
-    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin))) {
+    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
     }
@@ -173,7 +173,7 @@ export function useWorkspaceState() {
     try {
       receive(await request('start', { jobs, workflow }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
-      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : 'map')
+      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } finally {
       setStarting(false)
     }

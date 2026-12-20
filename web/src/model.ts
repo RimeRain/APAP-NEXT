@@ -122,7 +122,7 @@ export type Settings = {
 export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt'
+  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -138,8 +138,14 @@ export type Job = {
   routeId: string
   rounds: number
   resume: boolean
-  category: 'daily' | 'mail'
+  category: string
 }
+export type DailyChestMarker = Point & { done: boolean }
+export type DailyChestSegment = {
+  id: string; title: string; mapId: string; chestCount: number; waypointCount: number
+  distanceMeters: number; isCave: boolean; status: 'pending' | 'done' | 'failed'; points: Point[]; chests: DailyChestMarker[]
+}
+export type DailyChestsPlan = { mapId: string; configured: boolean; cycleDate: string; segments: DailyChestSegment[] }
 
 /// Something recorded on a line of the farm batch: a special kibo found on it, or a spot on it that was cleared.
 export type LineEvent = {
@@ -168,6 +174,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
+  feedbackMark?: { sequence: number; developer: boolean }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
@@ -309,6 +316,7 @@ type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export interface Commands {
+  dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
   cycles: [void, Cycles]
@@ -366,6 +374,7 @@ export interface Commands {
   openData: [void, boolean]
   watchPreview: [{ visible: boolean }, boolean]
   screenshot: [void, boolean]
+  feedbackMark: [void, boolean]
   copyScreenshot: [void, boolean]
   openScreenshots: [void, boolean]
 }

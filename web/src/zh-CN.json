@@ -1442,5 +1442,19 @@
   "key.skillR": "R 技能",
   "layer.farmShiny": "刷闪S发现的特殊奇波",
   "farmShiny.lineInfo": "停靠点 {stops} 个（各清理一次） · 通过点 {passes} 个（直接飞越）",
-  "farmShiny.showAll": "定位可见线路",  "farmShiny.checkAll": "勾选本图全部",  "farmShiny.clearAll": "清空本图勾选",  "farmShiny.raise": "提前这条线路",  "farmShiny.lineTip": "{name} · {n} 个战斗点",  "farmShiny.rangeHint": "琥珀色为已勾选线路，紫色为待捕捉线路。点击特殊奇波图标，选择“已捕捉”即可解锁线路。虚线圈为提前接战范围（{engage} 米），实心圈为落地战斗范围（{leash} 米）。"
+  "farmShiny.showAll": "定位可见线路",  "farmShiny.checkAll": "勾选本图全部",  "farmShiny.clearAll": "清空本图勾选",  "farmShiny.raise": "提前这条线路",  "farmShiny.lineTip": "{name} · {n} 个战斗点",  "farmShiny.rangeHint": "琥珀色为已勾选线路，紫色为待捕捉线路。点击特殊奇波图标，选择“已捕捉”即可解锁线路。虚线圈为提前接战范围（{engage} 米），实心圈为落地战斗范围（{leash} 米）。",
+  "task.dailyChests": "每日宝箱",
+  "wf.hint.dailyChests": "复用当前底图和 3D 导航包按传送点巡飞每日宝箱；观景点交由视觉接管扫箱、微调交互、处理宝箱怪并按北京时间 04:00 跨日断点续跑。",
+  "dailyChests.resume": "按今日 04:00 账本断点续跑",
+  "dailyChests.start": "开始翻宝箱",
+  "dailyChests.cave": "洞窟专线",
+  "dailyChests.all": "全部航段",
+  "dailyChests.empty": "当前地图暂未配置每日宝箱路线",
+  "dailyChests.counts": "{chests} 箱 · {points} 点",
+  "dailyChests.preview": "线路预览 · {distance} km",
+  "dailyChests.order": "按勾选顺序执行，可拖动调整顺序",
+  "task.captureFeedback": "获取日志诊断包",
+  "task.captureFeedbackHint": "不停机抓取当前高清画面与状态写入内存诊断环（开发者模式下同时保存 F11 原图）",
+  "task.captureFeedbackDone": "已抓拍当前诊断画面（不中断运行），可前往「日志」页导出诊断包",
+  "task.captureFeedbackDev": "已保存 F11 开发采样并写入诊断环"
 }

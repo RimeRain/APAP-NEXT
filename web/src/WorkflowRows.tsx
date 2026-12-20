@@ -1,6 +1,9 @@
 import { FarmOptions } from './FarmOptions'
+import { useEffect, useState } from 'react'
+import { request } from './bridge'
+import type { DailyChestsPlan } from './model'
 import { FarmShinyRecords, useFoundEvents } from './FarmShinyRecords'
-import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
+import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
@@ -8,7 +11,7 @@ import { useWorkspace } from './workspace'
 import { routesFor } from './routes'
 import { copy, insert, patrolResumeHint, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -115,6 +118,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       })}</div>
       {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
     </>}
+    {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
     {utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {compact ? <details>
@@ -127,6 +131,16 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
 export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
   const { home, patrol, farmShiny } = useWorkspace()
+  const [chests, setChests] = useState<DailyChestsPlan[]>([])
+  const mapsKey = JSON.stringify([...new Set(list.filter(r => r.kind === 'dailyChests' && r.route)
+    .map(r => r.map || home?.atlas.id || ''))])
+  useEffect(() => {
+    let live = true
+    const ids: string[] = JSON.parse(mapsKey)
+    if (ids.length) void Promise.all(ids.map(mapId => request('dailyChestsPlan', { mapId })))
+      .then(plans => { if (live) setChests(plans) }, () => { if (live) setChests([]) })
+    return () => { live = false }
+  }, [mapsKey])
   const count = list.filter(s => s.kind !== 'shutdown').length
   function move(from: number, to: number) {
     const next = list.slice()
@@ -134,6 +148,7 @@ export function WorkflowRows(props: Props) {
     set(next)
   }
   function summary(r: Row) {
+    const chestMap = r.map || home?.atlas.id
     const route = patrol.routes.find(s => s.id === r.route)
     const routes = patrol.checked.filter(s => !r.map || r.map === s.mapId)
     const maps = [...new Set(routes.map(s => mapName(s.mapId)))].join('、') || mapName(r.map || home?.atlas.id)
@@ -142,6 +157,8 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
+        chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'farm_shiny' ? [r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'),
         t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
         t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')

@@ -70,7 +70,7 @@ public sealed partial class GameSession : IDisposable
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
@@ -91,8 +91,9 @@ public sealed partial class GameSession : IDisposable
         if (needMap && assets.MapPath != null)
         {
             Locator = assets.OpenLocator(settings);
-            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
-                read: text, locale: settings.GameLocale);
+            if (enableScanner)
+                Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
+                    read: text, locale: settings.GameLocale);
         }
     }
 
@@ -261,6 +262,7 @@ public sealed partial class GameSession : IDisposable
         {
             Interrupt(run, "session.battle");
             _recovering = true;
+            if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);

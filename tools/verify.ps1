@@ -1,4 +1,4 @@
-#Requires -Version 7.4
+﻿#Requires -Version 7.4
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Path)
 
@@ -15,7 +15,7 @@ $flightRoutes = @(
 $required = $flightRoutes + @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
-    'Apap.Plugins.ShinyFarm.dll',
+    'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
@@ -40,6 +40,9 @@ $required = $flightRoutes + @(
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/enemy-level-badge.png',
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/mount-wheel-title.png',
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/combo-counter.png',
+    'content/games/azur-promilia/daily-chests/sprout-valley.chests.json',
+    'content/games/azur-promilia/daily-chests/sprout-valley.baked.json',
+    'content/games/azur-promilia/daily-chests/best.onnx',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
 )
 $source = @{}
@@ -86,13 +89,16 @@ try {
         $name = $Matches[2]
         if (!$verified.Add($name) -or !$source.ContainsKey($name)) { throw "重复或缺失 $name" }
         $isBundledOcr = $name -cmatch '^content/games/azur-promilia/models/zh-CN/(det\.onnx|rec\.onnx|keys\.txt)$'
+        $isBundledDailyChestsModel = $name -ceq 'content/games/azur-promilia/daily-chests/best.onnx'
+        $isBundledDailyChestsConfig = $name -cmatch '^content/games/azur-promilia/daily-chests/[A-Za-z0-9._-]+\.(chests|baked)\.json$'
+        $isBundledDailyChestsTemplate = $name -cmatch '^content/games/azur-promilia/daily-chests/templates/zh-CN/[A-Za-z0-9._-]+\.png$'
         $isBundledPortrait = $name -cmatch '^content/games/azur-promilia/kibo/v1/portraits/\d{6}\.png$'
         if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
             ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes -and $name -cnotmatch $localLines) -or
-            (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr) -or
-            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and $name -cnotmatch $localLines) -or
+            (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr -and !$isBundledDailyChestsModel) -or
+            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and !$isBundledDailyChestsConfig -and !$isBundledDailyChestsTemplate -and $name -cnotmatch $localLines) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
-            ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait)) {
+            ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait -and !$isBundledDailyChestsTemplate)) {
             throw "包含发布范围外的数据 $name"
         }
         $stream = Open-ReleaseStream $name

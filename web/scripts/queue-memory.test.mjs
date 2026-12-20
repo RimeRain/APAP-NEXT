@@ -66,3 +66,10 @@ test('empty reward categories normalize without truncating oversized plans', () 
   const raw = JSON.stringify(Array(maxJobs + 1).fill({ ...a, category: '' }))
   assert.deepEqual(parseQueue(raw).jobs, Array(maxJobs + 1).fill(a))
 })
+
+test('daily-chests preserves selected segment routeId and map category across queue reload', () => {
+  const seg = { plugin: 'daily-chests', routeId: 'sprout-valley-seg-02', rounds: 1, resume: true, category: 'sprout-valley' }
+  const full = { plugin: 'daily-chests', routeId: '', rounds: 1, resume: false, category: 'felis' }
+  const bad = { ...seg, loop: true }
+  assert.deepEqual(parseQueue(JSON.stringify([seg, full, bad])), { jobs: [seg, full], issue: 'queue.damaged' })
+})

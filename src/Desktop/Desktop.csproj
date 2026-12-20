@@ -14,6 +14,7 @@
     <ProjectReference Include="../Plugins/Farm/Farm.csproj"/>
     <ProjectReference Include="../Plugins/Rewards/Rewards.csproj"/>
     <ProjectReference Include="../Plugins/Home/Home.csproj"/>
+    <ProjectReference Include="../Plugins/DailyChests/DailyChests.csproj"/>
     <ProjectReference Include="../Plugins/ShinyFarm/ShinyFarm.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Content Include="../../web/src/engine-zh.json" Link="content/ui/engine-zh.json" CopyToOutputDirectory="PreserveNewest"/>

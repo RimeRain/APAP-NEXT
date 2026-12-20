@@ -57,12 +57,16 @@ public sealed record LogLine(DateTimeOffset Time, string Key, string Detail);
 public sealed class RecentLog : IDisposable
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
-    private readonly Queue<LogLine> _lines = new(80);
+    private const int LiveCapacity = 80;
+    private const int ExportCapacity = 400;
+    private readonly Queue<LogLine> _lines = new(ExportCapacity);
     private readonly Lock _gate = new();
     private readonly string? _logDirectory;
     private readonly Channel<LogLine>? _sink;
     private readonly Task? _writer;
     private bool _disposed;
+
+    public Action<LogLine>? OnAdded { get; set; }
 
     public RecentLog(string? logDirectory = null)
     {
@@ -83,13 +87,19 @@ public sealed class RecentLog : IDisposable
         var entry = new LogLine(DateTimeOffset.Now, key, detail);
         lock (_gate)
         {
-            if (_lines.Count == 80) _lines.Dequeue();
+            if (_lines.Count == ExportCapacity) _lines.Dequeue();
             _lines.Enqueue(entry);
         }
         _sink?.Writer.TryWrite(entry);
+        try { OnAdded?.Invoke(entry); } catch { }
     }
 
     public LogLine[] Lines()
+    {
+        lock (_gate) return _lines.Count <= LiveCapacity ? _lines.ToArray() : _lines.TakeLast(LiveCapacity).ToArray();
+    }
+
+    public LogLine[] ExportLines()
     {
         lock (_gate) return _lines.ToArray();
     }

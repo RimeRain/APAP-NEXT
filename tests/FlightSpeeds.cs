@@ -7,6 +7,17 @@ internal static partial class Program
     private static void FlightSpeeds()
     {
         var now = DateTimeOffset.UtcNow;
+        var mapping = new Altimetry();
+        Check(mapping.VerticalSpeed(929, VerticalDirection.Up) is double climb && Math.Abs(climb - 9.29) < .0001 &&
+            mapping.VerticalSpeed(1026, VerticalDirection.Down) is double descent && Math.Abs(descent + 10.26) < .0001,
+            "stationary panel calibration yields signed metres per second without an altimeter");
+        Check(mapping.VerticalSpeed(900, VerticalDirection.Up, AltitudeMode.Smooth) == 6.21 &&
+            mapping.VerticalSpeed(900, VerticalDirection.Down, AltitudeMode.Smooth) == -6.06,
+            "moving rates use separate ascent and descent calibration");
+        Check(mapping.VerticalSpeed(2501, VerticalDirection.Up) == null &&
+            mapping.VerticalSpeed(900, (VerticalDirection)99) == null &&
+            mapping.VerticalSpeed(900, VerticalDirection.Up, (AltitudeMode)99) == null,
+            "reject invalid panel readings and unknown motion");
         var speed = new FlightSpeed();
         speed.Launch(0);
         Check(!speed.Observe(1000, 900, now) && !speed.Observe(1000, 900, now) &&
@@ -36,6 +47,9 @@ internal static partial class Program
             var flight = new FlightSpeed(new(panel, null, false, now));
             double up = flight.Duration(5.06, AltitudeMode.Stop, 1);
             double down = flight.Duration(-5.03, AltitudeMode.Stop, 1);
+            double smooth = flight.Duration(-3.19, AltitudeMode.Smooth, 1);
+            Check(mapping.VerticalSpeed(panel, VerticalDirection.Down, AltitudeMode.Smooth) is double rate &&
+                Math.Abs((-smooth - .19) * rate + 18.18) < .001, "moving prediction agrees with timed descent");
             Check(Math.Abs((up - .06) * panel / 100 - 45) < .001 &&
                   Math.Abs((-down - .03) * panel / 100 - 45) < .001,
                 "stationary climb and descent preserve the reference distance");

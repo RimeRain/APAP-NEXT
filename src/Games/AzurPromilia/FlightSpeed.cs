@@ -111,6 +111,20 @@ public sealed class FlightSpeed
 
     public double Effective(long at) { lock (_gate) return Speed(at) * _food; }
 
+    private static double RateAt(double rate, double effectiveSpeed) =>
+        rate * Math.Clamp(effectiveSpeed / 900, .55, 1.85);
+
+    // Signed steady rate at the supplied panel reading, before any food correction.
+    // Startup offsets belong to the hold duration, not to a per-second rate.
+    public static double? PredictVerticalSpeed(int panelSpeed, VerticalDirection direction, AltitudeMode mode)
+    {
+        if (panelSpeed is < 300 or > 2500 || direction is not (VerticalDirection.Up or VerticalDirection.Down) ||
+            mode is not (AltitudeMode.Stop or AltitudeMode.Smooth)) return null;
+        bool up = direction == VerticalDirection.Up;
+        double rate = RateAt(Parameters(mode, up).Rate, panelSpeed);
+        return up ? rate : -rate;
+    }
+
     public double Duration(double seconds, AltitudeMode mode, long at, double extraMeters = 0)
     {
         lock (_gate)
@@ -118,7 +132,6 @@ public sealed class FlightSpeed
             if (seconds == 0 && extraMeters == 0) return 0;
             var (rate, dead) = Parameters(mode, seconds >= 0);
             double remaining = Math.Max(0, Math.Abs(seconds) - dead) * rate + extraMeters;
-            double Scale(long time) => Math.Clamp(Speed(time) * _food / 900, .55, 1.85);
             // Preserve fine taps inside the measured startup region.
             if (remaining <= 0) return seconds;
             double elapsed = dead;
@@ -126,7 +139,7 @@ public sealed class FlightSpeed
             while (remaining > 0)
             {
                 long t = at + (long)Math.Round(elapsed * 1000);
-                double velocity = rate * Scale(t);
+                double velocity = RateAt(rate, Speed(t) * _food);
                 double segment = remaining / velocity;
                 if (!_stacking || _launch is not { } start || Stage(t) >= 3) { elapsed += segment; break; }
                 double until = (start + (Stage(t) + 1) * 10000 - t) / 1000d;

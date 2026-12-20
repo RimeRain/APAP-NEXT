@@ -239,11 +239,18 @@ function PatrolOptions({ settings, update }: SectionProps) {
     <Caption>{t('settings.patrol')}</Caption>
     <Switch label={t('settings.observeAltitude')} checked={settings.observeAltitude ?? false}
       onChange={observeAltitude => update({ observeAltitude })} />
-    {settings.observeAltitude && <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
+    {settings.observeAltitude && <div className="two">
+    <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
       <input type="number" step="any" {...riseLimits} value={settings.takeoffRise ?? ''}
         aria-invalid={settings.takeoffRise != null && !validNumber(settings.takeoffRise, riseLimits)}
         onChange={({ target }) => update({ takeoffRise: target.value === '' ? null : target.valueAsNumber })} />
-    </Field>}
+    </Field>
+    <Field label={t('settings.airTeleportRise')} help={t('settings.airTeleportRiseHelp')}>
+      <input type="number" step="any" {...riseLimits} value={settings.airTeleportRise ?? ''}
+        aria-invalid={settings.airTeleportRise != null && !validNumber(settings.airTeleportRise, riseLimits)}
+        onChange={({ target }) => update({ airTeleportRise: target.value === '' ? null : target.valueAsNumber })} />
+    </Field>
+    </div>}
     <div className="two">
       <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
         <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
@@ -387,7 +394,7 @@ export default function Preferences() {
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key]))
-    || (draft.observeAltitude && draft.takeoffRise != null && !validNumber(draft.takeoffRise, riseLimits)))
+    || (draft.observeAltitude && [draft.takeoffRise, draft.airTeleportRise].some(v => v != null && !validNumber(v, riseLimits))))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">

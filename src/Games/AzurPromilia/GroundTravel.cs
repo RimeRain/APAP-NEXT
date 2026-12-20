@@ -98,6 +98,7 @@ public sealed class GroundTravel
         _wasControlling = carry;
         if (!continuous || point.Teleport != null)
         {
+            ResetHeight();
             _game.Scanner?.Reset();
             _position.Reset(point.Teleport, lastMeasured, point);
         }
@@ -265,7 +266,14 @@ public sealed class GroundTravel
             {
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
-                if (!_departureHandled && _launchedAt != 0)
+                if (compensate && _height != null)
+                {
+                    double? floor = run.Live.Spatial is { Flying: true } arrival && arrival.CapturedMs == frame.CapturedMs
+                        ? arrival.GroundZ : null;
+                    _height.Launch(floor, _game.Settings.AirTeleportRise);
+                    LogHeight(run, "airTeleport");
+                }
+                else if (!_departureHandled && _launchedAt != 0)
                 {
                     _game.Speed.Launch(_launchedAt);
                     if (_height != null && frame.CapturedMs - _launchedAt is >= 0 and <= 3500)

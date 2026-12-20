@@ -7,6 +7,12 @@ internal static partial class Program
     private static void FlightHeights()
     {
         var height = new FlightHeight(new FlightSpeed());
+        height.Launch(100, FlightHeight.GroundRise);
+        height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);
+        Check(height.Read(0).Z == 104.03, "ground launch includes the initial rise");
+        height.Launch(200, FlightHeight.AirArrival);
+        Check(height.Read(1500) is { Z: 201.03, DeltaZ: 1.03, Mode: "precise" },
+            "air teleport replaces ground launch and pending ascent before compensation");
         height.Launch(100, null);
         Check(height.Read(0) is { Z: null, Mode: "fast" }, "unknown launch rise is not zero");
         height.Launch(null, 5);

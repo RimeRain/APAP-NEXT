@@ -3,6 +3,10 @@ namespace Apap.Games.AzurPromilia;
 /// <summary>One flight's predicted displacement. A lease is a time bound, never evidence of motion.</summary>
 internal sealed class FlightHeight(FlightSpeed speed)
 {
+    public const double GroundRise = 4.03;
+    // Provisional arrival clearance before the existing 3 m patrol compensation.
+    public const double AirArrival = 1.03;
+
     private double? _ground;
     private double _delta;
     private long _start, _cursor, _until;

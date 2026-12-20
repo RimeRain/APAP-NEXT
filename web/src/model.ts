@@ -111,6 +111,7 @@ export type Settings = {
   reviewMeters: number
   observeAltitude?: boolean
   takeoffRise?: number | null
+  airTeleportRise?: number | null
   switchParty: boolean
   switchSeconds: number
   partyKeys: string

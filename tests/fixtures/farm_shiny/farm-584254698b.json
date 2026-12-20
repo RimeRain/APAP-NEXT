@@ -1,0 +1,48 @@
+{
+  "id": "",
+  "name": "小夜蝠_怯影之翼",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "loop": false,
+  "flight": true,
+  "purpose": "farm_shiny",
+  "points": [
+    {
+      "x": 332.54,
+      "y": 860.207,
+      "altitude": 101.5,
+      "kind": "takeoff",
+      "radius": 45,
+      "layer": 0,
+      "travel": "ground",
+      "teleport": {
+        "x": 338.995,
+        "y": 810.008
+      },
+      "bossName": "怯影之翼",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 291.001,
+      "y": 997.301,
+      "altitude": 119,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 346.501,
+      "y": 1017.901,
+      "altitude": 162.8,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "sourceId": "farm:auto_fe72a375"
+}

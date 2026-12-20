@@ -1,6 +1,8 @@
+import { useFoundEvents } from '../FarmShinyRecords'
 import { TerrainMap } from './TerrainMap'
 import History from '../History'
 import { FarmPanel } from './FarmPanel'
+import { FarmShinyPanel } from './FarmShinyPanel'
 import { useEffect, useState } from 'react'
 import { useRunningMap, useRunningRoute } from '../bridge'
 import type { Atlas, Route, Summary } from '../model'
@@ -15,6 +17,8 @@ import './workspace.css'
 
 export default function MapWorkspace({ visible }: { visible: boolean }) {
   const { home, page, historyTab, historyTarget, selected, highlight, patrol } = useWorkspace()
+  const shiny = page === 'farm_shiny'
+  const records = useFoundEvents(visible && shiny)
   const running = useRunningRoute()
   const liveMap = useRunningMap()
   const [view, setView] = useState<{ row: Summary; route: Route }>()
@@ -34,9 +38,9 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   const atlas = !visible || (reviewing && !focus && !review.map) ? retained ?? target : target
   useEffect(() => { if (visible && atlas) retain(atlas) }, [visible, atlas])
   const routeId = reviewing ? '' : running || selected
-  const summary = home?.routes.find(row => row.id === routeId && row.mapId === atlas?.id)
+  const summary = home?.routes.find(row => row.id === routeId && row.mapId === atlas?.id && (!shiny || row.purpose === 'farm_shiny'))
   const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
-  const preview = usePlan(editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision, editing ? undefined : summary)
+  const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision, editing ? undefined : summary)
   const hidden = page === 'map' && (patrol.hidden.includes(routeId) ||
     (!running && patrol.previewId !== routeId && !patrol.checked.some(row => row.id === routeId)))
 
@@ -53,13 +57,13 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     <ViewBoundary>
       <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}
         reviewMap={id => setReview({ map: id })} ed={editing ? ed : undefined}
-        route={hidden ? undefined : route} preview={preview}
+        route={hidden || shiny ? undefined : route} preview={preview} records={records}
         hovered={page === 'map' && panelOpen ? hovered : ''}
         panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(open => !open)} />
     </ViewBoundary>
     {reviewing ? <History key={historyTarget.group} review={review} setReview={setReview} /> : editing ? <>
       <EditorPanel ed={ed} preview={preview} />
       <EditorDialog ed={ed} />
-    </> : page === 'farm' ? <FarmPanel route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
+    </> : page === 'farm' ? <FarmPanel route={route}/> : page === 'farm_shiny' ? <FarmShinyPanel records={records} atlas={atlas} route={route}/> : <PatrolPanel hover={hover} atlas={atlas} preview={preview} routeId={summary?.id ?? ''} />}
   </div></TerrainMap>
 }

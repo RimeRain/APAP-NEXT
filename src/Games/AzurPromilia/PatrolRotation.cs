@@ -11,6 +11,10 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
     private int _next;
     private long? _lastSwitch;
     private long? _lastFrame;
+    private WorldPoint? _lastPosition;
+    private long? _finishStarted;
+    private long? _finishTap;
+    internal bool Finishing => _finishTap.HasValue;
 
     internal static double NormalizeSeconds(double value) => double.IsFinite(value) ? Math.Clamp(value, 1.8, 12) : 3;
 
@@ -35,9 +39,30 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
         bool cruising, bool verticalActive)
     {
         if (Plan(run.NowMs, scene, target, remaining, speed, cruising, verticalActive) is not { } tap) return;
+        _lastPosition = run.Live.Pose;
         run.Send(tap);
         run.MarkPulse();
         run.Log.Add("nav.switchParty", tap.Key);
+    }
+
+    // A route can end a full cooldown's travel beyond the last scan. Wait for at
+    // most one rotation and a fresh post-effect observation, never replay missed taps.
+    internal bool Finish(long now, long capturedMs, long frameId, WorldPoint here, bool scanned, out InputAction? tap)
+    {
+        tap = null;
+        if (!enabled) return true;
+        if (_finishTap is long sent)
+            return now - sent >= 1800 || scanned && capturedMs - sent > 750;
+        if (_lastPosition is { } previous && previous.DistanceTo(here) <= 6 && _lastSwitch is long last)
+            return now - last >= 1800 || scanned && capturedMs - last > 750;
+        _finishStarted ??= now;
+        if (now - _finishStarted > _intervalMs + 500) return true;
+        if (Next(now, frameId) is { } next)
+        {
+            _finishTap = now;
+            tap = next with { ForegroundOnly = true };
+        }
+        return false;
     }
 
     internal InputAction? Plan(long now, Scene scene, Waypoint target, double remaining, double speed,

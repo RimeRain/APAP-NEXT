@@ -22,6 +22,8 @@ publish/
 **/bin/
 **/obj/
 node_modules/
+# Lines that ship with this machine only, never with the repository
+content/games/azur-promilia/routes/local/
 *.tsbuildinfo
 *.WebView2/
 .env*

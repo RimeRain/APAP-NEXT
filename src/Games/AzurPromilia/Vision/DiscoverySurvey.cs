@@ -51,6 +51,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
     public bool Reviewing => _started.HasValue;
     public ReviewEvent Review { get; private set; }
     public TrackedIcon[] Seen { get; private set; } = [];
+    internal WorldPoint? FixFor(string track) => _tracks.Find(t => t.Key == track)?.Fix;
 
     public void Reset(bool keepConfirmed = false)
     {
@@ -105,9 +106,10 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         }
         // Resolve the closest pairs first, independent of score order. A peer that was visible
         // at the same time remains distinct even if later position estimates converge.
+        bool singleSpecial = samples.Count(s => s.Hit.Kind == DiscoveryVision.Special) == 1;
         var pairs = from t in _tracks from i in Enumerable.Range(0, samples.Count)
                     where t.Kind == samples[i].Hit.Kind
-                    let cost = Distance(t, samples[i].Sample)
+                    let cost = Distance(t, samples[i].Sample, singleSpecial)
                     where double.IsFinite(cost)
                     orderby cost
                     select (t, i);
@@ -154,8 +156,9 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         {
             if (reviewSpecial && t.Kind == DiscoveryVision.Special && !t.Verified) continue;
             if (Locate(t) is not { } result || !atlas.Contains(result.Position)) continue;
-            t.Fix = result.Position;
             if (result.Quality <= t.Published && t.PeerCount == t.Peers.Count) continue;
+            // Keep matching against the published observation, not a weaker reacquisition.
+            if (result.Quality > t.Published || !t.Fix.HasValue) t.Fix = result.Position;
             t.Published = Math.Max(t.Published, result.Quality);
             t.PeerCount = t.Peers.Count;
             results.Add(result with { Proof = t.Proof() });
@@ -199,14 +202,31 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         Review = passed ? ReviewEvent.Passed : ReviewEvent.Rejected;
     }
 
-    private double Distance(Track track, Sample b)
+    private double Distance(Track track, Sample b, bool singleSpecial)
     {
         var a = track.Samples[^1];
+        bool isolated = singleSpecial && track.Kind == DiscoveryVision.Special && track.Verified &&
+            track.Peers.Count == 0 && track.Fix.HasValue;
         if (!b.Pinned && (track.Fix.HasValue || !a.Pinned))
         {
             var anchor = track.Fix ?? a.Apparent;
             double delta = anchor.DistanceTo(b.Apparent);
             if (delta <= (track.Verified ? 4.0 : 3.2)) return delta;
+            if (isolated && b.World && track.First is { } initial && delta <= 8 &&
+                initial.Apparent.DistanceTo(anchor) <= 8 && initial.Apparent.DistanceTo(b.Apparent) <= 4)
+                return delta;
+            // A lone roaming special can move while the player's arrow obscures it.
+            // Look for a close approach or crossing, never bridge co-visible peers.
+            if (isolated && delta <= 8 && !a.Pinned)
+            {
+                long gap = b.At - a.At;
+                double dot = a.X * b.X + a.Y * b.Y;
+                bool approach = a.World && gap <= 16000 && a.Origin.DistanceTo(b.Origin) >= 16 &&
+                    (dot < -.85 || b.World && dot > .85) && b.Origin.DistanceTo(anchor) <= 18;
+                bool continuing = gap <= 6000 && track.Last is { } seen && b.At - seen.At <= 16000 &&
+                    a.Apparent.DistanceTo(b.Apparent) <= 4;
+                if (approach || continuing) return delta;
+            }
             if (track.Kind != DiscoveryVision.Special || track.Last is not { } last || !b.World ||
                 b.At - last.At > 2500 || delta > 8) return double.PositiveInfinity;
             double motion = last.Apparent.DistanceTo(b.Apparent);
@@ -228,6 +248,22 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         double minimum = !a.Pinned || track.Fix.HasValue ? 58 * miniMetersPerPixel : 0;
         double along = ux * b.X + uy * b.Y;
         double allowance = track.Fix.HasValue ? 2.8 : 2.8 + Math.Min(6, a.Origin.DistanceTo(b.Origin) * .65);
+        if (isolated && track.Last is { } recent &&
+            b.At - recent.At < 20000 && recent.Apparent.DistanceTo(p) <= 6.5)
+        {
+            // After passing the target it can reach the opposite rim before an
+            // interior sample returns. Limit the bearing error as well as the drift.
+            if (recent.X * b.X + recent.Y * b.Y < -.85 && along > minimum)
+                allowance = Math.Max(allowance, Math.Min(6.5, along * .13));
+        }
+        if (cross > allowance && isolated && track.First is { } first &&
+            b.At - first.At < 35000 && first.Apparent.DistanceTo(p) <= 6.5)
+        {
+            double x = first.Apparent.X - b.Origin.X, y = first.Apparent.Y - b.Origin.Y;
+            double projection = x * b.X + y * b.Y;
+            if (projection > minimum && projection <= 175 * miniMetersPerPixel &&
+                Math.Abs(x * b.Y - y * b.X) < 1.5) return 6.5;
+        }
         if (along <= minimum || along > 175 * miniMetersPerPixel || cross > allowance)
             return double.PositiveInfinity;
         return cross;
@@ -330,6 +366,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 {
     private readonly WorldRange? _range = read != null && locale != null ? new(read, locale) : null;
     private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: !exploring);
+    private DiscoverySurvey? _farmSurvey;
     private DiscoveryVision? _vision;
     private long _frame = -1;
     private long _next;
@@ -342,6 +379,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 
     public void Reset()
     {
+        _farmSurvey?.Reset();
         _survey.Reset(keepConfirmed: true);
         _range?.Reset();
         ScannedFrame = null;
@@ -349,6 +387,44 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
         _frame = -1;
         _next = 0;
         LastHits = [];
+    }
+
+    private DiscoveryVision? OpenVision(RunContext run)
+    {
+        if (Disabled) return null;
+        _vision ??= DiscoveryVision.Open(modelRoot);
+        if (_vision == null)
+        {
+            Disabled = true;
+            run.Log.Add("discovery.disabled");
+        }
+        return _vision;
+    }
+
+    // FarmLine owns the single transactional find + hold. Never publish a patrol mark here.
+    // A farm encounter may happen in combat; collect dual-channel fixes without a patrol brake.
+    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint position, RunContext run)
+    {
+        if (Disabled || scene.MiniMap is not { } region || frame.Sequence != scene.FrameId ||
+            !atlas.Contains(position) || frame.CapturedMs < _next) return default;
+        try
+        {
+            if (OpenVision(run) is not { } vision) return default;
+            var hits = vision.Observe(frame, region, specialOnly: true);
+            _farmSurvey ??= new(atlas, miniMetersPerPixel);
+            _farmSurvey.Add(frame.CapturedMs, position, hits, vision.Fingerprint);
+            if (_farmSurvey.ReusedView) return (null, null, true);
+            if (_farmSurvey.Seen.Length == 0) return default;
+            var best = _farmSurvey.Seen.MaxBy(t => t.Hit.Score);
+            return (best.Hit, _farmSurvey.FixFor(best.Track), false);
+        }
+        catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or ArgumentException or IOException)
+        {
+            run.Log.Add("discovery.failed", ex.GetType().Name);
+            _farmSurvey?.Reset();
+            _next = frame.CapturedMs + 1800;
+            return default;
+        }
     }
 
     public bool Scan(Frame frame, Scene scene, WorldPoint position, RunContext run)
@@ -372,17 +448,11 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
                 _survey.Reset();
                 FinishDay();
             }
-            _vision ??= DiscoveryVision.Open(modelRoot);
-            if (_vision == null)
-            {
-                Disabled = true;
-                run.Log.Add("discovery.disabled");
-                return false;
-            }
-            LastHits = _vision.Observe(frame, region);
+            if (OpenVision(run) is not { } vision) return false;
+            LastHits = vision.Observe(frame, region);
             _range?.Collect(_survey, frame);
-            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, _vision.Fingerprint);
-            if (!_survey.ReusedView && _vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
+            var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint);
+            if (!_survey.ReusedView && vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
                 _range?.Schedule(frame, box, hit.Track);
             if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)

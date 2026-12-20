@@ -15,6 +15,7 @@ import { DragHandle } from '../DragHandle'
 import { sortedRoutes } from './routeOrder'
 import { PatrolReport, RemainingPatrol } from './PatrolReport'
 import './patrol.css'
+import { routesFor } from '../routes'
 
 const limits = { min: 1, max: 999, step: 1 }
 const shortId = (id: string) => id.length > 14 ? id.slice(0, 5) + '…' + id.slice(-5) : id
@@ -140,7 +141,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
   const runningPatrol = useRunningPlugin() === 'patrol'
   const { busy, run } = useAction()
   const map = atlas?.id
-  const local = useMemo(() => patrol.routes.filter(row => row.mapId === map), [patrol.routes, map])
+  const local = useMemo(() => routesFor(patrol.routes, 'patrol', map), [patrol.routes, map])
   const groups = useMemo(() => {
     const grouped = new Map<string, Summary[]>()
     for (const row of local) {

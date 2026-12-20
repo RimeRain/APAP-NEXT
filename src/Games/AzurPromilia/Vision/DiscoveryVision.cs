@@ -136,7 +136,7 @@ public sealed class DiscoveryVision : IDisposable
     }
 
     /// <summary>Offsets are in the same 184-pixel reference diameter as terrain matching.</summary>
-    public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false)
+    public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false, bool specialOnly = false)
     {
         RangeBox = null;
         if (region.Width <= 1 || region.Height <= 1 || region.Intersect(frame.Content) != region) return [];
@@ -149,7 +149,7 @@ public sealed class DiscoveryVision : IDisposable
         Cv2.CvtColor(reference, map, ColorConversionCodes.BGRA2BGR);
         List<IconHit> hits = [];
         FindMini(map, _special, true, hits);
-        FindMini(map, _egg, false, hits);
+        if (!specialOnly) FindMini(map, _egg, false, hits);
         // Hash the normalized crop, never the icon template. Two poses cannot be hundreds
         // of metres apart while the entire minimap, down to its terrain pixels, is identical.
         Fingerprint = null;

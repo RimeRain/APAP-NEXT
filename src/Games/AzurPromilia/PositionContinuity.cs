@@ -23,6 +23,8 @@ public sealed class PositionContinuity
     private bool _recovering;
 
     public WorldPoint? Position { get; private set; }
+    /// <summary>How far from the landing prior a fix may fall. A line whose start lies far from its pin sets it.</summary>
+    public double LandingToleranceM { get; set; } = 24;
     public bool Landing => _landing.HasValue;
     public bool Wide => _misses >= 2;
     // GroundTravel holds its current input through brief flicker. Sustained loss releases it.
@@ -44,8 +46,10 @@ public sealed class PositionContinuity
         _recovering = !Landing;
     }
 
+    /// <summary>A fighting owner steers by position while enemies are engaged, so a battle on screen
+    /// only invalidates the fix for everyone else.</summary>
     public PositionCheck Check(Scene scene, long capturedMs, long source, int epoch,
-        MiniFix? fix, double metersPerSecond, bool tolerateMissing)
+        MiniFix? fix, double metersPerSecond, bool tolerateMissing, bool duringBattle = false)
     {
         if (_source != source || _epoch != epoch)
         {
@@ -63,10 +67,10 @@ public sealed class PositionContinuity
 
         var heading = scene.HeadingDeg ?? double.NaN;
         double dt = Math.Clamp((capturedMs - _acceptedAt) / 1000d, 0, 3);
-        if (scene is not { Page: "ap.world", Overlay: null, InCombat: false } ||
+        if (scene is not { Page: "ap.world", Overlay: null } || scene.InCombat && !duringBattle ||
             fix is not { Ambiguous: false, Score: >= .40 and <= 1.001, Position: { } point } ||
             !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
-            (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > 24)) ||
+            (_landing is { } expected && (!double.IsFinite(heading) || expected.DistanceTo(point) > LandingToleranceM)) ||
             (Position is { } last && last.DistanceTo(point) > 8 + dt * metersPerSecond * 2.2))
         {
             _first = null;

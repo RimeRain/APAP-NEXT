@@ -5,7 +5,7 @@ import type L from 'leaflet'
 import { LocationIndicator } from './LocationIndicator'
 import {
   ChevronDown, Expand, Focus, Layers, LocateFixed, MapPinned,
-  MapPinPlus, PanelRightClose, PanelRightOpen, RefreshCw, Search, Trash2, X,
+  MapPinPlus, PanelRightClose, PanelRightOpen, RefreshCw, Search, Trash2, X, Zap,
 } from 'lucide-react'
 import { useActive, useRunningMap, useSnapshot } from '../bridge'
 import type { Atlas, Discovery, Point } from '../model'
@@ -13,7 +13,7 @@ import { mapName, pointLabel, t, time } from '../text'
 import { Blank, IconButton, notify, Segments, useAction } from '../ui'
 import { useWorkspace } from '../workspace'
 import { boundsOf, defaults, fitAtlas, fitPoints, latLng, LiveDrawing } from './Drawing'
-import { categories, DiscoveryIcon, markerType, type Category } from './DiscoveryIcon'
+import { categories, DiscoveryIcon, fromFarmShiny, markerType, type Category } from './DiscoveryIcon'
 import { DiscoveryPins } from './DiscoveryPins'
 import { MarkDialog } from './MapCanvas'
 import { displayPoint, type KiboSite } from '../kibo'
@@ -25,7 +25,7 @@ import './discovery.css'
 
 const sources = [{ key: 'patrol', title: t('find.patrol') }, { key: 'farm', title: t('find.farm') }] as const
 const scopes = [{ key: 'today', title: t('map.today') }, { key: 'all', title: t('history.all') }] as const
-const options = { special: true, egg: true, manual: true, image: true, player: true }
+const options = { special: true, egg: true, farmShiny: true, manual: true, image: true, player: true }
 const locatorLayers = { ...defaults, coverage: false, prediction: false, measured: false, rejoin: false, target: false }
 type CategoryFilter = 'all' | Category
 const filterTabs: readonly CategoryFilter[] = ['all', 'special', 'egg', 'manual']
@@ -35,6 +35,8 @@ function itemSubtitle(item: Discovery, kind: Category, relief: Relief, allDates:
   if (kind === 'manual') {
     const note = item.detail.trim()
     if (note) parts.push(note.slice(0, 55))
+  } else if (fromFarmShiny(item)) {
+    parts.push(t('kibo.farmSource'))
   } else if (item.counts) {
     const total = item.counts.mini + item.counts.world
     if (total > 0) parts.push(t('find.observations', { n: total }))
@@ -82,7 +84,8 @@ function MapView({ atlas, switchTo, source, setSource }: {
   const ready = today.ready && !!data
   const local = useMemo(() => data?.filter(item => item.mapId === atlas.id && !!item.farm === (source === 'farm')) ?? [], [data, atlas.id, source])
   // 后端已经按自然日和目标证据合并。图层仅过滤，不再根据屏幕距离合并相邻目标。
-  const visible = useMemo(() => local.filter(item => !item.unlocated && layers[markerType(item)]), [local, layers])
+  const visible = useMemo(() => local.filter(item => !item.unlocated && layers[markerType(item)] &&
+    (!fromFarmShiny(item) || layers.farmShiny)), [local, layers])
   const listed = useMemo(() => category === 'all'
     ? local
     : local.filter(item => markerType(item) === category), [local, category])
@@ -289,6 +292,10 @@ function MapView({ atlas, switchTo, source, setSource }: {
             aria-label={t('discovery.' + kind)} title={t('discovery.' + kind)} aria-pressed={layers[kind]}>
             <DiscoveryIcon kind={kind}/><span>{t('discovery.' + kind)}</span><b>{count(kind)}</b>
           </button>)}
+          <button type="button" className="farmShiny" onClick={() => toggle('farmShiny')} aria-label={t('layer.farmShiny')}
+            title={t('layer.farmShiny')} aria-pressed={layers.farmShiny}>
+            <Zap size={16}/><span>{t('layer.farmShiny')}</span><b>{ready ? local.filter(item => fromFarmShiny(item)).length : '—'}</b>
+          </button>
         </div>
         <IconButton icon={RefreshCw} className="float" label={t('common.refresh')} onClick={today.refresh} />
       </div>

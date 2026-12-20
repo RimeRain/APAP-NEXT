@@ -26,6 +26,10 @@ public static class Geometry
         return new(a.X + distance * Math.Sin(angle), a.Y - distance * Math.Cos(angle));
     }
 
+    // An opening map or a pan can temporarily leave no usable registration for the pin.
+    public static bool RetryRegistration(bool hasPin, int misses, long elapsedMs) =>
+        misses < 2 || hasPin && elapsedMs < 1500;
+
     public static bool Settled(Pixel before, Pixel current, int height)
     {
         double tolerance = Math.Max(2, height / 270d);
@@ -121,6 +125,10 @@ public sealed class PathCursor(WorldPoint[] path)
     public int Segment { get; private set; }
     public double Deviation { get; private set; }
     public WorldPoint Foot { get; private set; }
+
+    // Following a fence around a bend may temporarily increase straight-line distance.
+    internal double Remaining(WorldPoint p) =>
+        p.DistanceTo(Path[Segment + 1]) + Geometry.Length(Path.AsSpan(Segment + 1));
 
     public WorldPoint Aim(WorldPoint p, double lookAhead, double forwardReach)
     {

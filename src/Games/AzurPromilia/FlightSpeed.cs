@@ -138,6 +138,8 @@ public sealed class FlightSpeed
         }
     }
 
+    // Stationary holds at panel 929 and 1026 measured about panel / 100 m/s.
+    // The offsets represent net travel after coasting. Moving lifts use separate measurements.
     private static (double Rate, double Dead) Parameters(AltitudeMode mode, bool up) =>
-        mode == AltitudeMode.Smooth ? up ? (6.21, .28) : (6.06, .19) : up ? (8.74, .34) : (8.72, .36);
+        mode == AltitudeMode.Smooth ? up ? (6.21, .28) : (6.06, .19) : (9, up ? .06 : .03);
 }

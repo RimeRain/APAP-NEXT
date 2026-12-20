@@ -1,0 +1,85 @@
+{
+  "id": "",
+  "name": "刷闪测试A",
+  "mapId": "sprout-valley",
+  "mapVersion": "1",
+  "revision": 1,
+  "loop": false,
+  "flight": true,
+  "purpose": "farm_shiny",
+  "points": [
+    {
+      "x": 737.473,
+      "y": 907.852,
+      "kind": "takeoff",
+      "radius": 45,
+      "layer": 0,
+      "travel": "ground",
+      "teleport": {
+        "x": 737.488,
+        "y": 838.668
+      },
+      "bossName": "森彩灵蝶",
+      "bossLocale": "zh-CN"
+    },
+    {
+      "x": 741.753,
+      "y": 867.021,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 724.06,
+      "y": 881.603,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 743.21,
+      "y": 907.227,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 745.916,
+      "y": 928.058,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 732.386,
+      "y": 934.1,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 697.625,
+      "y": 903.06,
+      "kind": "pass",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    },
+    {
+      "x": 679.1,
+      "y": 899.519,
+      "kind": "stop",
+      "radius": 3,
+      "layer": 0,
+      "travel": "air"
+    }
+  ],
+  "fences": [],
+  "roads": [],
+  "sourceId": "farm:shiny-360776ed-a6bb-4a67-aada-a73970bf7f5e"
+}

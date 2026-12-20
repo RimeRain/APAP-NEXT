@@ -322,7 +322,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
       <select id="editor-route" disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}
         onChange={e => ed.selectRoute(e.target.value)}>
         <option value="" disabled>{t('editor.new')}</option>
-        {home?.routes.filter(summary => summary.mapId === home.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
+        {routesFor(home?.routes, 'patrol', home?.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
           {summary.name} · {t('task.' + summary.source)}
         </option>)}
       </select>
@@ -397,3 +397,5 @@ export function EditorDialog({ ed }: { ed: Editor }) {
     <p>{t(ed.askDelete ? 'editor.deleteHelp' : 'editor.discardHelp', { name: ed.saved?.name ?? '' })}</p>
   </Dialog>
 }
+
+import { routesFor } from '../routes'

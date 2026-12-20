@@ -6,15 +6,17 @@ import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { initialPlans, savePlans } from './workflowMemory'
 import { appendJobs, type Library } from './workflowPlan'
+import { routesFor } from './routes'
+import { useFarmShiny } from './useFarmShiny'
 
-export type Page = 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
 
 function preferred(routes: Home['routes'], mapId: string, ...ids: (string | undefined)[]) {
-  const local = routes.filter(row => row.mapId === mapId)
+  const local = routesFor(routes, 'patrol', mapId)
   return ids.find(id => local.some(row => row.id === id)) ?? local[0]?.id ?? ''
 }
 
@@ -41,6 +43,7 @@ export function useWorkspaceState() {
   const [markRevision, refreshMarks] = useState(0)
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
+  const farmShiny = useFarmShiny(home)
   const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates)
 
@@ -158,7 +161,7 @@ export function useWorkspaceState() {
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
-    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin))) {
+    if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
     }
@@ -166,7 +169,8 @@ export function useWorkspaceState() {
     setStarting(true)
     try {
       receive(await request('start', { jobs, workflow }))
-      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : 'map')
+      // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
+      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } finally {
       setStarting(false)
     }
@@ -190,7 +194,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, today, failure, retry: () => retry(n => n + 1),
+    page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,
     selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,

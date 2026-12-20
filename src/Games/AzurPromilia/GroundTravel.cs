@@ -51,7 +51,7 @@ public sealed class GroundTravel
         _position = new Positioning(game);
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
-        _movement = new Movement(game.Settings, _planner, game.Calibration);
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
         _mountedTeleportLift = Math.Clamp(mountedTeleportLiftMeters, 0, 12);
         _groundLaunchAdjustSeconds = double.IsFinite(groundLaunchAdjustSeconds)
@@ -72,7 +72,8 @@ public sealed class GroundTravel
         _best = double.PositiveInfinity;
         bool carry = continuous && _canContinue && _wasControlling;
         _canContinue = localStop == null && _route.CanContinueMoving(index);
-        _movement.Reset(newTarget: true, keepMotion: carry);
+        _movement.Reset(newTarget: true, keepMotion: carry,
+            keepBearing: continuous && _wasControlling && point.Travel == Travel.Air && point.Teleport == null);
         _interactions = 0;
         _atOriginSince = null;
         _reviewing = false;
@@ -98,7 +99,7 @@ public sealed class GroundTravel
         _reviewing = false;
         _atOriginSince = null;
         _missingFlightAt = 0;
-        _vertical.Interrupt();
+        _vertical.Interrupt(Environment.TickCount64);
         _lastInteract = _noPromptAt = 0;
         _wasControlling = _atDestination = false;
         _continuity = _game.Discontinuity;
@@ -116,14 +117,16 @@ public sealed class GroundTravel
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
         }
-        if (scene == null || frame == null || (!scene.Flying && !_rotation.FlightGrace(frame.CapturedMs)) || scene.Page != "ap.world")
-            _vertical.Interrupt();
         if (_game.BlockedReason is { } blocked)
         {
             run.Fail(blocked);
             return Arrival.Unavailable;
         }
-        if (scene == null || frame == null) return Arrival.Approaching;
+        if (scene == null || frame == null)
+        {
+            _movement.SuspendFlight();
+            return Arrival.Approaching;
+        }
         if (_route.Flight && !_rotation.LightEffect(frame.CapturedMs))
             _game.Hud.Observe(frame, scene, run, token, _movement.Cruising(run.NowMs) && !_reviewing);
 
@@ -139,7 +142,9 @@ public sealed class GroundTravel
             Reobserve();
         }
         var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
-        if (!_game.IsCurrent(frame)) return Arrival.Approaching;
+        bool current = _game.IsCurrent(frame);
+        if (state != LocationState.Measured || !current) _movement.SuspendFlight();
+        if (!current) return Arrival.Approaching;
         if (state == LocationState.Unavailable) return Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
@@ -153,7 +158,7 @@ public sealed class GroundTravel
                 // Only interrupt vertical hold when keys are actually released on map entry or sustained signal loss;
                 // waiting for the next capture frame must keep tracking the active hold pulse.
                 bool releaseVertical = _vertical.Pending;
-                if (releaseVertical) _vertical.Interrupt();
+                if (releaseVertical) _vertical.Interrupt(run.NowMs);
                 _movement.Halt(run, scene.Page == "ap.world", releaseAll: releaseVertical);
                 if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop &&
                     _position.RecoveryPoint is { } measured)
@@ -169,7 +174,7 @@ public sealed class GroundTravel
             // Brake once. Releasing again on each frame could cut the reverse tap short.
             if (!_reviewing)
             {
-                _vertical.Interrupt();
+                _vertical.Interrupt(run.NowMs);
                 _movement.Halt(run, true, releaseAll: true);
                 _reviewing = true;
             }
@@ -186,6 +191,7 @@ public sealed class GroundTravel
             && !scene.Flying && !_rotation.FlightGrace(frame.CapturedMs))
         {
             _movement.Halt(run, true);
+            _movement.SuspendFlight();
             if (_missingFlightAt == 0) _missingFlightAt = run.NowMs;
             run.Status("nav.checkFlight");
             return run.NowMs - _missingFlightAt < 1800 ? Arrival.Approaching : Skip(run, "nav.flightLost");
@@ -261,18 +267,40 @@ public sealed class GroundTravel
             if (double.IsFinite(_best)) _reanchors = 0;
             _best = remaining;
         }
-        var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token);
-        if (result == DriveResult.Moving && _game.Foreground && _game.IsCurrent(frame))
-            _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs), _vertical.Pending);
+        var result = _movement.Advance(frame, scene, target, here, _canContinue, run, token, _vertical.Pending);
+        if (result == DriveResult.Moving && !_movement.Recovering && _game.Foreground && _game.IsCurrent(frame))
+            _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
+                _vertical.BlocksParty(frame.CapturedMs));
         switch (result)
         {
             case DriveResult.Arrived:
                 _atDestination = true;
+                if (_lastPoint && !_localStop && !_route.Loop && _game.Settings.SwitchParty && target.Kind == WaypointKind.Stop &&
+                    target.Travel == Travel.Air && target.AltitudeSeconds == 0 && !_vertical.Pending &&
+                    _game.Scanner is { Disabled: false } scanner && scene.Page == "ap.world" &&
+                    scene.Overlay == null && !scene.InCombat && (scene.Flying || _rotation.Finishing) && _game.Foreground)
+                {
+                    if (!_game.IsCurrent(frame) || _vertical.BlocksParty(frame.CapturedMs)) return Arrival.Approaching;
+                    if (!_rotation.Finish(run.NowMs, frame.CapturedMs, scene.FrameId, here,
+                            scanner.ScannedFrame == frame.Sequence, out var tap))
+                    {
+                        if (tap is { } action)
+                        {
+                            run.Send(action);
+                            run.MarkPulse();
+                            run.Log.Add("nav.switchParty", action.Key);
+                        }
+                        run.Status("nav.switchParty");
+                        return Arrival.Approaching;
+                    }
+                }
                 if (target.Travel == Travel.Air) return FinishFlight(target, run);
                 if (target.Kind != WaypointKind.Interact) return Arrival.Confirmed;
                 return Interact(scene, run);
             case DriveResult.NoPath:
                 return Recovery(run, "nav.gap", target.Travel == Travel.Air);
+            case DriveResult.TimedOut:
+                return Skip(run, "nav.flightTimeout");
             case DriveResult.Blocked:
             case DriveResult.Reanchor:
                 return Recovery(run, "nav.reanchor", target.Travel == Travel.Air);

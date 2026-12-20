@@ -54,6 +54,20 @@ internal static partial class Program
         Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
         Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
         Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
+        var scanPins = found with { Rows = [.. found.Rows, Pin(8, "discovery.special") with { Source = "farm_shiny:A:8" }] };
+        Check(scanPins.OverlayPins(atlas, false, true, day).Length == 2 &&
+            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Shiny).Single().Id == 8 &&
+            scanPins.OverlayPins(atlas, false, true, day, OverlaySource.Patrol).Single().Id == 2, "special pins follow active task");
+        var reset = new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.FromHours(8));
+        Check(DiscoverySnapshot.ScanStartMs(reset) == reset.ToUnixTimeMilliseconds() &&
+            DiscoverySnapshot.ScanStartMs(reset.AddMilliseconds(-1)) == reset.AddDays(-1).ToUnixTimeMilliseconds(), "line holds reset at 04:00");
+        var pose = new OverlayPose();
+        Check(pose.Read(1499, 1000, new(1, 2)) == (new WorldPoint(1, 2), false) &&
+            pose.Read(1500, 0, null) == (new WorldPoint(1, 2), true) && pose.Read(2000, 1000, new(1, 2)).Point == null,
+            "overlay fades from measurement time and stale samples never extend it");
+        pose.Read(2100, 2100, new(1, 2));
+        pose.Reset();
+        Check(pose.Read(2150, 0, null).Point == null, "overlay clears on transition");
         var node = new WikiPoint("test", "felis", "kibo", "ABC", 3541.572, 6129.9524);
         var pos = node.Position(atlas);
         Check(Math.Abs(pos.X / atlas.MetersPerPixel - 3541.57) < .01 && Math.Abs(pos.Y / atlas.MetersPerPixel - 2062.05) < .01, "wiki to atlas orientation");
@@ -211,8 +225,28 @@ internal static partial class Program
             new(2, 10, [new("a", 2, 2, 3, true, 0, false), new("b", 0, 1, 2, false, 10, false)]),
             new(1, 0, [new("c", 1, 1, 0, false, 0, false)])], 30);
         Check(sequence.Validate(3) == 8, "count repeated steps plus shutdown");
+        Check(sequence.Passes().Select(p => p.Remaining).SequenceEqual([5, 4, 3, 2, 1, 0, 0]),
+            "exhausting a group skips only its remaining repeats, not the next group or shutdown accounting");
+        Job[] maps = [new("daily"), new("farm_shiny", Lines: ["A", "B"]), new("farm_shiny", Lines: ["C", "D"])];
+        var held = new HashSet<string> { "B" };
+        var lines = new FlowGroup(3, 10, [new("lines", 2, 1, 0, false, 0, false)]);
+        Check(!maps[1].AllLinesHeld(held), "finding B leaves A in rotation");
+        held.Add("A");
+        Check(maps[1].AllLinesHeld(held) && !lines.AllLinesHeld(maps, 1, "farm_shiny", held),
+            "a held first map does not stop the next map");
+        held.UnionWith(["C", "D"]);
+        Check(lines.AllLinesHeld(maps, 1, "farm_shiny", held) && !sequence.Groups[0].AllLinesHeld(maps, 1, "farm_shiny", held),
+            "only an exhausted line group stops; explicit waits still run");
+        held.Remove("B");
+        Check(!lines.AllLinesHeld(maps, 1, "farm_shiny", held), "resolving B makes it eligible again");
         Check(sequence.Passes().Select(p => p.Index).SequenceEqual([0, 0, 2, 0, 0, 2, 2]), "reuse prepared route ranges");
         Check(sequence.Passes().Select(p => p.Gap).SequenceEqual([3, 3, 12, 3, 3, 2, 0]), "gap between passes");
+        var looped = new Workflow("plan", "test", "", [new(3, 10,
+            [new("a", 1, 1, 0, false, 0, false), new("b", 0, 1, 0, false, 5, false)])], 0);
+        Check(looped.Validate(1) == 6, "rounds of a loop do not add passes");
+        Check(looped.Passes().Select(p => p.First).SequenceEqual([true, false, true, false, true, false]), "every round starts with its first pass");
+        Check(looped.Passes().Select(p => p.Gap).SequenceEqual([0, 10, 0, 10, 0, 0]), "gap only between rounds");
+        Check(sequence.Passes().Select(p => p.Round).SequenceEqual([1, 1, 1, 2, 2, 2, 1]), "every pass knows the round it belongs to");
         Check(sequence.NextStart(new(2026, 12, 31, 10, 0, 0)) == new DateTime(2027, 1, 1, 8, 15, 0), "schedule tomorrow");
         Check(sequence.NextStart(new(2026, 12, 31, 8, 0, 0)) == new DateTime(2026, 12, 31, 8, 15, 0), "schedule today");
         try { sequence.Validate(2); Check(false, "reject short queue"); }
@@ -378,6 +412,8 @@ internal static partial class Program
         BossStart();
         KiboAssociations(new());
         PartyRotation();
+        FarmMath();
+        FlightProgressChecks();
         Console.WriteLine($"{_passed} checks passed");
     }
 
@@ -387,6 +423,35 @@ internal static partial class Program
         var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
             { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
         var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
+        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && RoutePurpose.Accepts(sample, "farm") &&
+            !RoutePurpose.Accepts(sample, "farm_shiny"),
+            "a line that states no purpose runs with the patrol and the farm task, and not with the farm batch");
+        var farmLine = sample with { Purpose = RoutePurpose.FarmShiny };
+        Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
+            !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),
+            "a line of the farm batch runs with the farm batch only");
+        // A line is known by the identifier it was made with, and by its name only when it has none.
+        Check(sample.Identity == "name:" + sample.Name, "a line made here has no identifier and is known by its name");
+        var identified = sample with { SourceId = "farm:abc" };
+        Check(identified.Identity == "id:farm:abc" && identified with { Name = "renamed" } is { Identity: "id:farm:abc" } &&
+            identified with { Id = "somewhere-else" } is { Identity: "id:farm:abc" },
+            "the identity of a line ignores its stored id and its name once it has an identifier");
+        Check(sample with { SourceId = "" } is { Identity: var byName } && byName == "name:" + sample.Name,
+            "an empty identifier is no identifier");
+        // What a line holds does not depend on which copy it is.
+        string key = sample.ContentKey();
+        var elsewhere = sample with { Id = "elsewhere", Revision = 9, BaseHash = "abc", SourceId = "farm:x" };
+        Check(key == elsewhere.ContentKey(), "the content key ignores the id, the revision, the stored hash and the identifier");
+        var renamed = sample with { Name = "renamed" };
+        var moved = sample with { Points = [.. sample.Points.Select((p, i) => i == 0 ? p with { X = p.X + 1 } : p)] };
+        Check(key != renamed.ContentKey() && key != moved.ContentKey(), "the content key changes with the name and with a point");
+        foreach (var (line, what) in new[] { ((sample with { Purpose = "egg" }), "an unknown purpose"),
+            ((new Route("b", "walk", atlas.Id, "1", 1, points, Purpose: RoutePurpose.FarmShiny)), "a batch line that is not flown") })
+        {
+            bool refused = false;
+            try { line.Checked(atlas); } catch (DataError ex) when (ex.Key == "route.purpose") { refused = true; }
+            Check(refused, what + " is rejected");
+        }
         Check(sample.CanContinueMoving(1), "fly through an aligned smooth segment");
         var hover = sample with { Points = [points[0], points[1] with { AltitudeMode = AltitudeMode.Stop }, points[2]] };
         Check(!hover.CanContinueMoving(1), "stop before a stationary change");
@@ -402,15 +467,25 @@ internal static partial class Program
             Check(rejected, "invalid flight rejected");
         }
         var timer = new VerticalMotion();
+        Check(!timer.BlocksParty(0), "no rotation delay before a vertical command");
         timer.Start(-.95);
         Check(!timer.Ascending && timer.Pulse(0) == 300, "bounded descent");
         Check(timer.Pulse(4000) == 300, "camera gap cannot consume remaining duration");
-        timer.Interrupt();
+        timer.Interrupt(4000);
         Check(timer.Pulse(9000) == 300, "interrupt does not advance clock");
         Check(timer.Pulse(9300) == 300 && timer.Pulse(9550) == 100, "last pulse clipped to budget");
         Check(timer.Pulse(9650) == 0 && !timer.Pending, "finished descent");
+        Check(timer.BlocksParty(9649) && timer.BlocksParty(10049) && !timer.BlocksParty(10050),
+            "wait for a fresh post-descent frame without blocking movement");
         timer.Start(.75);
         Check(timer.Ascending && timer.Pulse(13000) == 300, "fresh climb");
+        timer.Interrupt(13200);
+        timer.Interrupt(13220);
+        Check(timer.Pulse(18000) == 300 && timer.Pulse(18400) == 250 && timer.Pulse(18650) == 0,
+            "a real interruption charges only the elapsed portion once");
+        timer.Start(-.28);
+        Check(timer.Pulse(19000) == 280 && timer.Pulse(19047) == 233 && timer.Pulse(19343) == 0,
+            "a late observation cannot replay the final descent pulse");
     }
 
     private static void Graph()
@@ -439,6 +514,10 @@ internal static partial class Program
     private static void MapMath()
     {
         // The map transform is a similarity in physical pixels, independent of a visible player marker.
+        Check(Geometry.RetryRegistration(true, 20, 1499) && !Geometry.RetryRegistration(true, 2, 1500),
+            "a pinned map gets time to settle even at high frame rates");
+        Check(Geometry.RetryRegistration(false, 1, 0) && !Geometry.RetryRegistration(false, 2, 40),
+            "ordinary relocation still falls back after two misses");
         Check(Geometry.Settled(new(600, 500), new(598, 504), 1080), "small registration jitter");
         Check(!Geometry.Settled(new(600, 500), new(598, 511), 1080), "map still panning vertically");
         Check(!Geometry.Settled(new(600, 500), new(605, 500), 1080), "map still panning horizontally");
@@ -539,7 +618,9 @@ internal static partial class Program
         Check(planner.Find(new(50, 50), new(0, 0)).Length == 0, "blocked start");
         Check(planner.Find(new(50, 90), new(35, 30)).Length == 0, "fence corner");
         Check(planner.Find(new(5, 5), new(15, 5)).Length == 2, "straight");
-        Check(planner.Find(new(5,5), new(15,5), obstruction: new(10,5)).Length > 2, "transient obstacle");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10, 5)]).Length > 2, "transient obstacle");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10,5), new(11,4.5)]).Length > 2, "remembered obstacles");
+        Check(planner.Find(new(5,5), new(15,5), obstructions: [new(5,40)]).Length == 2, "distant obstacle is free");
         Check(planner.Connect(new(5,5),new(15,5, Layer:1)).Length == 0, "no floor jump");
         Check(planner.Connect(new(5,5),new(15,5, Travel:Travel.Air)).Length == 0, "no guessed altitude");
         Check(!Route.GroundLeg(new(2,3,Layer:1),new(5,3,Layer:1),0), "skipped layer is not a landing");

@@ -133,9 +133,9 @@ public sealed class GroundPlanner
         }
     }
 
-    // A temporary obstacle is local to the current target. It never changes stored geometry.
+    // Obstacles come from the caller and never change stored geometry.
     public WorldPoint[] Find(WorldPoint start, WorldPoint goal, CancellationToken token = default,
-        WorldPoint? obstruction = null)
+        IReadOnlyList<WorldPoint>? obstructions = null)
     {
         token.ThrowIfCancellationRequested();
         // Live steering and rejoining call Find directly. Ground snapping and A* cannot describe flight.
@@ -147,7 +147,7 @@ public sealed class GroundPlanner
         var planStart = start;
         var planGoal = goal;
         bool NoBarrier(WorldPoint p, WorldPoint q) =>
-            !(obstruction is { } o && Geometry.Distance(o, p, q) < 1.4) && _walls?.Touches(p, q) != true;
+            obstructions?.Any(o => Geometry.Distance(o, p, q) < 1.4) != true && _walls?.Touches(p, q) != true;
         bool CanSnap(WorldPoint p, WorldPoint q) => _atlas.Contains(q) && NoBarrier(p, q);
         bool allowOutside = _navMesh != null &&
             (_navMesh.HasOutsideLines(_atlas, start) || _navMesh.HasOutsideLines(_atlas, goal));

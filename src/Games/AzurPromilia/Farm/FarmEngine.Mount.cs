@@ -1,0 +1,310 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia.Base;
+
+namespace Apap.Games.AzurPromilia.Farm;
+
+public sealed partial class FarmEngine
+{
+    // ---- Mounting ----
+
+    private void StartMount(RunContext run, long now, Next next)
+    {
+        (_mode, _mountNext) = (Mode.Mount, next);
+        (_mountAttempt, _longAttempt, _longDone, _fromLong) = (1, 0, false, false);
+        (_mountStartedAt, _mountPhase) = (now, MountPhase.Check);
+        _keys.Stop(run);
+    }
+
+    private FarmStep Mount(RunContext run, long now)
+    {
+        if (_script.Tick(now, run)) return FarmStep.Running;
+        switch (_mountPhase)
+        {
+            case MountPhase.Check:
+                if (_flying) return Mounted(run, now);
+                TripleJump(run, now);
+                return FarmStep.Running;
+            case MountPhase.Verify:
+                // Allow the flight HUD to appear after the third jump.
+                if (_flying) return Settled();
+                if (now - _mountAt < 1050) return FarmStep.Running;
+                var afterTap = Wheel();
+                if (afterTap is { Slot: > 0 } open) return Choose(now, open, false);
+                return NoMount(run, now);
+            case MountPhase.AfterEscape:
+                _mountAttempt++;
+                if (_flying) return Mounted(run, now);
+                TripleJump(run, now);
+                return FarmStep.Running;
+            case MountPhase.Confirm:
+                if (_flying) return Mounted(run, now);
+                if (now - _mountAt < 750) return FarmStep.Running;
+                if (!_fromLong) return NoMount(run, now);
+                // A slot was chosen and nothing took off: repeat the jump sequence.
+                (_fromLong, _mountAttempt) = (false, 1);
+                TripleJump(run, now);
+                return FarmStep.Running;
+            case MountPhase.LongHold:
+                _probes = 0;
+                _mountPhase = MountPhase.LongProbe;
+                return FarmStep.Running;
+            case MountPhase.LongProbe:
+                // The wheel only opens once the key is released, so it is looked for over the next second and a half.
+                var opened = Wheel();
+                if (opened is { Slot: > 0 } slot) return Choose(now, slot, true);
+                if (opened is not null) return MountFailed(run, "farmShiny.noFlyingMount");
+                if (++_probes < 7)
+                {
+                    _script.Wait(200);
+                    return FarmStep.Running;
+                }
+                if (_longAttempt >= 2) return MountFailed(run, "farmShiny.mountFailed");
+                _longAttempt++;
+                _script.Wait(250);
+                LongPress(now);
+                return FarmStep.Running;
+            default:
+                return Mounted(run, now);
+        }
+    }
+
+    private void TripleJump(RunContext run, long now)
+    {
+        const int gap = 180;
+        for (int i = 0; i < 3; i++) _script.Add(Tap("jump", 55), i < 2 ? gap : 350);
+        _script.Tick(now, run);
+        _mountAt = now + 2 * gap + 350;
+        _mountPhase = MountPhase.Verify;
+    }
+
+    private FarmStep Settled()
+    {
+        _script.Wait(260);
+        _mountPhase = MountPhase.Settled;
+        return FarmStep.Running;
+    }
+
+    private FarmStep NoMount(RunContext run, long now)
+    {
+        if (_mountAttempt < 3)
+        {
+            // Step away from whatever blocks the mount: backwards first, then sideways.
+            run.Send(Hold(_mountAttempt == 1 ? "backward" : "right", 520));
+            _script.Wait(640);
+            _mountPhase = MountPhase.AfterEscape;
+            return FarmStep.Running;
+        }
+        // Without the wheel title the wheel cannot be read, so the three presses are trusted.
+        if (_vision.Templates.WheelHeader is null) return Mounted(run, now);
+        if (_longDone) return MountFailed(run, "farmShiny.mountFailed");
+        (_longDone, _longAttempt) = (true, 1);
+        LongPress(now);
+        return FarmStep.Running;
+    }
+
+    private void LongPress(long now)
+    {
+        _script.Add(Hold("mount", 800), 800);
+        _mountPhase = MountPhase.LongHold;
+    }
+
+    private FarmStep Choose(long now, Wheel slot, bool fromLong)
+    {
+        // The wheel is laid out in 1080p coordinates.
+        var at = new Pixel(_content.X + (int)Math.Round(slot.CentreX * _content.Width / 1920.0),
+            _content.Y + (int)Math.Round(slot.CentreY * _content.Height / 1080.0));
+        int wait = fromLong ? 460 : 320;
+        _script.Add(new(InputKind.Click, From: at), wait);
+        _mountAt = now + wait;
+        _fromLong = fromLong;
+        _mountPhase = MountPhase.Confirm;
+        return FarmStep.Running;
+    }
+
+    private Wheel? Wheel()
+    {
+        var picture = _vision.Frame1080;
+        return picture is null ? null : MountWheel.Read(picture, _vision.Templates);
+    }
+
+    private FarmStep Mounted(RunContext run, long now)
+    {
+        bool recovery = _mountNext == Next.RecoveryClimb;
+        (_airborne, _notFlyingStreak, _slotTwo) = (true, 0, false);
+        _flightDashAt = _scanSwitchAt = now;
+        _stuck.Reset();
+        ResetSteering();
+        // The height now is assumed to be that of the last point dealt with. The stretch ahead ends at
+        // its next combat point: the rise to its highest point decides how long to climb before setting off.
+        var (peak, along, _) = FarmPath.FlightProfile(_points, _index, _lastHere);
+        double? target = peak ?? _points[_index].HeightM;
+        double reach = along > 1 ? along : _lastHere is { } from ? from.DistanceTo(_points[_index].Position) : 0;
+        _launchHeight = _lastHeight;
+        double?[] known = [target, _launchHeight];
+        _plannedPeak = known.Any(height => height.HasValue) ? known.Max() : null;
+        var climb = FarmPath.PlanClimb(_settings, _launchHeight, target, recovery ? RecoveryLadder.MountHopS : null, reach);
+        _cruiseClimbMs = (int)Math.Round(climb.CruiseS * 1000);
+        _climbInFlight = false;
+        return StartClimb(run, now, climb);
+    }
+
+    /// <summary>Holds the climb key for the planned time. A long climb taps sprint 130 ms in, and again 6.1 s later.</summary>
+    private FarmStep StartClimb(RunContext run, long now, ClimbPlan climb)
+    {
+        int hold = (int)Math.Round(climb.HoldS * 1000);
+        (_mode, _climbStartedAt, _climbUntil) = (Mode.Climb, now, now + hold);
+        _climbDashes.Clear();
+        if (climb.Dash && hold >= 650)
+        {
+            _climbDashes.Enqueue(now + 130);
+            if (hold - 205 >= 6200) _climbDashes.Enqueue(now + 6305);
+        }
+        _keys.SetClimb(run, true);
+        run.Status("farmShiny.climb");
+        return FarmStep.Running;
+    }
+
+    private FarmStep Climb(RunContext run, long now)
+    {
+        _keys.Refresh(run);
+        while (_climbDashes.Count > 0 && now >= _climbDashes.Peek())
+        {
+            _climbDashes.Dequeue();
+            run.Send(Tap("sprint", 75));
+        }
+        if (now < _climbUntil) return FarmStep.Running;
+        _keys.SetClimb(run, false);
+        if (_mountNext == Next.RecoveryClimb) _mode = Mode.Recover;
+        else if (_climbInFlight)
+        {
+            // A climb on the way does not count against the point's time limit.
+            (_mode, _climbInFlight, _lastTickAt) = (Mode.Travel, false, now);
+            _pointStartedAt += now - _climbStartedAt;
+        }
+        else
+        {
+            _mode = Mode.Travel;
+            ResetPoint(now);
+        }
+        return FarmStep.Running;
+    }
+
+    private FarmStep MountFailed(RunContext run, string key)
+    {
+        run.Release();
+        _keys.Forget();
+        run.Log.Add(key);
+        if (_picture is { } picture) MountFailure?.Invoke(picture);
+        if (_mountNext == Next.RecoveryClimb)
+        {
+            _mode = Mode.Recover;
+            return FarmStep.Running;
+        }
+        // Try again two seconds later. The attempt does not count against the point's time limit.
+        _mountRetryAt = run.NowMs + 2000;
+        _pointStartedAt += run.NowMs - _mountStartedAt;
+        _mode = Mode.Travel;
+        return FarmStep.Running;
+    }
+
+    // ---- Landing ----
+
+    private void ResetLandingCheck()
+    {
+        _settle.Reset();
+        _landingCheckAt = null;
+        _landTries = 0;
+    }
+
+    private void StartLand(RunContext run, long now, Next next, int zone)
+    {
+        (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
+        ResetLandingCheck();
+        _keys.Stop(run);
+        _script.Clear();
+        // Nearby nameplates can start landing before the waypoint's arrival test runs.
+        if (next == Next.FightHere || zone >= 0)
+        {
+            run.Release();
+            _landingScan = new LandingScan(_scanSwitchAt, now);
+            _notFlyingStreak = 0;
+            run.Status("farmShiny.landingScan");
+            return;
+        }
+        FirstSlot(now, 100);
+        // Everything else that is still down goes up before the mount is released.
+        _script.Add(new(InputKind.ReleaseAll), 50);
+    }
+
+    private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)
+    {
+        // Step has already checked this fresh frame for a special before any switch or dismount.
+        if (_landingScan is { } scan)
+        {
+            if (_flying)
+            {
+                _notFlyingStreak = 0;
+                if (scan.TakeBrake(now))
+                {
+                    run.Send(Tap("forward", LandingScan.BrakeMs));
+                    run.Log.Add("farmShiny.landingScan", "brake");
+                    return FarmStep.Running;
+                }
+                if (scan.NextKey(now) is { } key)
+                {
+                    run.Send(new(InputKind.Tap, key, 45));
+                    run.Log.Add("farmShiny.landingScan", key);
+                    _scanSwitchAt = now;
+                    _slotTwo = key != "1";
+                }
+                if (!scan.Complete(now)) return FarmStep.Running;
+            }
+            else if (now - _scanSwitchAt < 1500 || ++_notFlyingStreak < 4) return FarmStep.Running;
+            _landingScan = null;
+            run.Status("farmShiny.landing");
+            if (!_flying && _slotTwo) FirstSlot(now, 100);
+            _script.Add(new(InputKind.ReleaseAll), 50);
+        }
+        if (_script.Tick(now, run)) return FarmStep.Running;
+        _landingCheckAt ??= now;
+        bool worldVisible = scene.Page == "ap.world" && scene.Overlay == null && scene.MiniMap != null;
+        if (!worldVisible)
+            _settle.Reset();
+        else if (_settle.Ready(capturedMs, scene.Mounted))
+        {
+            _airborne = false;
+            if (_landNext == Next.FightHere)
+            {
+                _landed = true;
+                StartFight(run, now, _points[_index].Position, null, false, _settle.Since);
+            }
+            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true, _settle.Since);
+            return FarmStep.Running;
+        }
+        if (now - _landingCheckAt >= 6000)
+        {
+            run.Release();
+            run.Log.Add("farmShiny.reviewHud", "landing");
+            return FarmStep.Review;
+        }
+        // Never treat an exhausted dismount retry budget as evidence of landing.
+        if (!worldVisible || !scene.Mounted || _landTries >= 3)
+            return FarmStep.Running;
+        if (_landTries > 0 && now - _landAt < 650) return FarmStep.Running;
+        _landTries++;
+        run.Send(Tap("mount", 55));
+        _landAt = now + 55;
+        _script.Wait(110);
+        return FarmStep.Running;
+    }
+
+    /// <summary>Returns to the first party slot before landing, waiting out the limit between slot switches.</summary>
+    private void FirstSlot(long now, int settleMs)
+    {
+        int limit = _slotTwo ? (int)Math.Max(0, 1200 - (now - _scanSwitchAt)) : 0;
+        if (limit > 0) _script.Wait(limit);
+        _script.Add(Slot(0), settleMs);
+        _slotTwo = false;
+        _scanSwitchAt = now + limit;
+    }
+}

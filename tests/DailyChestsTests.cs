@@ -587,10 +587,10 @@ internal static partial class Program
 
         // Dead-time alignment: planner Stop-mode holds match FlightSpeed.Duration and ChestFlightMath.ArrivalZ.
         var deadOpts = new ChestPlannerOptions(
-            AscendMetersPerSecond: 8.74,
-            DescendMetersPerSecond: 8.72,
-            AscendDeadSeconds: 0.34,
-            DescendDeadSeconds: 0.36);
+            AscendMetersPerSecond: 9.0,
+            DescendMetersPerSecond: 9.0,
+            AscendDeadSeconds: 0.06,
+            DescendDeadSeconds: 0.03);
         var deadSeg = new ChestRoutePlanner([lowToHighCfg], deadOpts).BuildSegments("sprout-valley", wideAtlas, null, [])[0];
         var deadLow = deadSeg.CheckpointsByWaypointIndex.Single(kv => kv.Value.ChestId == "c-low");
         var deadHigh = deadSeg.CheckpointsByWaypointIndex.Single(kv => kv.Value.ChestId == "c-high");

@@ -54,6 +54,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
+        {!hidden.includes('farm_shiny') && item('farm_shiny', 'farm_shiny', Swords)}
         {!hidden.includes('farm') && item('farm', 'farm', Swords)}
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
         {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
@@ -125,6 +126,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
       <p>{t('home.sub')}</p>
     </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
+    {page === 'farm_shiny' && <p className="page-sub">{t('nav.farm_shiny.sub')}</p>}
     <div className="topbar-spacer" />
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -173,7 +175,8 @@ function Shell() {
     rememberAppearance('rail', !folded ? 'small' : 'wide')
     setFolded(!folded)
   }
-  const isMap = (page === 'history' && historyTab === 'history') || page === 'farm' || page === 'map' || page === 'editor'
+  const isMap = (page === 'history' && historyTab === 'history') || page === 'farm' || page === 'farm_shiny' ||
+    page === 'map' || page === 'editor'
   return <div className={'shell' + (folded ? ' folded' : '')}>
     <Rail folded={folded} toggle={fold} />
     <main className={'screen-' + page}>

@@ -15,6 +15,8 @@ export type Waypoint = Point & {
   bossName?: string | null
   bossLocale?: string | null
   height?: number | null
+  /** The world height a point was recorded at, for tasks that climb and descend by the difference. */
+  altitude?: number | null
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
@@ -43,6 +45,8 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   flight: boolean
   previewOnly: boolean
   manualStart: boolean
+  /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
+  purpose?: 'patrol' | 'farm_shiny'
 }
 export type Atlas = {
   id: string
@@ -92,7 +96,7 @@ export type Settings = {
 export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
+  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -102,6 +106,9 @@ export type Job = {
   autoVisit?: boolean
   intervalSec?: number
   quantity?: number
+  /** The lines of a task that runs several: the farm batch names the lines of its batch. */
+  lines?: string[]
+  farmMap?: string
   routeId: string
   rounds: number
   resume: boolean
@@ -113,6 +120,19 @@ export type DailyChestSegment = {
   distanceMeters: number; isCave: boolean; status: 'pending' | 'done' | 'failed'; points: Point[]; chests: DailyChestMarker[]
 }
 export type DailyChestsPlan = { mapId: string; configured: boolean; cycleDate: string; segments: DailyChestSegment[] }
+
+/// Something recorded on a line of the farm batch: a special kibo found on it, or a spot on it that was cleared.
+export type LineEvent = {
+  id: number
+  time: string
+  scope: string
+  line: string
+  kind: string
+  note: string
+  position?: Point | null
+  image: string
+  state: '' | 'caught' | 'false' | 'expired'
+}
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type OverlayOptions = {
@@ -122,6 +142,8 @@ export type OverlayOptions = {
   size: number; range: number; opacity: number; icon: number
 }
 export type Snapshot = {
+  activeLine?: string
+  discoveryRevision?: number
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
@@ -134,6 +156,8 @@ export type Snapshot = {
   workflow?: import('./workflowPlan').FlowProgress | null
   hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
+  /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
+  cleared?: (Point & { mapId: string; remainingMs: number })[]
   mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
@@ -268,6 +292,9 @@ export interface Commands {
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
   cycles: [void, Cycles]
+  lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
+  resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
+  forgetLine: [{ id: number }, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
@@ -283,7 +310,7 @@ export interface Commands {
   deleteRoute: [ById & { baseHash?: string }, boolean]
   preview: [{ route: Route; background?: boolean }, Plan]
   convertRoutes: [{ source: string; mapId: string }, ConvertedLine[]]
-  importRoute: [void, Route | null]
+  importRoute: [{ purpose?: 'farm_shiny' }, Route | null]
   exportRoute: [ById, string | null]
   exportWorkflow: [import('./workflowPlan').WorkflowFile, string | null]
   exportPlaylist: [{ jobs: Job[] }, string | null]

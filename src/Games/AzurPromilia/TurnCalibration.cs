@@ -48,6 +48,9 @@ public sealed class TurnCalibration
 
         if (count < 2 && !calibrated)
         {
+            // An occluded cone can flip by nearly 180 degrees. Require corroboration
+            // before applying a large change, but keep the sample for genuine sensitivity changes.
+            if (measured / PixelsPerDegree is < .45 or > 2.2) return false;
             // One observation can help the next turn, but must not become a saved calibration.
             PixelsPerDegree += .75 * (measured - PixelsPerDegree);
             return true;

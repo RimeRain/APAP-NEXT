@@ -77,7 +77,7 @@ internal static partial class Program
 
         var flight = new GroundPlanner(atlas, flightRoute with { Roads = [[cliffBase, cliffTop]] }, mesh);
         var wall = mesh.CellToWorld(atlas, 20, 20);
-        Check(flight.Find(start, goal, obstruction: wall).SequenceEqual([start, goal]),
+        Check(flight.Find(start, goal, obstructions: [wall]).SequenceEqual([start, goal]),
             "live flight rejoin ignores ground obstruction, roads and mesh wall");
         Check(flight.Find(wall, goal).SequenceEqual([wall, goal]) && flight.Find(start, wall).SequenceEqual([start, wall]),
             "airborne endpoints above blocked terrain stay at their exact coordinates");

@@ -9,7 +9,7 @@ const upcoming = { egg: Egg, check: CheckCheck, record: Mic, follow: Route, gath
   breakLoop: GitBranch, nextLoop: GitBranch }
 type Item = Kind | keyof typeof upcoming
 const groups: { key: string; items: Item[] }[] = [
-  { key: 'explore', items: ['patrol', 'farm', 'egg'] },
+  { key: 'explore', items: ['patrol', 'farm', 'farm_shiny', 'egg'] },
   { key: 'routes', items: ['check', 'record', 'follow'] },
   { key: 'control', items: ['loop', 'wait', 'condition', 'breakLoop', 'nextLoop'] },
   { key: 'finish', items: ['gather', 'shutdown'] },

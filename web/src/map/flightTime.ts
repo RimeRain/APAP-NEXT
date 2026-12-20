@@ -2,7 +2,7 @@ type Mode = 'stop' | 'smooth'
 
 function motion(mode: Mode, up: boolean) {
   if (mode === 'smooth') return up ? { rate: 6.21, dead: .28 } : { rate: 6.06, dead: .19 }
-  return up ? { rate: 8.74, dead: .34 } : { rate: 8.72, dead: .36 }
+  return { rate: 9, dead: up ? .06 : .03 }
 }
 
 // A route always stores signed 900-speed durations. Never rewrite it when telemetry changes.

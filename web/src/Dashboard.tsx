@@ -8,6 +8,7 @@ import { StateTag, Progress } from './Jobs'
 import { useAction, validNumber, type Icon } from './ui'
 import { useWorkspace } from './workspace'
 import { displayPoint } from './kibo'
+import { routesFor } from './routes'
 import { DiscoveryIcon, markerType } from './map/DiscoveryIcon'
 import './dashboard.css'
 
@@ -29,7 +30,7 @@ export default function Dashboard() {
   const { checked } = patrol
   const first = checked[0]
   const mapCount = new Set(checked.map(r => r.mapId)).size
-  const local = home?.routes.filter(r => r.source === 'local') ?? []
+  const local = routesFor(home?.routes, 'patrol').filter(r => r.source === 'local')
   const eggs = today.marks.filter(m => m.kind === 'discovery.egg').length
   const specials = today.marks.filter(m => m.kind === 'discovery.special').length
   const finished = [...today.results.values()].filter(s => s === 'success').length

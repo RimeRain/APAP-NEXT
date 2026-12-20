@@ -1,4 +1,22 @@
+using Apap.Core;
+
 namespace Apap.Games.AzurPromilia;
+
+// Display only. Never publish a retained position back to navigation or discovery.
+public sealed class OverlayPose
+{
+    private WorldPoint? _last;
+    private long _at;
+    public void Reset() => _last = null;
+
+    public (WorldPoint? Point, bool Dim) Read(long now, long stamp, WorldPoint? measured)
+    {
+        if (measured.HasValue && stamp <= now) (_last, _at) = (measured, stamp);
+        long age = now - _at;
+        if (age is < 0 or >= 1000) Reset();
+        return (_last, _last.HasValue && age >= 500);
+    }
+}
 
 public static class OverlayEdge
 {

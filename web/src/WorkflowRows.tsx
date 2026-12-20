@@ -2,20 +2,24 @@ import { FarmOptions } from './FarmOptions'
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
 import type { DailyChestsPlan } from './model'
-import { GitBranch, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
+import { FarmShinyRecords, useFoundEvents } from './FarmShinyRecords'
+import { GitBranch, Sparkles, Swords, ArrowDown, ArrowUp, ChevronDown, Hourglass, Compass, Copy, Egg, Factory, Gift, Mail, Package, Power, Repeat2, Sprout, Trash2 } from 'lucide-react'
 import { Variables } from './Variables'
 import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
+import { routesFor } from './routes'
 import { copy, insert, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
 }
 export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
+  // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
+  const records = useFoundEvents()
   const loop = r.kind === 'loop'
   function number(field: 'repeats' | 'seconds' | 'gap' | 'rounds' | 'quantity', min: number, max: number, key = 'wf.' + field) {
     return <label>{t(key)}<input type="number" min={min} max={max} defaultValue={r[field] || min}
@@ -84,6 +88,21 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       })}
       <small>{t('smelt.help')}</small>
     </div>}
+    {r.kind === 'farm_shiny' && <>
+      <select aria-label={t('wf.map')} value={r.map || ''} onChange={e => patch({ map: e.target.value })}>
+        <option value="">{t('wf.anyFarmShinyMap')}</option>
+        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+      </select>
+      <select aria-label={t('wf.loopSource')} value={r.loopSource ?? 'task'}
+        onChange={e => patch({ loopSource: e.target.value as 'task' | 'workflow' })}>
+        <option value="task">{t('wf.loopOwn')}</option>
+        <option value="workflow">{t('wf.loopWorkflow')}</option>
+      </select>
+      <button onClick={() => go('farm_shiny')}>{t('wf.configureFarmShiny')}</button>
+      <FarmShinyRecords records={records} limit={4}
+        lineName={(id: string) => routesFor(home?.routes, 'farm_shiny').find(s => s.id === id)?.name} />
+      <small className="wf-hint">{(r.loopSource ?? 'task') === 'task' ? t('wf.loopOwnHint') : t('wf.loopWorkflowHint')}</small>
+    </>}
     {r.kind === 'hatch' && <>{check('rescan', 'home.rescanOnce')}{check('autoVisit', 'home.autoVisit')}
       {r.autoVisit && <small>{t('home.autoVisitHint')}</small>}</>}
     {r.kind === 'mill' && <>
@@ -107,7 +126,7 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
 }
 export function WorkflowRows(props: Props) {
   const { list, set, open, toggle, locked, current, pick, out } = props
-  const { home, patrol } = useWorkspace()
+  const { home, patrol, farmShiny } = useWorkspace()
   const [chests, setChests] = useState<DailyChestsPlan[]>([])
   const mapsKey = JSON.stringify([...new Set(list.filter(r => r.kind === 'dailyChests' && r.route)
     .map(r => r.map || home?.atlas.id || ''))])
@@ -136,6 +155,9 @@ export function WorkflowRows(props: Props) {
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
       : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
         chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
+      : r.kind === 'farm_shiny' ? [r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'),
+        t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
+        t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
       : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''

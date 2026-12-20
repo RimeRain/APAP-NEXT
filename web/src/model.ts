@@ -59,6 +59,7 @@ export type Route = {
 export type ConvertedLine = {
   name: string; mapId: string; folder: string; farm: boolean; notes: string[]
   route?: Route; approach?: Route; error?: string
+  issue?: string; choices?: { label: string; distance: number; start: Waypoint }[]
 }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   source: 'local' | 'builtin' | 'workshop'
@@ -126,6 +127,7 @@ export type Job = {
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean
+  millUntilEmpty?: boolean
   loop?: boolean
   rescan?: boolean
   autoVisit?: boolean
@@ -193,6 +195,7 @@ export type Snapshot = {
   goalIndex: number
   goalCount: number
   completedActions?: number
+  millProgress?: { recipe?: number | null; completed: number; total: number; occupied: number }
   remainingSeconds?: number
   round: number
   rounds: number
@@ -241,6 +244,7 @@ export type Home = {
   snapshot: Snapshot
   version: string
   dataRoot: string
+  canInstallUpdate: boolean
 }
 export type WindowItem = {
   windowId: number
@@ -314,7 +318,19 @@ type ById = { id: string }
 type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
+  release?: { version: string; published: string; notes: string; size: number }
+  bytes: number
+}
+
 export interface Commands {
+  checkUpdate: [void, UpdateStatus]
+  downloadUpdate: [void, UpdateStatus]
+  updateStatus: [void, UpdateStatus]
+  cancelUpdate: [void, boolean]
+  applyUpdate: [void, boolean]
+  openReleases: [void, boolean]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]

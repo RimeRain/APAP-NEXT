@@ -370,21 +370,20 @@ public sealed class GameLibrary
         }
     }
 
-    private sealed record ReliefNodes(KiboSite[] Teleports);
     private sealed record ReliefData(string MapId, int Width, int Height, int Cols, int Rows,
         string? Decimeters, KiboSite[]? Teleports, string? MapVersion = null);
 
     public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
         RouteConversion.Read(source, fallbackMap, id =>
         {
-            var atlas = AssetsFor(id).Atlas;
+            var assets = AssetsFor(id);
+            var atlas = assets.Atlas;
             var origins = _library.Values.Where(v => v.Source == RouteSource.Builtin && v.Route.MapId == id &&
                     v.Route.MapVersion == atlas.Version && v.Route.ClientLocale == _locale)
                 .Select(v => v.Route.Points[0]).Where(p => p.BossName != null && p.Teleport.HasValue).ToArray();
-            string path = Path.Combine(_content, "kibo", "v1", $"relief-{id}.json");
-            var nodes = File.Exists(path) ? JsonFile.Read<ReliefNodes>(path).Teleports : [];
-            return new(atlas, origins, nodes.Where(n => n.Teleportable)
-                .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
+            var nodes = assets.Teleports;
+            return new(atlas, origins, nodes.Select(n => new WorldPoint(n.X * atlas.MetersPerPixel,
+                n.Y * atlas.MetersPerPixel)).ToArray(), assets.Terrain, nodes.Select(n => n.Label).ToArray());
         }, cancel);
 
     public RouteSummary[] Routes()

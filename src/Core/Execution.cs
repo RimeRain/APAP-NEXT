@@ -7,7 +7,7 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
     int Cooldown = 5, int Dwell = 0,
     bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
-    ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null)
+    ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
@@ -33,13 +33,15 @@ public interface IActivity : IDisposable
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
+public sealed record ProductionProgress(int? Recipe, int Completed, int Total, int Occupied);
+
 public sealed record ProgressView(
     string Status = "task.idle", string Page = "", string Overlay = "",
     int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
-    SpatialFix? Spatial = null);
+    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,

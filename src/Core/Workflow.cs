@@ -116,7 +116,7 @@ public sealed record Workflow(string Plan, string Name, string Clock, FlowGroup[
                 string type = target switch
                 {
                     "seconds" when spec == null => "seconds",
-                    "rounds" when spec != null => "int",
+                    "rounds" when spec != null && !jobs.Skip(index).Take(step.Count).Any(j => j.MillUntilEmpty) => "int",
                     "quantity" when spec?.Fields.Contains("quantity") == true => "int",
                     "rescan" when spec?.Fields.Contains("rescan") == true => "bool",
                     "high" when spec?.Fields.Contains("preferHighQuality") == true => "bool",

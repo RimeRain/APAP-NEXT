@@ -278,7 +278,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
-            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
+            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
             Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
@@ -340,7 +340,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             lock (_control)
             {
-                if (_closed || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
+                if (_closed || _updating || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
             }
             Start([new Job("hatch", AutoVisit: true)], intent, null, revisit: true);
             _log.Add("hatch.waking");
@@ -422,6 +422,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
+        if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :

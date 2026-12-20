@@ -14,6 +14,7 @@ import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon 
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
+import { flightDraft, routesFor, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -162,31 +163,60 @@ function FlightFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   </div>
 }
 
+function VerticalFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
+  const target = wp.vertical
+  const relative = target?.aboveGround != null
+  const tolerance = target?.tolerance ?? 3
+  return <div className="point-flight">
+    <Field label={t('editor.reference')}>
+      <select value={relative ? 'aboveGround' : 'z'} onChange={e => ed.patch({ vertical: e.target.value === 'z'
+        ? { z: NaN, tolerance } : { aboveGround: NaN, tolerance } })}>
+        <option value="z">{t('editor.absolute')}</option>
+        <option value="aboveGround">{t('editor.relative')}</option>
+      </select>
+    </Field>
+    <Field label={t('editor.targetZ')}>
+      <Numeric value={target?.aboveGround ?? target?.z ?? NaN} min={relative ? 0 : -2000} max={5000}
+        onChange={v => ed.patch({ vertical: relative ? { aboveGround: v, tolerance } : { z: v, tolerance } }, 'vertical')}/>
+    </Field>
+    <Field label={t('editor.tolerance')}>
+      <Numeric value={tolerance} min={Number.MIN_VALUE} onChange={v => ed.patch({ vertical: relative
+        ? { aboveGround: target?.aboveGround ?? NaN, tolerance: v } : { z: target?.z ?? NaN, tolerance: v } }, 'tolerance')}/>
+    </Field>
+  </div>
+}
+
 function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const relief = useRelief()
   const { patch } = ed
+  const xyz = ed.route?.spatialVersion === 1
+  const shiny = ed.route?.purpose === 'farm_shiny'
   const heightSource = t(wp.height != null ? 'editor.estimatedHeight' : relief ? 'map.groundZ' : 'editor.unknownHeight')
   const canCamp = wp.travel === 'ground' && (wp.kind === 'stop' || wp.kind === 'pass')
   return <fieldset disabled={!!ed.sketch} className="waypoint-body" aria-label={t('editor.details')}>
     <div className="point-position">
       <Field label={t('editor.x')}><Numeric value={wp.x} onChange={x => patch({ x }, 'x')}/></Field>
       <Field label={t('editor.y')}><Numeric value={wp.y} onChange={y => patch({ y }, 'y')}/></Field>
-      <Field label={t('editor.z', { source: heightSource })}>
+      {!ed.route?.flight && <Field label={t('editor.z', { source: heightSource })}>
         <input type="number" step="any" value={wp.height ?? ''} placeholder={relief?.elevation(wp)?.toFixed(1) ?? t('editor.unknownHeight')}
           onChange={e => patch({ height: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : null }, 'height')}/>
-      </Field>
+      </Field>}
+      {ed.route?.flight && !xyz && shiny && <Field label={t('editor.recordedZ')}>
+        <input type="number" step="any" value={wp.altitude ?? ''} onChange={e => patch({
+          altitude: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : null }, 'altitude')}/>
+      </Field>}
     </div>
     <div className="point-travel">
       <Field label={t('editor.kind')}>
         <select value={wp.kind} onChange={e => patch({ station: null, kind: e.target.value as PointKind })}>
-          {['stop', 'pass', 'interact', 'takeoff', 'land'].map(kind =>
-            <option key={kind} value={kind}>{t('kind.' + kind)}</option>)}
+          {(ed.route?.flight ? ed.index === 0 ? ['takeoff'] : ['stop', 'pass'] : ['stop', 'pass', 'interact', 'takeoff', 'land']).map(kind =>
+            <option key={kind} value={kind}>{t(shiny && kind === 'stop' ? 'editor.combat' : 'kind.' + kind)}</option>)}
         </select>
       </Field>
       <Field label={t('editor.radius')}><Numeric value={wp.radius} {...waypointLimits.radius}
         onChange={radius => patch({ radius }, 'radius')}/></Field>
       <Field label={t('editor.travel')}>
-        <select value={wp.travel} onChange={e => patch({ station: null, travel: e.target.value as Waypoint['travel'] })}>
+        <select disabled={ed.route?.flight} value={wp.travel} onChange={e => patch({ station: null, travel: e.target.value as Waypoint['travel'] })}>
           <option value="ground">{t('travel.ground')}</option>
           <option value="air">{t('travel.air')}</option>
         </select>
@@ -197,7 +227,8 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
     {wp.kind === 'interact' && <Field label={t('editor.interaction')} help={t('editor.interactionHint')}>
       <input value={wp.interaction} onChange={e => patch({ interaction: e.target.value }, 'interaction')}/>
     </Field>}
-    {ed.route?.flight ? <FlightFields ed={ed} wp={wp}/>
+    {xyz ? (ed.index > 0 || wp.vertical) && <VerticalFields ed={ed} wp={wp}/>
+      : ed.route?.flight ? !shiny && <FlightFields ed={ed} wp={wp}/>
       : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
     {canCamp && <StationFields ed={ed} wp={wp}/>}
     <div className="point-transfer">
@@ -253,7 +284,7 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
     {route.points.map((wp, i) => {
       const active = ed.index === i
       const expanded = active && expandedIndex === i
-      const valid = validWaypoint(wp)
+      const valid = validWaypoint(wp) && (!route.spatialVersion || validVertical(wp, i))
       const coords = Number.isFinite(wp.x) && Number.isFinite(wp.y) ? pointLabel(wp, relief) : t('common.empty')
       return <li
         key={i}
@@ -265,7 +296,7 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
             title={[t(expanded ? 'editor.collapsePoint' : 'editor.expandPoint'), wp.interaction, coords].filter(Boolean).join(' · ')}
             onClick={() => toggle(i)}>
             <span className="waypoint-index">{i + 1}</span>
-            <span className="waypoint-kind line">{wp.station ? t('farm.base') : wp.interaction || t('kind.' + wp.kind)}</span>
+            <span className="waypoint-kind line">{wp.station ? t('farm.base') : wp.interaction || t(route.purpose === 'farm_shiny' && wp.kind === 'stop' ? 'editor.combat' : 'kind.' + wp.kind)}</span>
             <span className="waypoint-coords line">{coords}</span>
             {wp.teleport && <Signpost size={14} className="waypoint-tp" aria-label={t('map.teleport')}/>}
             {!valid && <AlertCircle size={15} className="danger" aria-label={t('editor.invalidPoint', { n: i + 1 })}/>}
@@ -278,9 +309,9 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
           </button>
           {expanded && <div className="actions">
             <IconButton icon={Crosshair} label={t('editor.selection')} disabled={!!ed.sketch} onClick={() => ed.select(i)}/>
-            <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || !!ed.sketch} onClick={() => ed.shift(i - 1)}/>
-            <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || !!ed.sketch} onClick={() => ed.shift(i + 1)}/>
-            <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={!!ed.sketch} onClick={ed.removePoint}/>
+            <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || (route.flight && i === 1) || !!ed.sketch} onClick={() => ed.shift(i - 1)}/>
+            <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || (route.flight && !i) || !!ed.sketch} onClick={() => ed.shift(i + 1)}/>
+            <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={!!ed.sketch || (route.flight && !i && last > 0)} onClick={ed.removePoint}/>
           </div>}
         </div>
         {expanded && <PointFields key={route.points.length} ed={ed} wp={wp}/>}
@@ -315,16 +346,18 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const [revealTick, setRevealTick] = useState(0)
   const { route, current, busy, saved, copyOnly, inUse, conflict, changed } = ed
   const isLocal = saved?.source === 'local'
-  const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && route.name.trim() && route.points.length > 0
+  const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && route.name.trim() && route.points.length >= (route.spatialVersion ? 2 : 1)
   return <aside className="inspector editor">
     <div className="editor-head">
       <label htmlFor="editor-route">{t('editor.routes')}</label>
       <select id="editor-route" disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}
         onChange={e => ed.selectRoute(e.target.value)}>
         <option value="" disabled>{t('editor.new')}</option>
-        {routesFor(home?.routes, 'patrol', home?.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
+        {(['patrol', 'farm_shiny'] as const).map(purpose => <optgroup key={purpose} label={t('task.' + purpose)}>
+        {routesFor(home?.routes, purpose, home?.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
           {summary.name} · {t('task.' + summary.source)}
         </option>)}
+        </optgroup>)}
       </select>
       <div className="actions">
         <ImportRoute compact onImported={edit}/>
@@ -339,8 +372,18 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
               <Field label={t('editor.name')}>
                 <input maxLength={100} value={route.name} onChange={e => ed.commit({ ...route, name: e.target.value }, ed.index, 'name')}/>
               </Field>
-              <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })}/>
+              {!route.flight && <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })}/>}
             </div>
+            {!route.id && !route.points.length && <Field label={t('editor.routeType')}>
+              <select value={route.flight ? route.purpose : 'ground'} onChange={e => ed.commit(e.target.value === 'ground'
+                ? { ...route, flight: false, purpose: 'patrol', spatialVersion: null, previewOnly: false }
+                : flightDraft(route, e.target.value === 'farm_shiny' ? 'farm_shiny' : 'patrol'))}>
+                <option value="ground">{t('editor.groundRoute')}</option>
+                <option value="patrol">{t('editor.xyzPatrol')}</option>
+                <option value="farm_shiny">{t('editor.xyzShiny')}</option>
+              </select>
+            </Field>}
+            {route.spatialVersion && <small>{t('editor.xyzPreview')}</small>}
             <div className="caption editor-summary">
               <small>{t('editor.pointCount', { n: route.points.length })} · {t('map.version', { version: route.mapVersion })}</small>
               <PlanInfo preview={preview}/>
@@ -397,5 +440,3 @@ export function EditorDialog({ ed }: { ed: Editor }) {
     <p>{t(ed.askDelete ? 'editor.deleteHelp' : 'editor.discardHelp', { name: ed.saved?.name ?? '' })}</p>
   </Dialog>
 }
-
-import { routesFor } from '../routes'

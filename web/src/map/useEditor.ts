@@ -4,6 +4,7 @@ import type { Atlas, Point, Route, Waypoint } from '../model'
 import { t } from '../text'
 import { notify, useAction, validNumber } from '../ui'
 import { useWorkspace } from '../workspace'
+import { newWaypoint, validVertical } from '../routes'
 
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
@@ -69,7 +70,8 @@ export function useEditor(editing: boolean) {
   const route = draft?.now.route
   const index = draft?.now.index ?? -1
   const current = route?.points[index]
-  const invalidPoint = route?.points.findIndex(point => !validWaypoint(point)) ?? -1
+  const invalidPoint = route?.points.findIndex((point, i) => !validWaypoint(point) ||
+    (route.spatialVersion === 1 && !validVertical(point, i))) ?? -1
   const saved = home?.routes.find(row => row.id === route?.id)
   const changed = draft?.base !== route || !!sketch
   const inUse = useRouteInUse(route?.id)
@@ -201,9 +203,7 @@ export function useEditor(editing: boolean) {
     } else if (tool === 'point' || tool === 'insert') {
       const points = route.points.slice()
       const target = tool === 'insert' ? index + 1 : points.length
-      points.splice(target, 0, {
-        ...p, kind: 'stop', radius: 3, layer: current?.layer ?? 0, travel: route.flight ? 'air' : 'ground', interaction: '',
-      })
+      points.splice(target, 0, newWaypoint(route, p, target, current?.layer ?? 0))
       commit({ ...route, points }, target)
       setSection('list')
     }

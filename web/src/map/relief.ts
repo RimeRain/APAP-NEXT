@@ -1,4 +1,4 @@
-import type { Atlas, Point } from '../model'
+import type { Atlas, Point, VerticalTarget } from '../model'
 import type { KiboSite } from '../kibo'
 
 export type ReliefData = {
@@ -29,6 +29,11 @@ export function projectRelief(atlas: Atlas, data: ReliefData) {
 }
 export type Relief = ReturnType<typeof projectRelief>
 
-export function heightAt(point: Point & { height?: number | null; altitude?: number | null }, relief: Relief) {
+export function heightAt(point: Point & { height?: number | null; altitude?: number | null; vertical?: VerticalTarget | null }, relief: Relief) {
+  if (point.vertical) {
+    if (point.vertical.z != null) return point.vertical.z
+    const ground = relief?.elevation(point)
+    return ground == null ? undefined : ground + point.vertical.aboveGround
+  }
   return point.z ?? point.altitude ?? point.height ?? relief?.elevation(point)
 }

@@ -9,7 +9,11 @@ export type SpatialFix = Readonly<{
 }>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
+export type VerticalTarget = { tolerance: number } & (
+  { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
+)
 export type Waypoint = Point & {
+  vertical?: VerticalTarget | null
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
@@ -28,7 +32,11 @@ export type Waypoint = Point & {
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
+export type RoutePurpose = 'patrol' | 'farm_shiny'
 export type Route = {
+  purpose?: RoutePurpose
+  sourceId?: string | null
+  spatialVersion?: 1 | null
   id: string
   baseHash?: string
   name: string
@@ -54,7 +62,7 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   previewOnly: boolean
   manualStart: boolean
   /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
-  purpose?: 'patrol' | 'farm_shiny'
+  purpose?: RoutePurpose
 }
 export type Atlas = {
   id: string

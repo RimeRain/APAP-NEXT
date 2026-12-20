@@ -15,6 +15,16 @@ public enum Travel { Ground, Air }
 public enum AltitudeMode { Stop, Smooth }
 public enum RouteSource { Local, Builtin, Workshop }
 
+/// <summary>Exactly one height reference. Tolerance is the half-width in metres.</summary>
+public sealed record VerticalTarget(double Tolerance, double? Z = null, double? AboveGround = null)
+{
+    internal bool Valid => (Z.HasValue != AboveGround.HasValue) && double.IsFinite(Tolerance) && Tolerance > 0 &&
+        (Z is null or >= -2000 and <= 5000) && (AboveGround is null or >= 0 and <= 5000);
+
+    public double? Absolute(double? groundZ) => Valid && (Z ?? (groundZ + AboveGround)) is double z &&
+        double.IsFinite(z) ? z : null;
+}
+
 public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = "auto",
     WorldPoint[]? Inner = null, WorldPoint[]? Outer = null, WorldPoint[]? Sweep = null, int Laps = 1,
     int BossCampKills = 5, double BossRespawnS = 60, int BossDailyLimit = 5)
@@ -66,7 +76,7 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
     AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
-    double? Altitude = null, FarmStation? Station = null)
+    double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -78,7 +88,7 @@ public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
     bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol, FarmPreset? FarmOptions = null,
-    string? SourceId = null)
+    string? SourceId = null, int? SpatialVersion = null)
 {
     /// <summary>
     /// What the line was before it was stored here: the identifier it has where it was made. It does not
@@ -86,6 +96,12 @@ public sealed record Route(
     /// even after one of them was corrected. A line made in the editor has none.
     /// </summary>
     public string Identity => SourceId is { Length: > 0 } source ? "id:" + source : "name:" + Name;
+
+    public bool CombatStop(Waypoint point) => Purpose == RoutePurpose.FarmShiny && point.Kind == WaypointKind.Stop;
+
+    // Older shiny lines used a fixed transit radius regardless of the stored editor radius.
+    public double ArrivalRadius(int index) => SpatialVersion == null && Purpose == RoutePurpose.FarmShiny && index > 0
+        ? 6.5 : Points[index].Radius;
 
     /// <summary>
     /// What a line holds, without the three fields that only tell which copy it is: its id, its revision
@@ -144,6 +160,8 @@ public sealed record Route(
         if (!RoutePurpose.Known(Purpose) || Purpose == RoutePurpose.FarmShiny && !Flight) throw new DataError("route.purpose");
         if (Points == null || (!editing && Points.Length == 0) || Points.Length > 4096)
             throw new DataError("route.pointCount");
+        if (SpatialVersion != null && (SpatialVersion != 1 || !Flight || !editing && Points.Length < 2))
+            throw new DataError("route.spatialVersion");
         if (!editing && (string.IsNullOrWhiteSpace(Name) || Name.Length > 100))
             throw new DataError("route.name");
         if (FarmOptions is { } preset && (preset.Axis != null && !BattleSequence.Valid(preset.Axis) ||
@@ -157,6 +175,11 @@ public sealed record Route(
             if (point == null || !atlas.Contains(point.Position) ||
                 (point.Teleport is { } anchor && !atlas.Contains(anchor)))
                 throw new DataError("route.bounds");
+            if (SpatialVersion == null ? point.Vertical != null :
+                point.Altitude != null || point.AltitudeSeconds != 0 || point.AltitudeMode != AltitudeMode.Stop ||
+                point.Height != null || point.Vertical is { Valid: false } ||
+                (!editing && i > 0 && point.Vertical == null) || !(point.Radius is >= .5 and <= 60))
+                throw new DataError("route.verticalTarget");
             if (point.Station is { } area)
             {
                 area.Check(atlas, point.Position);
@@ -184,7 +207,9 @@ public sealed record Route(
         }
         var fences = Lines(Fences, 3, atlas, editing);
         var roads = Lines(Roads, 2, atlas, editing);
-        return this with { Points = points, Fences = fences, Roads = roads, Name = Name?.Trim() ?? "" };
+        // Persist previewOnly as well: timed controllers must never interpret XYZ as level flight.
+        return this with { Points = points, Fences = fences, Roads = roads, Name = Name?.Trim() ?? "",
+            PreviewOnly = PreviewOnly || SpatialVersion != null };
     }
 
     private static WorldPoint[][] Lines(WorldPoint[][]? lines, int minCount, AtlasInfo atlas, bool editing)

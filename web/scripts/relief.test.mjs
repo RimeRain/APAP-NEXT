@@ -12,6 +12,10 @@ test('terrain interpolation uses the displayed north-up atlas, with measured hei
   assert.equal(field.elevation({x: 2048, y: 2048}), 30)
   assert.equal(field.elevation({x: -1, y: 4}), undefined)
   assert.equal(heightAt({x: 4,y: 3, height: 0}, field), 0)
+  const target = {x: 1024, y: 1024, vertical: {aboveGround: 20, tolerance: 3}}
+  assert.equal(heightAt(target, field), 35)
+  assert.equal(heightAt(target, undefined), undefined)
+  assert.equal(heightAt({...target, vertical: {z: 0, tolerance: 2}}, undefined), 0)
   assert.equal(field.teleports[0].x, 2)
   assert.equal(heightAt(field.teleports[0], field), 9)
   assert.equal(projectRelief({...atlas,id:'sprout-valley'}, data), undefined)

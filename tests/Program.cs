@@ -40,6 +40,10 @@ internal static partial class Program
         Check(trail.Read(1, 1, 9, [new(4, 4)]).Length == 1, "missing history breaks trail");
         Check(trail.Read(1, 2, 1, [new(5, 5)]).Single().X == 5, "next patrol round clears trail");
         Check(trail.Read(2, 2, 1, [new(6, 6)]).Single().X == 6, "next run clears trail");
+        var segmentTrail = new PatrolTrail();
+        Check(segmentTrail.Read(2, 2, 2, [new(6, 6), new(80, 90), new(81, 90)])
+            .SequenceEqual([new WorldPoint(80, 90), new WorldPoint(81, 90)]),
+            "new chest segment excludes the previous departure from the rolling track");
         Discovery Pin(long id, string kind, string? review = null) => new(id, DateTimeOffset.UnixEpoch,
             kind, new(250, 400), "felis", "mini", "", review);
         var found = new DiscoverySnapshot([

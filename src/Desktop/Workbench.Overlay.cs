@@ -63,7 +63,8 @@ internal sealed partial class Workbench
     internal OverlaySample? Sample => _sample;
     internal long Capture => _device.Status.CaptureId;
     internal bool Automating => _engine.Active;
-    internal bool Patrolling => _engine.ActivePlugin is "patrol" or "farm_shiny";
+    private static bool UsesRouteOverlay(string? plugin) => plugin is "patrol" or "farm_shiny" or "daily-chests";
+    internal bool Patrolling => UsesRouteOverlay(_engine.ActivePlugin);
     private string WikiFile => Path.Combine(_root, "cache", "wiki-map.json");
     private string ProgressFile => Path.Combine(_root, "wiki-progress.json");
     private volatile WikiMap? _wiki;
@@ -197,6 +198,7 @@ internal sealed partial class Workbench
         WorldPoint[]? combatStops = null;
         OverlaySource? pinSource = null;
         string? lastLine = null;
+        ChestDisplay? lastChest = null;
         long lastRun = -1, lastCount = -1, lastPose = -1;
         OverlayView? view = null;
         OverlayOptions? prior = null;
@@ -236,13 +238,17 @@ internal sealed partial class Workbench
                     var library = _library;
                     bool active = run.State is RunState.Running or RunState.Paused;
                     bool shiny = active && run.Plugin == "farm_shiny";
-                    bool patrol = active && run.Plugin is "patrol" or "farm_shiny";
+                    bool patrol = active && UsesRouteOverlay(run.Plugin);
+                    bool daily = active && run.Plugin == "daily-chests";
+                    var chest = daily && _chestDisplay is { } current && current.Id == run.RouteId &&
+                        current.RunId == run.RunId ? current : null;
                     bool scanning = active && run.Plugin == "explore" && _exploration?.Options.Scan == true;
                     var source = shiny ? OverlaySource.Shiny : patrol || scanning ? OverlaySource.Patrol : OverlaySource.Both;
                     var line = shiny ? run.Live.ActiveLine ?? run.RouteId : run.RouteId;
-                    var id = active ? _runMaps.GetValueOrDefault(line) : null;
-                    if (patrol != wasPatrol || lastLine != line || lastRun != run.RunId)
+                    var id = daily ? chest?.Map : active ? _runMaps.GetValueOrDefault(line) : null;
+                    if (patrol != wasPatrol || lastLine != line || lastRun != run.RunId || !ReferenceEquals(lastChest, chest))
                     {
+                        lastChest = chest;
                         reader?.ResetPose();
                         lastLine = line;
                         trail = new();
@@ -256,7 +262,7 @@ internal sealed partial class Workbench
                         _overlayStatus = "hud.suspended";
                         continue;
                     }
-                    var route = patrol ? _patrolRoutes.GetValueOrDefault(line) : null;
+                    var route = daily ? chest?.Segment : patrol ? _patrolRoutes.GetValueOrDefault(line) : null;
                     if (string.IsNullOrEmpty(id)) id = library.Atlas.Id;
                     if (reader == null || settings != _settings || capture != frame.CaptureId || assets?.Atlas.Id != id ||
                         (library.Atlas.Id == id && (library.Atlas != assets.Atlas || library.MapPath != assets.MapPath)))
@@ -334,16 +340,18 @@ internal sealed partial class Workbench
                     if (show && options.Planned && planned == null)
                     {
                         planned = route;
-                        if (shiny)
+                        if (shiny || daily)
                         {
                             WorldPoint[] points = [.. route!.Points.Select(p => p.Position)];
                             plan = new([new Leg(0, points.Length - 1, points, false, 0, Travel.Air)], 0);
-                            combatStops = [.. route.Points.Where(route.CombatStop).Select(p => p.Position)];
+                            if (shiny) combatStops = [.. route.Points.Where(route.CombatStop).Select(p => p.Position)];
                         }
                         else try { plan = new GroundPlanner(assets.Atlas, route!, assets.NavMesh).Plan(route!, token); }
                         catch (DataError error) { NoteFault(error); }
                     }
-                    var path = route != null && options.Trail ? trail.Read(run.RunId, run.Round, run.MeasuredCount, run.Measured) : null;
+                    // Replanned chest segments share a run; exclude measurements before this departure.
+                    var count = Math.Max(0, run.MeasuredCount - (chest?.TrailStart ?? 0));
+                    var path = route != null && options.Trail ? trail.Read(run.RunId, run.Round, count, run.Measured) : null;
                     lastCount = run.MeasuredCount;
                     if (Environment.TickCount64 - frame.CapturedMs > 500)
                     {

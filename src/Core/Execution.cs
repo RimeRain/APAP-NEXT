@@ -69,6 +69,7 @@ public sealed class RunContext
     public RunJournal Journal { get; }
     public RecentLog Log { get; }
     public ProgressView Live => Volatile.Read(ref _current);
+    public long MeasuredCount { get { lock (_gate) return _measuredCount; } }
     public long NowMs => Environment.TickCount64;
 
     internal string Plugin { get; init; } = "";

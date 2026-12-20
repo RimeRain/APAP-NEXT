@@ -465,15 +465,25 @@ internal static partial class Program
             Check(rejected, "invalid flight rejected");
         }
         var timer = new VerticalMotion();
+        Check(!timer.BlocksParty(0), "no rotation delay before a vertical command");
         timer.Start(-.95);
         Check(!timer.Ascending && timer.Pulse(0) == 300, "bounded descent");
         Check(timer.Pulse(4000) == 300, "camera gap cannot consume remaining duration");
-        timer.Interrupt();
+        timer.Interrupt(4000);
         Check(timer.Pulse(9000) == 300, "interrupt does not advance clock");
         Check(timer.Pulse(9300) == 300 && timer.Pulse(9550) == 100, "last pulse clipped to budget");
         Check(timer.Pulse(9650) == 0 && !timer.Pending, "finished descent");
+        Check(timer.BlocksParty(9649) && timer.BlocksParty(10049) && !timer.BlocksParty(10050),
+            "wait for a fresh post-descent frame without blocking movement");
         timer.Start(.75);
         Check(timer.Ascending && timer.Pulse(13000) == 300, "fresh climb");
+        timer.Interrupt(13200);
+        timer.Interrupt(13220);
+        Check(timer.Pulse(18000) == 300 && timer.Pulse(18400) == 250 && timer.Pulse(18650) == 0,
+            "a real interruption charges only the elapsed portion once");
+        timer.Start(-.28);
+        Check(timer.Pulse(19000) == 280 && timer.Pulse(19047) == 233 && timer.Pulse(19343) == 0,
+            "a late observation cannot replay the final descent pulse");
     }
 
     private static void Graph()

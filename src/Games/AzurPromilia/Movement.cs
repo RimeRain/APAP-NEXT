@@ -7,7 +7,7 @@ namespace Apap.Games.AzurPromilia;
 public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
-public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration)
+public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
 {
     private PathCursor? _path;
     private WorldPoint? _previous;
@@ -47,7 +47,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private bool _escapeLeft;
     private FlightProgress? _flight;
 
-    public void Reset(bool newTarget = false, bool keepMotion = false)
+    public void Reset(bool newTarget = false, bool keepMotion = false, bool keepBearing = false)
     {
         _path = null;
         _passed = false;
@@ -64,7 +64,12 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _stuck.RecoveryCompleted();
         _previous = _lastForward = null;
         _pulseUntil = _turnUntil = _recoveryUntil = _unorientedAt = _lastAt = _lastProgress = _replanAt = 0;
-        _beforeTurn = _travelHeading = _expectedCamera = null;
+        // Braking at an airborne bend can reverse the arrow and expose a false camera cone.
+        // Keep a bearing only if the incoming displacement independently agreed with it.
+        if (!keepBearing || _travelHeading is not { } travel || _expectedCamera is not { } camera ||
+            Math.Abs(Geometry.Turn(camera, travel)) >= 21)
+            _expectedCamera = null;
+        _beforeTurn = _travelHeading = null;
         _turnsWithoutMotion = 0;
         _speed = settings.MoveMetersPerSecond;
         _moving = false;
@@ -75,6 +80,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal void SuspendFlight() => _flight?.Suspend();
     internal double Speed => Math.Max(_speed, settings.MoveMetersPerSecond);
+    internal bool Recovering => _script.Busy;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
 
@@ -259,7 +265,13 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                     facing = _expectedCamera = arrow;
             }
         }
-        else facing = _expectedCamera = facing ?? scene.HeadingDeg ?? _travelHeading;
+        else
+        {
+            if (scene.Flying && !_moving && facing is { } cone && scene.HeadingDeg is { } arrow &&
+                Math.Abs(Geometry.Turn(arrow, cone)) > 100)
+                facing = arrow;
+            facing = _expectedCamera = facing ?? scene.HeadingDeg ?? _travelHeading;
+        }
         if (facing == null)
         {
             if (_unorientedAt == 0) _unorientedAt = now;
@@ -287,7 +299,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 run.Status("nav.heading");
                 return DriveResult.Reanchor;
             }
-            _beforeTurn = scene.CameraDeg ?? scene.HeadingDeg;
+            _beforeTurn = scene.CameraDeg is { } before && Math.Abs(Geometry.Turn(facing.Value, before)) < 21
+                ? before : null;
             _expectedCamera = (facing.Value + _lastTurn / calibration.PixelsPerDegree + 360) % 360;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
             _turnUntil = now + 190;
@@ -330,6 +343,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             run.Release();
             // From the third blocked flight on the escape sidesteps, to a different side each time.
             var routine = RecoveryLadder.Flight(_recovery, _escapeLeft);
+            // Keep the shared back-off, strafe and dash sequence. Scale only the final climb.
+            if (routine.Moves[^1] is { Kind: RecoveryMoveKind.Climb } climb)
+            {
+                double lead = routine.LeadSeconds + routine.Moves.Take(routine.Moves.Length - 1).Sum(move => move.Seconds);
+                long at = run.NowMs + (long)Math.Round(lead * 1000);
+                double hold = flightSpeed.Duration(climb.Seconds, AltitudeMode.Stop, at);
+                routine.Moves[^1] = climb with { Seconds = hold };
+            }
             _escapeLeft = !_escapeLeft;
             run.Status(_recovery <= 2 ? "nav.stuckFlight" : "nav.stuckFlightSide");
             _script.Play(routine, _keys);

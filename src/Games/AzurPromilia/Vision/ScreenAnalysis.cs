@@ -59,8 +59,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         bool scannedTeleportArea = false;
         if (mini is null && !hits.ContainsKey("menuBadge") || popup)
         {
+            // At startup a snowy map can lose both labels in the full-frame OCR pass.
+            // Require the same positive map evidence as a subsequent frame.
+            bool mapProbe = previous is "ap.map" or "ap.region" || previous is null && target is null;
             if (mini is null && !hits.ContainsKey("menuBadge") && !popup && !isHomeTarget &&
-                previous is "ap.map" or "ap.region" && !HasPanel(allowCard: true))
+                mapProbe && !HasPanel(allowCard: true))
             {
                 await RecognizeText("header", token, HeaderExtras).ConfigureAwait(false);
                 // The details crop already covers the teleport button and the region switch.

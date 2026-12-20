@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { flightTime } from '../src/map/flightTime.ts'
 
+test('stationary preview uses the calibrated ascent and descent holds', () => {
+  for (const speed of [850, 875, 900, 925, 929, 950, 1026]) {
+    const rise = flightTime(2.06, 'stop', 'stop', speed)
+    const fall = flightTime(-2.03, 'stop', 'stop', speed)
+    assert.ok(Math.abs((rise - .06) * speed / 100 - 18) < 1e-9)
+    assert.ok(Math.abs((-fall - .03) * speed / 100 - 18) < 1e-9)
+  }
+})
+
 test('900 reference survives entering local seconds for slow, fast and capped mounts', () => {
   for (const t of [-5, -0.42, -0.1, 0, 0.15, 0.38, 4.5])
     for (const mode of ['smooth', 'stop'])

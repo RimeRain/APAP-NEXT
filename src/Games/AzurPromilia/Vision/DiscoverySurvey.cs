@@ -106,9 +106,10 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         }
         // Resolve the closest pairs first, independent of score order. A peer that was visible
         // at the same time remains distinct even if later position estimates converge.
+        bool singleSpecial = samples.Count(s => s.Hit.Kind == DiscoveryVision.Special) == 1;
         var pairs = from t in _tracks from i in Enumerable.Range(0, samples.Count)
                     where t.Kind == samples[i].Hit.Kind
-                    let cost = Distance(t, samples[i].Sample)
+                    let cost = Distance(t, samples[i].Sample, singleSpecial)
                     where double.IsFinite(cost)
                     orderby cost
                     select (t, i);
@@ -155,8 +156,9 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         {
             if (reviewSpecial && t.Kind == DiscoveryVision.Special && !t.Verified) continue;
             if (Locate(t) is not { } result || !atlas.Contains(result.Position)) continue;
-            t.Fix = result.Position;
             if (result.Quality <= t.Published && t.PeerCount == t.Peers.Count) continue;
+            // Keep matching against the published observation, not a weaker reacquisition.
+            if (result.Quality > t.Published || !t.Fix.HasValue) t.Fix = result.Position;
             t.Published = Math.Max(t.Published, result.Quality);
             t.PeerCount = t.Peers.Count;
             results.Add(result with { Proof = t.Proof() });
@@ -200,14 +202,31 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         Review = passed ? ReviewEvent.Passed : ReviewEvent.Rejected;
     }
 
-    private double Distance(Track track, Sample b)
+    private double Distance(Track track, Sample b, bool singleSpecial)
     {
         var a = track.Samples[^1];
+        bool isolated = singleSpecial && track.Kind == DiscoveryVision.Special && track.Verified &&
+            track.Peers.Count == 0 && track.Fix.HasValue;
         if (!b.Pinned && (track.Fix.HasValue || !a.Pinned))
         {
             var anchor = track.Fix ?? a.Apparent;
             double delta = anchor.DistanceTo(b.Apparent);
             if (delta <= (track.Verified ? 4.0 : 3.2)) return delta;
+            if (isolated && b.World && track.First is { } initial && delta <= 8 &&
+                initial.Apparent.DistanceTo(anchor) <= 8 && initial.Apparent.DistanceTo(b.Apparent) <= 4)
+                return delta;
+            // A lone roaming special can move while the player's arrow obscures it.
+            // Look for a close approach or crossing, never bridge co-visible peers.
+            if (isolated && delta <= 8 && !a.Pinned)
+            {
+                long gap = b.At - a.At;
+                double dot = a.X * b.X + a.Y * b.Y;
+                bool approach = a.World && gap <= 16000 && a.Origin.DistanceTo(b.Origin) >= 16 &&
+                    (dot < -.85 || b.World && dot > .85) && b.Origin.DistanceTo(anchor) <= 18;
+                bool continuing = gap <= 6000 && track.Last is { } seen && b.At - seen.At <= 16000 &&
+                    a.Apparent.DistanceTo(b.Apparent) <= 4;
+                if (approach || continuing) return delta;
+            }
             if (track.Kind != DiscoveryVision.Special || track.Last is not { } last || !b.World ||
                 b.At - last.At > 2500 || delta > 8) return double.PositiveInfinity;
             double motion = last.Apparent.DistanceTo(b.Apparent);
@@ -229,6 +248,22 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         double minimum = !a.Pinned || track.Fix.HasValue ? 58 * miniMetersPerPixel : 0;
         double along = ux * b.X + uy * b.Y;
         double allowance = track.Fix.HasValue ? 2.8 : 2.8 + Math.Min(6, a.Origin.DistanceTo(b.Origin) * .65);
+        if (isolated && track.Last is { } recent &&
+            b.At - recent.At < 20000 && recent.Apparent.DistanceTo(p) <= 6.5)
+        {
+            // After passing the target it can reach the opposite rim before an
+            // interior sample returns. Limit the bearing error as well as the drift.
+            if (recent.X * b.X + recent.Y * b.Y < -.85 && along > minimum)
+                allowance = Math.Max(allowance, Math.Min(6.5, along * .13));
+        }
+        if (cross > allowance && isolated && track.First is { } first &&
+            b.At - first.At < 35000 && first.Apparent.DistanceTo(p) <= 6.5)
+        {
+            double x = first.Apparent.X - b.Origin.X, y = first.Apparent.Y - b.Origin.Y;
+            double projection = x * b.X + y * b.Y;
+            if (projection > minimum && projection <= 175 * miniMetersPerPixel &&
+                Math.Abs(x * b.Y - y * b.X) < 1.5) return 6.5;
+        }
         if (along <= minimum || along > 175 * miniMetersPerPixel || cross > allowance)
             return double.PositiveInfinity;
         return cross;

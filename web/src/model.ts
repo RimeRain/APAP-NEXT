@@ -148,6 +148,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
+  feedbackMark?: { sequence: number; developer: boolean }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
@@ -346,6 +347,7 @@ export interface Commands {
   openData: [void, boolean]
   watchPreview: [{ visible: boolean }, boolean]
   screenshot: [void, boolean]
+  feedbackMark: [void, boolean]
   copyScreenshot: [void, boolean]
   openScreenshots: [void, boolean]
 }

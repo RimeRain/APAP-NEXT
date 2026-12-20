@@ -83,6 +83,7 @@ internal sealed partial class Workbench
             case "windows": return GameDevice.Windows();
             case "watchPreview": return true;
             case "screenshot": return SaveScreenshot();
+            case "feedbackMark": TriggerFeedbackCapture(); return true;
             case "copyScreenshot": return await CopyScreenshot(cancel).ConfigureAwait(false);
             case "openScreenshots": GameDevice.OpenDirectory(Directory.CreateDirectory(ShotFolder).FullName); return true;
             case "openData": GameDevice.OpenDirectory(_root); return true;
@@ -260,8 +261,11 @@ internal sealed partial class Workbench
                     if (file != null)
                     {
                         var packs = workshop.Items().Where(i => i.Active != "").Select(i => new { i.Id, i.Active });
-                        _diagnostics.Export(file, body.GetProperty("images").GetInt32(), _engine.View(),
-                            _settings, _library.Atlas, _device.Status, VersionText, packs, _text);
+                        var runView = _engine.View();
+                        var devStatus = _device.Status;
+                        _diagnostics.Export(file, body.GetProperty("images").GetInt32(), runView,
+                            _settings, ResolveDiagnosticAtlas(runView), devStatus, VersionText, packs, _text,
+                            BuildDailyChestsDiagnosticSummary(runView, devStatus));
                     }
                     return file;
                 case "workshop":

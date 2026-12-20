@@ -9,14 +9,18 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private sealed record ShotResult(int Sequence, string? File, string? Error);
+    private sealed record FeedbackMarkResult(int Sequence, bool Developer);
     private sealed record QuickCaptureItem(
         int Index,
         DateTimeOffset CapturedAt,
         Frame Frame,
         RunView State,
-        AtlasInfo Atlas);
+        AtlasInfo Atlas,
+        double? FlightSpeed,
+        bool DeveloperMode);
 
     private volatile ShotResult _shot = new(0, null, null);
+    private volatile FeedbackMarkResult _feedbackMark = new(0, false);
     private int _savingShot;
     private int _quickCaptureIndex;
     private readonly CancellationTokenSource _shotStop = new();
@@ -59,18 +63,23 @@ internal sealed partial class Workbench
         ThreadPool.QueueUserWorkItem(_ => SaveScreenshot());
     }
 
-    private void QuickCaptureShortcut()
+    private void QuickCaptureShortcut() => TriggerFeedbackCapture();
+
+    private void TriggerFeedbackCapture()
     {
-        // Non-blocking F11 collector: grab retained live frame + run pose immediately so rapid presses never stall input.
+        // Non-blocking F11 feedback capture: always records HD JPEG into the in-memory diagnostic ring without stopping
+        // execution; only writes full PNG + manifest.jsonl to disk when developer mode is enabled.
         if (_shotStop.IsCancellationRequested) return;
         int index = Interlocked.Increment(ref _quickCaptureIndex);
         var now = DateTimeOffset.Now;
         var state = _engine.View();
-        var atlas = _library.Atlas;
+        var atlas = ResolveDiagnosticAtlas(state);
+        double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+        bool dev = _settings.Developer;
         var live = _device.Acquire();
         if (live != null)
         {
-            if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, atlas)))
+            if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, atlas, speed, dev)))
                 live.Dispose();
             return;
         }
@@ -80,7 +89,10 @@ internal sealed partial class Workbench
             {
                 var cancel = _shotStop.Token;
                 var frame = _device.CaptureOnce(_settings.Device, cancel);
-                if (!_quickCaptures.Writer.TryWrite(new(index, now, frame, _engine.View(), _library.Atlas)))
+                var currentState = _engine.View();
+                var currentAtlas = ResolveDiagnosticAtlas(currentState);
+                double? currentSpeed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+                if (!_quickCaptures.Writer.TryWrite(new(index, now, frame, currentState, currentAtlas, currentSpeed, _settings.Developer)))
                     frame.Dispose();
             }
             catch (Exception) { }
@@ -95,7 +107,22 @@ internal sealed partial class Workbench
             {
                 try
                 {
-                    WriteQuickCapture(item, cancel);
+                    _diagnostics.RecordIncidentFromFrame("user_mark", item.DeveloperMode ? "f11_dev" : "f11",
+                        item.CapturedAt, item.Frame, item.State, item.Atlas, item.FlightSpeed);
+                    if (item.DeveloperMode)
+                    {
+                        WriteQuickCapture(item, cancel);
+                    }
+                    else
+                    {
+                        var live = item.State.Live;
+                        var atlas = item.Atlas;
+                        string poseText = live.Pose is { } p && atlas.MetersPerPixel > 0
+                            ? $"({Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 1):F1},{Math.Round(atlas.Height / 2.0 - p.Y / atlas.MetersPerPixel, 1):F1})"
+                            : "none";
+                        _log.Add("dailyChests.feedbackMark", $"n{item.Index:D4} mapXY={poseText} fly={live.Flying} status={live.Status}");
+                    }
+                    _feedbackMark = new(_feedbackMark.Sequence + 1, item.DeveloperMode);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)

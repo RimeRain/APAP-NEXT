@@ -250,6 +250,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 ClearWait();
                 _angleTurns = 0;
                 if (wasCurrentViewProbe) return Pending;
+                if (_angle == 0) run.Log.Add("dailyChests.sweepCenter", _spec.ChestId);
                 if (++_angle < _angles.Length) return Pending;
                 string bestInfo = _sweepBestBox is { } b ? $"{b.Confidence:F2}@({b.CenterX:F2},{b.CenterY:F2})" : "none";
                 run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} maxChest={bestInfo} force={_spec.ForceApproach}");

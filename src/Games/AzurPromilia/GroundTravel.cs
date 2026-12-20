@@ -44,10 +44,10 @@ public sealed class GroundTravel
     private readonly double _groundLaunchAdjustSeconds;
 
     public GroundTravel(GameSession game, AtlasInfo atlas, Route route, double mountedTeleportLiftMeters = 3,
-        double groundLaunchAdjustSeconds = 0)
+        double groundLaunchAdjustSeconds = 0, bool allowPartySwitch = true)
     {
         _game = game;
-        _rotation = new(game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
+        _rotation = new(allowPartySwitch && game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);

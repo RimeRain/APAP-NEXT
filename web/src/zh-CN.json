@@ -1391,5 +1391,9 @@
   "dailyChests.empty": "当前地图暂未配置每日宝箱路线",
   "dailyChests.counts": "{chests} 箱 · {points} 点",
   "dailyChests.preview": "线路预览 · {distance} km",
-  "dailyChests.order": "按勾选顺序执行，可拖动调整顺序"
+  "dailyChests.order": "按勾选顺序执行，可拖动调整顺序",
+  "task.captureFeedback": "获取日志诊断包",
+  "task.captureFeedbackHint": "不停机抓取当前高清画面与状态写入内存诊断环（开发者模式下同时保存 F11 原图）",
+  "task.captureFeedbackDone": "已抓拍当前诊断画面（不中断运行），可前往「日志」页导出诊断包",
+  "task.captureFeedbackDev": "已保存 F11 开发采样并写入诊断环"
 }

@@ -155,18 +155,36 @@ internal sealed partial class Workbench : IAsyncDisposable
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
         _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _log.OnAdded = OnLogAdded;
         StartQuickCaptureWriter();
         LoadOverlay();
     }
 
     private void Emergency()
     {
+        Frame? liveFrame = null;
+        RunView? state = null;
         lock (_control)
         {
+            if (_engine != null)
+            {
+                state = _engine.View();
+                liveFrame = _device?.Acquire();
+            }
             _intent++;
             _hatchAlarm.Cancel();
             _engine?.Stop();
             UnbindIdle();
+        }
+        if (liveFrame != null && state != null)
+        {
+            double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+            _diagnostics.QueueIncidentSnapshot("emergency_stop", "f10", liveFrame, state,
+                ResolveDiagnosticAtlas(state), speed, isSweepEmpty: false, bypassThrottle: true);
+        }
+        else
+        {
+            liveFrame?.Dispose();
         }
         _log.Add("task.emergency");
     }
@@ -245,7 +263,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         return new
         {
-            Cleared = cleared, Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
+            Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),

@@ -312,6 +312,7 @@
   "dailyChests.wait": "宝箱接管等待诊断",
   "dailyChests.result": "宝箱点位接管结束",
   "dailyChests.capture": "F11 样本采集已保存",
+  "dailyChests.feedbackMark": "已抓拍诊断反馈帧",
   "dailyChests.captureFailed": "F11 样本采集保存失败",
   "dailyChests.skipped": "本次每日宝箱有未完成或跳过点位",
   "dailyChests.configMissing": "未找到当前地图的每日宝箱配置文件",

@@ -1,7 +1,7 @@
 import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
-  Activity, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
+  Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
   LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
@@ -108,13 +108,20 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   const { page, configure, home, starting, historyTab } = useWorkspace()
   const data = useSnapshot()
   const shot = data?.screenshot
+  const feedbackMark = data?.feedbackMark
   const seen = useRef(0)
+  const seenMark = useRef(0)
   useEffect(() => {
     if (!shot || shot.sequence <= seen.current) return
     seen.current = shot.sequence
     if (shot.error) report(new Error(shot.error))
     else if (shot.file) notify(t('shot.saved', { file: shot.file }))
   }, [shot])
+  useEffect(() => {
+    if (!feedbackMark || feedbackMark.sequence <= seenMark.current) return
+    seenMark.current = feedbackMark.sequence
+    notify(t(feedbackMark.developer ? 'task.captureFeedbackDev' : 'task.captureFeedbackDone'))
+  }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
   const status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'
@@ -148,6 +155,11 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       onClick={emergencyStop} title={t('task.stopAll')}>
       <Square size={13} fill="currentColor" />{t('task.stop')}
       {data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}
+    </button>
+    <button className="button compact" disabled={!desktop}
+      onClick={() => { void request('feedbackMark').catch(report) }} title={t('task.captureFeedbackHint')}>
+      <Archive size={14} />{t('task.captureFeedback')}
+      <kbd>F11</kbd>
     </button>
     </>}
   </header>

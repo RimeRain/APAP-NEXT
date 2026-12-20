@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
-import { compile, patrolResumeHint, patrolSelection, row } from '../src/workflowPlan.ts'
+import { compile, row } from '../src/workflowPlan.ts'
 import { clearSelection } from '../src/map/routeOrder.ts'
 
 test('clear removes stored checks and hides checked and previewed XYZ across maps', () => {
@@ -11,23 +11,19 @@ test('clear removes stored checks and hides checked and previewed XYZ across map
     { checked: [], hidden: ['other', 'xyz', 'offline', 'preview'] })
 })
 
-test('XYZ never resumes via explicit, inherited or bound workflow settings', () => {
+test('route resume is preserved for explicit, inherited and bound XYZ patrols', () => {
   const lines = [{ id: 'old', mapId: 'a' }, { id: 'xyz', spatialVersion: 1, mapId: 'b' }]
   const jobs = lines.map(s => ({ plugin: 'patrol', routeId: s.id, rounds: 1, resume: true }))
   const source = row('daily')
   const binding = { source: source.id, field: 'ok', op: 'bind', value: '' }
   const fixed = { ...row('patrol'), route: 'xyz', resume: true }
-  assert.equal(patrolResumeHint(patrolSelection(fixed, lines, [])), 'patrol.xyzRestart')
-  assert.equal(patrolResumeHint(patrolSelection(row('patrol'), lines, lines)), 'patrol.mixedResume')
-  assert.equal(patrolResumeHint(patrolSelection({ map: 'a' }, lines, lines)), undefined)
   const rows = [source, row('patrol'), { ...fixed, bindings: { resume: binding } },
     { ...fixed, id: 'legacy', binding, target: 'resume' }]
   const result = compile({ id: 'test', name: 'test', rows }, jobs, '', lines)
-  assert.deepEqual(result.jobs.slice(1).map(j => j.resume), [true, false, false, false])
-  for (const step of result.workflow.groups.flatMap(g => g.steps)) {
-    assert.equal(step.bindings?.resume, undefined)
-    assert.notEqual(step.target, 'resume')
-  }
+  assert.deepEqual(result.jobs.slice(1).map(j => j.resume), [true, true, true, true])
+  const steps = result.workflow.groups.flatMap(g => g.steps)
+  assert.deepEqual(steps.at(-2).bindings.resume, binding)
+  assert.equal(steps.at(-1).target, 'resume')
 })
 
 test('XYZ patrol selection does not feed the ordinary farm task', () => {

@@ -568,7 +568,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
-                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
+                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
                                   levelFlight: routes[job.RouteId].Flight)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == Harvest.Spec.Id ? new Harvest(session, buildings, _homeSchedule)
@@ -595,7 +595,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _patrolRoutes = routes;
             var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
                 && routes.TryGetValue(job.RouteId, out var route)
-                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options)) }
+                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options), job.Plugin == Patrol.Spec.Id) }
                 : job).ToArray();
             generation = _hatchAlarm.NewRun();
             _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);

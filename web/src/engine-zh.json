@@ -177,6 +177,7 @@
   "nav.locationFailed": "未能确认位置",
   "nav.gap": "地面路线存在缺口",
   "nav.reanchor": "返回锚点后重新接近",
+  "task.resumeSkipped": "已跳过本日完成的扫图路线",
   "patrol.target": "核对下一目标",
   "patrol.reached": "已通过航点",
   "patrol.skipped": "已跳过受阻航点",

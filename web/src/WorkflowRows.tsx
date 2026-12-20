@@ -9,7 +9,7 @@ import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { routesFor } from './routes'
-import { copy, insert, patrolResumeHint, patrolSelection, utilityKinds, type Row } from './workflowPlan'
+import { copy, insert, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
@@ -19,7 +19,6 @@ type Props = {
 export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
   const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
-  const resumeHint = patrolResumeHint(lines)
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
   const records = useFoundEvents()
   const loop = r.kind === 'loop'
@@ -54,8 +53,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       </select>
       <button onClick={() => go('map')}>{t('wf.configure')}</button>
       <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
-      {r.route && !resumeHint && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
-      {resumeHint && <small className="wf-hint">{t(resumeHint)}</small>}
+      {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
+      {r.route && r.resume && <small className="wf-hint">{t('patrol.resumeHint')}</small>}
       {!r.route && <small className="wf-hint">{t('wf.patrolHint')} {t(r.skip ? 'wf.skipRange' : 'wf.stopRange',
         { n: lines.length })}</small>}
     </>}

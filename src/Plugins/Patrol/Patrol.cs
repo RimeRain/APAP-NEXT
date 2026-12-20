@@ -1,7 +1,5 @@
 using Apap.Core;
 using Apap.Games.AzurPromilia;
-using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Apap.Plugins.Patrol;
 
@@ -12,7 +10,6 @@ public sealed class Patrol : IActivity
     private readonly GameSession _game;
     private readonly Route _route;
     private readonly GroundTravel _travel;
-    private readonly string? _stamp;
     private readonly bool _levelFlight;
     private int _next;
     private int _skipped;
@@ -26,21 +23,12 @@ public sealed class Patrol : IActivity
     public int RetryLimit => _route.Points[0].Teleport != null ? _game.Settings.RouteRetries : 0;
     public int Count => _route.Points.Length + (_route.Loop && _route.Points.Length > 1 ? 1 : 0);
 
-    public Patrol(GameSession game, AtlasInfo atlas, Route route, RunJournal journal, bool resume, bool levelFlight = false)
+    public Patrol(GameSession game, AtlasInfo atlas, Route route, bool levelFlight = false)
     {
         _game = game;
         _levelFlight = levelFlight;
         _route = route;
         _travel = new GroundTravel(game, atlas, route);
-        if (route.SpatialVersion != null) return;
-        _stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { route, atlas.Id, atlas.Version, atlas.Revision }, JsonFile.Options)));
-        if (resume && journal.ReadProgress(_stamp) is { Next: >= 0 } saved && saved.Next < Count)
-        {
-            _next = saved.Next;
-            _skipped = saved.Skipped;
-            _hint = saved.LastPosition;
-        }
     }
 
     public void Reset(long releasedAt)
@@ -94,7 +82,6 @@ public sealed class Patrol : IActivity
         _targetSet = false;
         run.Log.Add(confirmed ? "patrol.reached" : "patrol.skipped", _next.ToString());
         run.Update(run.Live with { GoalIndex = _next, Target = null, Prediction = null, Rejoin = null });
-        if (_stamp != null) run.Journal.SaveProgress(run.Id, _stamp, new(_next, _skipped, _hint));
         if (_next < Count) return StepResult.Continue;
         run.Submit(Spec, OutputField.Skipped, _skipped);
         if (_skipped > 0) run.Warn("patrol.skipped");

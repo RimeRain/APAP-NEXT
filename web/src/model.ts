@@ -355,6 +355,7 @@ export interface Commands {
   batchPlan: [{ id: number; slot: number }, SavedPlan | null]
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
+  patrolResults: [void, Record<string, boolean>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number; through?: number }, TrackPage]

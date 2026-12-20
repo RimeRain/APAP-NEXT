@@ -64,6 +64,7 @@ export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revi
   pointCount: number
   flight: boolean
   previewOnly: boolean
+  previewReason?: string | null
   manualStart: boolean
   /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
   purpose?: RoutePurpose

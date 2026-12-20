@@ -1,4 +1,4 @@
-import type { Row, Rule } from './workflowPlan'
+import { patrolResumeHint, patrolSelection, type Row, type Rule } from './workflowPlan'
 import { useWorkspace } from './workspace'
 import { t } from './text'
 
@@ -9,7 +9,8 @@ const ops: Record<string,string[]> = {
   int: ['eq','gt','lt'], seconds: ['eq','gt','lt'], text: ['eq','contains'], bool: ['eq'], instant: ['after','before']
 }
 export function Variables({ r, patch }: { r: Row; patch: (changes: Partial<Row>) => void }) {
-  const { home, workflowLibrary: { data } } = useWorkspace()
+  const { home, patrol, workflowLibrary: { data } } = useWorkspace()
+  const resumable = r.kind === 'patrol' && patrolResumeHint(patrolSelection(r, patrol.routes, patrol.checked)) !== 'patrol.xyzRestart'
   const rows = data.plans.find(p => p.id === data.selected)?.rows ?? []
   function visible(list: Row[]): Row[] {
     return list.flatMap(s => {
@@ -23,7 +24,7 @@ export function Variables({ r, patch }: { r: Row; patch: (changes: Partial<Row>)
   const fields = flat.slice(0, Math.max(0, flat.findIndex(item => item.id === r.id))).flatMap((s,i) => !s.enabled ? [] :
     outputs(s).map(f => ({ ...f, source: s.id, label: (i+1) + ' · ' + t('task.'+s.kind) + ' · ' + t('var.'+f.key) })))
   const options = r.kind === 'wait' ? ['seconds'] : ['rounds', ...(
-    r.kind === 'mill' ? ['quantity','high'] : r.kind === 'hatch' ? ['rescan'] : r.kind === 'patrol' ? ['resume'] : [])]
+    r.kind === 'mill' ? ['quantity','high'] : r.kind === 'hatch' ? ['rescan'] : resumable ? ['resume'] : [])]
   const bindings = r.bindings ?? (r.binding && r.target ? { [r.target]: r.binding } : {})
   const rules = r.rules ?? (r.when ? [r.when] : [])
   const branch = r.kind === 'condition'

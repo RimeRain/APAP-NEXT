@@ -138,7 +138,7 @@ public sealed class DailyChestsActivity : IActivity
         Count = _segments.Sum(s => s.CheckpointsByWaypointIndex.Count);
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         _game.Reset();
         _touchdown = null;
@@ -148,7 +148,7 @@ public sealed class DailyChestsActivity : IActivity
         _walkContinuity = 0;
         _travelBoss.Reset();
         _escape?.Reset(_escapeAnchor, departure: _escapeDeparture, requireTeleport: true);
-        _travel?.Reobserve();
+        _travel?.Reobserve(releasedAt);
         _handoff.Reset();
         _combatBridge?.SetHandoffActive(_escape != null);
         _mode = Mode.Traveling;
@@ -191,12 +191,19 @@ public sealed class DailyChestsActivity : IActivity
                 _combatBridge?.Clear();
                 return StepResult.Continue;
             }
-            if (!_game.IsCurrent(frame) || (_handoffCaptureId >= 0 && frame.CaptureId != _handoffCaptureId))
+            if (!_game.IsCurrent(frame))
             {
                 (_handoff as ChestHandoffController)?.ResetBossGuard();
                 _combatBridge?.Clear();
-                LogActivityWait(run, !_game.IsCurrent(frame) ? "frame_not_current" : $"capture_mismatch:{frame.CaptureId}!={_handoffCaptureId}");
+                LogActivityWait(run, "frame_not_current");
                 return StepResult.Continue;
+            }
+            if (_handoffCaptureId >= 0 && frame.CaptureId != _handoffCaptureId)
+            {
+                // Capture source rebuilt during handoff: adopt the new current capture ID so handoff can resync cleanly.
+                _handoffCaptureId = frame.CaptureId;
+                (_handoff as ChestHandoffController)?.ResetBossGuard();
+                _combatBridge?.Clear();
             }
 
             _combatBridge?.Clear();
@@ -259,20 +266,12 @@ public sealed class DailyChestsActivity : IActivity
 
             if (step.RequireTeleportRecovery)
             {
-                // Unexpected mount-blocked fallback: re-plan remaining uncompleted chests from teleport anchor if possible.
+                // Unexpected mount-blocked fallback: re-plan ALL remaining uncompleted chests from teleport anchor across as many legs as needed.
                 var remainingIds = RemainingUncompletedChestIds(segment, _waypointIndex + 1);
-                if (remainingIds.Count > 0 && _planner != null && segment.Route.Points[0].Teleport is { } anchor)
-                {
-                    var recovery = _planner.BuildRecoverySegment(_atlas.Id, _atlas, _game.NavMesh, anchor, remainingIds);
-                    if (recovery != null)
-                        _segments.Insert(_segmentIndex + 1, recovery);
-                    else
-                        _skippedChests += remainingIds.Count;
-                }
+                if (remainingIds.Count > 0 && segment.Route.Points[0].Teleport is { } anchor)
+                    InsertRecoverySegments(anchor, remainingIds);
                 else
-                {
                     _skippedChests += remainingIds.Count;
-                }
                 AdvanceSegment();
                 return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
             }
@@ -429,6 +428,13 @@ public sealed class DailyChestsActivity : IActivity
             GoalIndex = _completedChests + _skippedChests, Rejoin = null, WaitUntilMs = 0 });
         _game.Key(run, scene, "map");
 
+        InsertRecoverySegments(anchor, remaining);
+        AdvanceSegment();
+        return StepResult.Continue;
+    }
+
+    private void InsertRecoverySegments(WorldPoint anchor, List<string> remaining)
+    {
         // The route planner can return a subset. Keep all outstanding IDs, even across multiple legs.
         int insert = _segmentIndex + 1;
         while (remaining.Count > 0 && _planner != null)
@@ -440,8 +446,6 @@ public sealed class DailyChestsActivity : IActivity
             _segments.Insert(insert++, leg);
         }
         _skippedChests += remaining.Count;
-        AdvanceSegment();
-        return StepResult.Continue;
     }
 
     private async ValueTask<StepResult> EscapeAsync(Frame? frame, RunContext run, CancellationToken cancel)

@@ -204,8 +204,9 @@ public sealed partial class GameSession : IDisposable
             return null;
         }
         var device = _device();
-        if (!device.Foreground && Settings.Device.Input is
-            { Keyboard: InputChannel.SendInput, Click: InputChannel.SendInput, Turn: InputChannel.SendInput })
+        // Navigation requires the keyboard even if clicks and turns use background messages.
+        if (!device.Foreground && Settings.Device.Input is { Keyboard: InputChannel.SendInput } &&
+            (position != null || Settings.Device.Input is { Click: InputChannel.SendInput, Turn: InputChannel.SendInput }))
         {
             _lostFocus = true;
             Interrupt(run, "device.focus");

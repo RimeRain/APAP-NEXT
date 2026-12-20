@@ -238,7 +238,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         _deviceBound = false;
     }
 
-    public object Snapshot(bool withPreview)
+    public object Snapshot(bool withPreview) => Snapshot(withPreview, null, out _);
+
+    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
     {
         lock (_chestLedger) SaveChestLedger();
         DateTimeOffset? hatchVisit;
@@ -248,6 +250,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             display.Id == state.RouteId ? display : null;
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
             ? _exploration : null;
+        var options = exploration?.Options;
+        coverage = options?.Scan == true ? exploration!.Coverage() : null;
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -272,7 +276,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
-            Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
+            Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
@@ -500,11 +504,10 @@ internal sealed partial class Workbench : IAsyncDisposable
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
                     var route = stored.Checked(atlas.Atlas);
-                    if (route.IsPreviewOnly(settings.EnableSpatialFlight)) throw new DataError("route.previewOnly");
+                    if (route.PreviewReason(settings.EnableSpatialFlight, () => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
+                        throw new DataError(reason);
                     // The single gate that binds a task to a line: each task runs lines of its own purpose only.
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
-                    if (route.SpatialVersion != null && !route.HasFlightTerrain(atlas.Terrain))
-                        throw new DataError("nav.heightUnavailable");
                     if (map != null && map != route.MapId) throw new DataError("error.job");
                     map = route.MapId;
                     routes[route.Id] = route;

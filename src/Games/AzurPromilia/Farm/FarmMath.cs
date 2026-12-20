@@ -19,12 +19,12 @@ internal sealed class LandingSettle
 }
 
 // One pass per combat landing. A late frame never causes two switches to be sent together.
-internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
+internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySize)
 {
     public const int BrakeMs = 55;
     private long? _brakeAt = arrivedAt + 80;
     private const int IntervalMs = 1500;
-    private static readonly string[] Keys = ["1", "2", "3", "1"];
+    private readonly int[] _slots = partySize == 2 ? [0, 1, 0] : [0, 1, 2, 0];
     private int _index;
     private long _nextAt = lastSwitchAt + IntervalMs;
 
@@ -37,14 +37,14 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt)
         return true;
     }
 
-    public bool Complete(long now) => _index == Keys.Length && now >= _nextAt;
+    public bool Complete(long now) => _index == _slots.Length && now >= _nextAt;
     public void Resume(long now) => _nextAt = now + IntervalMs;
 
-    public string? NextKey(long now)
+    public int? NextSlot(long now)
     {
-        if (_brakeAt != null || _index == Keys.Length || now < _nextAt) return null;
+        if (_brakeAt != null || _index == _slots.Length || now < _nextAt) return null;
         _nextAt = now + IntervalMs;
-        return Keys[_index++];
+        return _slots[_index++];
     }
 }
 
@@ -99,12 +99,15 @@ internal sealed class LockSearch
 
 internal static class FarmGuard
 {
+    public static bool LaunchFix(long now, long captured, long started) =>
+        captured >= started && now - captured is >= 0 and <= 500;
+
     // A lingering combo is evidence of combat, not proof the target is still in view.
-    public static TargetState Target(bool bar, bool combo, int misses, long absentMs)
+    public static TargetState Target(bool bar, bool fighting, int misses, long absentMs)
     {
         if (bar) return TargetState.Visible;
-        if (misses < 3 || absentMs < (combo ? 1200 : 1600)) return TargetState.Wait;
-        return combo ? TargetState.Rescan : TargetState.Clear;
+        if (misses < 3 || absentMs < (fighting ? 1200 : 1600)) return TargetState.Wait;
+        return fighting ? TargetState.Rescan : TargetState.Clear;
     }
 
     public static bool Cast(bool? ready, long elapsed, int fallbackMs) =>

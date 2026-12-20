@@ -57,7 +57,7 @@ internal sealed class MimicSandboxActivity : IActivity
         _policy = new ChestCheckpointPolicy(new ChestCheckpointPolicyConfig(CombatTimeoutSeconds: 120.0));
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         _game.Reset();
         _policy.Reset();

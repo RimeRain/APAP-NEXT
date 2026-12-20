@@ -105,9 +105,20 @@ public sealed record Route(
     public bool CombatStop(Waypoint point) => Purpose == RoutePurpose.FarmShiny && point.Kind == WaypointKind.Stop;
 
     // Checked XYZ files carry a compatibility flag for older, timed-only clients.
-    public bool IsPreviewOnly(bool enableSpatialFlight) => SpatialVersion == null ? PreviewOnly :
-        !enableSpatialFlight || SpatialVersion != 1 || Points.Length < 2 || Points[0].Teleport == null ||
-        Points.Any(point => point.CalibrateGround);
+    public bool IsPreviewOnly(bool enableSpatialFlight) => PreviewReason(enableSpatialFlight) != null;
+
+    public string? PreviewReason(bool enableSpatialFlight, Func<(string Version, TerrainGrid? Terrain)>? terrain = null)
+    {
+        if (SpatialVersion == null) return PreviewOnly ? "route.previewOnly" : null;
+        if (!enableSpatialFlight) return "route.flightDisabled";
+        if (SpatialVersion != 1 || Points.Length < 2) return "route.spatialVersion";
+        if (Points[0].Teleport == null) return "route.flightOrigin";
+        if (Points.Any(point => point.CalibrateGround)) return "route.flightCalibration";
+        if (terrain == null) return null;
+        var map = terrain();
+        if (MapVersion != map.Version) return "route.version";
+        return HasFlightTerrain(map.Terrain) ? null : "route.flightTerrain";
+    }
 
     public bool HasFlightTerrain(TerrainGrid? terrain) => terrain != null && Points.All(point =>
         point.Vertical?.AboveGround == null || terrain.Elevation(point.Position) != null);
@@ -273,6 +284,6 @@ public static class RoutePurpose
 /// </summary>
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
     int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart,
-    string Purpose = RoutePurpose.Patrol, int? SpatialVersion = null);
+    string Purpose = RoutePurpose.Patrol, int? SpatialVersion = null, string? PreviewReason = null);
 public sealed record Leg(int From, int To, WorldPoint[] Path, bool Gap, int Layer, Travel Travel);
 public sealed record RoutePlan(Leg[] Legs, double Distance);

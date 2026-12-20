@@ -75,7 +75,7 @@ export function FarmShinyPanel({ atlas, route, records }: { records: FoundEvents
               title={line.name} onClick={() => setSelected(line.id)}>{line.name}</button>
           </div>
           <span className="farm-shiny-tools">
-            {line.previewOnly && <small title={t('route.previewOnly')}>{t('patrol.preview')}</small>}
+            {line.previewOnly && <small title={t(line.previewReason ?? 'route.previewOnly')}>{t('patrol.preview')}</small>}
             {held.has(line.id) && <small className="warn-ink">{t('farmShiny.held')}</small>}
             <button type="button" className="link" disabled={locked || !rank.has(line.id) || here[0] === line}
               title={t('farmShiny.raise')} aria-label={t('farmShiny.raise')} onClick={() => raise(line.id)}><ArrowUp size={14} /></button>
@@ -88,7 +88,7 @@ export function FarmShinyPanel({ atlas, route, records }: { records: FoundEvents
       </ul>
       {shown && route && <section className="base-list">
         <b>{route.name}</b>
-        {shown.previewOnly && <small className="warn-ink">{t('route.previewOnly')}</small>}
+        {shown.previewOnly && <small className="warn-ink">{t(shown.previewReason ?? 'route.previewOnly')}</small>}
         <p>{t('farmShiny.lineInfo', {
           stops: route.points.slice(1).filter(point => point.kind !== 'pass').length,
           passes: route.points.slice(1).filter(point => point.kind === 'pass').length })}</p>

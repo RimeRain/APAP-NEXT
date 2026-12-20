@@ -87,7 +87,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     public void Halt(RunContext run, bool worldVisible, bool releaseAll = false)
     {
-        if (_moving || releaseAll)
+        if (_moving || _script.Busy || releaseAll)
         {
             OnRelease?.Invoke(run.NowMs);
             run.Release();
@@ -124,6 +124,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     {
         long now = run.NowMs;
         var goal = target.Position;
+        // A spatial pass can become a mandatory stop after a height correction.
+        if (target.Kind != WaypointKind.Pass) _passed = false;
         double distance = p.DistanceTo(goal);
         var flight = target.Travel == Travel.Air && scene.Flying && !verticalActive
             ? _flight ??= new FlightProgress() : null;

@@ -28,7 +28,8 @@ public interface IActivity : IDisposable
     string MapId => "";
     int RetryLimit => 0;
     int Count { get; }
-    void Reset();
+    // Called on the control thread after a pause or fault, with the original input cutoff.
+    void Reset(long releasedAt);
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
@@ -195,6 +196,7 @@ public sealed partial class Engine : IAsyncDisposable
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _pulse;
     private long _lease;
+    private long _releasedAt;
     private RunState _state;
     private RunContext? _run;
     private Job[] _jobs = [];
@@ -355,7 +357,11 @@ public sealed partial class Engine : IAsyncDisposable
 
     private void ReleaseLocked()
     {
-        if (_lease != 0) _revoke(_lease);
+        if (_lease != 0)
+        {
+            _releasedAt = Environment.TickCount64;
+            _revoke(_lease);
+        }
         _lease = 0;
         if (_pulse != null)
         {
@@ -560,10 +566,12 @@ public sealed partial class Engine : IAsyncDisposable
     {
         int consecutiveErrors = 0;
         bool reset = false, claimed = false;
+        long? faultAt = null;
         while (true)
         {
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
             CancellationToken pulse;
+            long releasedAt;
             lock (_gate)
             {
                 lifetime.ThrowIfCancellationRequested();
@@ -577,12 +585,14 @@ public sealed partial class Engine : IAsyncDisposable
                     run.Bind(_lease);
                 }
                 pulse = _pulse.Token;
+                releasedAt = faultAt ?? _releasedAt;
             }
             try
             {
                 if (reset)
                 {
-                    activity.Reset();
+                    activity.Reset(releasedAt);
+                    faultAt = null;
                     reset = false;
                 }
                 int wait;
@@ -607,6 +617,7 @@ public sealed partial class Engine : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                faultAt = run.NowMs;
                 run.Release();
                 if (++consecutiveErrors >= 3)
                 {

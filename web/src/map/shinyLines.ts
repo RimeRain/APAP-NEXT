@@ -12,7 +12,6 @@ export function shinyLines(routes: Summary[], checked: Summary[], hidden: string
   return routes.flatMap(line => {
     if (line.mapId !== mapId || hidden.includes(line.id)) return []
     const events = found.get(line.id) ?? []
-    const preview = line.previewOnly && line.id === selected
-    return preview || batch.has(line.id) || events.length ? [{ line, events }] : []
+    return line.id === selected || batch.has(line.id) || events.length ? [{ line, events }] : []
   })
 }

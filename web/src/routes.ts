@@ -12,6 +12,9 @@ export function routesFor(routes: Summary[] | undefined, purpose: Purpose | 'far
 }
 
 export const flightDefaults = { aboveGround: 30, radius: 5, tolerance: 4 }
+export function fixedRadius(route: Route | undefined, index: number) {
+  return route?.purpose === 'farm_shiny' && !route.spatialVersion && index > 0 ? 6.5 : undefined
+}
 export function validDefaults(d: Route['defaults']) {
   return !d || (d.aboveGround >= 0 && d.aboveGround <= 5000 && d.radius >= .5 && d.radius <= 60 &&
     Number.isFinite(d.tolerance) && d.tolerance > 0)

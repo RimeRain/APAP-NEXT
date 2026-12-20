@@ -16,6 +16,7 @@ import { sortedRoutes } from './routeOrder'
 import { PatrolReport, RemainingPatrol } from './PatrolReport'
 import './patrol.css'
 import { routesFor } from '../routes'
+import { patrolResumeHint } from '../workflowPlan'
 
 const limits = { min: 1, max: 999, step: 1 }
 const shortId = (id: string) => id.length > 14 ? id.slice(0, 5) + '…' + id.slice(-5) : id
@@ -96,14 +97,14 @@ function Card({ row, index, visible, showing, live, flat, hover }: {
         <button ref={button} type="button" data-route-id={row.id} title={row.name} className="line fill"
           aria-current={showing ? 'true' : undefined} disabled={live || switchingMap}
           onClick={() => void focusRoute(row).catch(report)}>{title}</button>
-        {(row.previewOnly || row.manualStart) && <small className="warn-ink">
+        {(row.previewOnly || row.manualStart) && <small className="warn-ink" title={row.previewOnly ? t(row.previewReason ?? 'route.previewOnly') : undefined}>
           {t(row.previewOnly ? 'patrol.preview' : 'patrol.manual')}
         </small>}
         <div className="route-tools">
           <IconButton icon={FolderInput} label={t('wf.append')} disabled={row.previewOnly || !validNumber(patrol.rounds, limits)}
             onClick={() => enqueue(patrol.jobs([row]))} />
           <IconButton icon={invisible ? Eye : EyeOff} label={t(invisible ? 'patrol.show' : 'patrol.hide')}
-            onClick={() => visibility(row.id)} />
+            onClick={() => invisible && !selected && !live ? void focusRoute(row).catch(report) : visibility(row.id)} />
         </div>
       </div>
       <div className="route-description">
@@ -164,6 +165,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
   }, [local])
   const current = local.find(row => row.id === routeId)
   const ids = new Set(checked.map(row => row.id))
+  const resumeHint = patrolResumeHint(checked)
   const match = query.trim().toLowerCase()
   const filtered = local.filter(row => (!group || group === routeGroup(row)) &&
     (!checkedOnly || ids.has(row.id)) && (row.name + row.id).toLowerCase().includes(match))
@@ -249,20 +251,21 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
       {current && <div className="route-preview">
         <div className="line" title={current.name}>{current.name}</div><PlanInfo preview={preview} />
       </div>}
-      {!active && current?.previewOnly && <small className="warn-ink">{t('route.previewOnly')}</small>}
+      {!active && current?.previewOnly && <small className="warn-ink">{t(current.previewReason ?? 'route.previewOnly')}</small>}
       {!active && (current?.manualStart || checked.some(row => row.manualStart)) &&
         <small className="warn-ink">{t('task.manualStart')}</small>}
       <div className="job-options">
         <Field label={t('task.rounds')}><Numeric value={rounds} {...limits} onChange={setRounds}/></Field>
-        <Switch label={t('task.resume')} checked={resume} onChange={setResume} />
+        <Switch label={t('task.resume')} checked={resume} disabled={!checked.length || resumeHint === 'patrol.xyzRestart'} onChange={setResume} />
       </div>
+      {resumeHint && <small>{t(resumeHint)}</small>}
       <div className="selection-info">
         <span title={t('patrol.orderHelp')}>{t('patrol.checked', { n: checked.length })}</span>
         {!!remote.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.otherMap')}
           onClick={() => toggle(remote, false)}>{t('patrol.remote', { n: remote.length })}<X size={12}/></button>}
         {!!outside.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.deselectOther')}
           onClick={() => toggle(outside, false)}>{t('patrol.other', { n: outside.length })}<X size={12}/></button>}
-        <button type="button" disabled={!checked.length || locked} onClick={() => toggle([...ids], false)}>{t('patrol.clear')}</button>
+        <button type="button" disabled={!patrol.canClear || locked} onClick={() => { hover(''); patrol.clear() }}>{t('patrol.clear')}</button>
         <button className="link" onClick={() => go('workflow')}><ListOrdered size={14}/>{t('nav.workflow')}</button>
       </div>
       <div className="job-buttons h-stack">

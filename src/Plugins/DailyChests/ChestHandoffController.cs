@@ -623,6 +623,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 return Key(run, "interact", _options.TapMs, 0);
             case ChestIntent.DismountT when snap.MountHudVisible == true || scene.Flying:
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=dismount_T note={decision.Note}");
+                _dismountSent = false;
                 return Dismount(run);
             case ChestIntent.TurnYaw:
                 return Turn(run, decision.YawDeltaDeg, decision.Phase == ChestPhase.Combat ? _options.CombatTurnSettleMs : _options.TurnSettleMs);

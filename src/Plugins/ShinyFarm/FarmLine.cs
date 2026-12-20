@@ -47,7 +47,6 @@ internal sealed class FarmLine : IActivity
             _held = true;
             return;
         }
-        if (route.SpatialVersion != null && route.IsPreviewOnly(game.Settings.EnableSpatialFlight)) return;
         var points = new FarmWaypoint[route.Points.Length];
         for (int i = 0; i < points.Length; i++)
         {
@@ -94,11 +93,6 @@ internal sealed class FarmLine : IActivity
                 run.Status("farmShiny.avoided");
                 return StepResult.Done;
             }
-            if (_engine == null)
-            {
-                run.Fail("route.previewOnly");
-                return StepResult.Unavailable;
-            }
         }
         var step = _saving == null && _saveFind == null ? await _engine!.Step(frame, run, cancel).ConfigureAwait(false) : FarmStep.Shiny;
         switch (step)
@@ -133,9 +127,9 @@ internal sealed class FarmLine : IActivity
         }
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
-        _engine?.Interrupt();
+        _engine?.Interrupt(releasedAt);
         _game.Reset();
     }
 

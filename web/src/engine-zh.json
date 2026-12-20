@@ -255,6 +255,7 @@
   "route.altitude": "航点高度须在 -2000 至 5000 米之间",
   "route.spatialVersion": "空间路线仅支持版本 1，须包含起飞点和至少一个空中航点。",
   "route.verticalTarget": "请为每个空中航点指定绝对高度或离地高度及正数垂直容差，水平半径为 0.5 至 60 米。不能混用旧版高度或升降时间。",
+  "route.dwell": "仅 XYZ 巡航停留点可设置停留时间，范围为 0 至 600 秒。",
   "nav.ascend": "按路线升高",
   "nav.descend": "按路线降低高度",
   "atlas.invalid": "地图文件或标定信息无效",

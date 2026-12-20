@@ -2,6 +2,7 @@ import L from 'leaflet'
 import { createPortal } from 'react-dom'
 import { PlayerCursor, usePlayer } from './PlayerCursor'
 import { corridor, pulseRadius, segments } from './track'
+import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
 import { followView, type FollowView } from './followView'
 import { useRelief } from './TerrainMap'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -80,6 +81,14 @@ function line(group: L.LayerGroup, points: Point[], color: string, weight: numbe
     color, weight, dashArray, pane, interactive: false, lineCap: 'round', lineJoin: 'round',
   }).addTo(group)
 }
+function scaleBand(map: L.Map, band: L.Polyline, radius: number) {
+  function resize() {
+    band.setStyle({ weight: 2 * radius * map.options.crs!.scale(map.getZoom()) })
+  }
+  resize()
+  map.on('zoomend', resize)
+  return () => { map.off('zoomend', resize) }
+}
 export function drawPlan(group: L.LayerGroup, route: Route, plan: Plan, highlight = false, layer?: number) {
   const paths: L.LatLng[][] = []
   const pane = highlight ? mapPanes.highlight : mapPanes.route
@@ -131,14 +140,55 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
   const active = ed?.index
   const visibleLayer = ed?.visibleLayer
   const draftMode = !!ed
+  const spatialDraft = draftMode && route?.spatialVersion === 1
   const locked = ed?.busy
+  const canInsert = spatialDraft && !locked && !sketch && ed.tool !== 'teleport'
   const edits = useRef(ed)
   useLayoutEffect(() => { edits.current = ed }, [ed])
 
   useEffect(() => {
-    if (route && layers.path && plan) drawPlan(paths, route, plan, false, visibleLayer)
+    if (!route || !layers.path) return
+    if (!spatialDraft) {
+      if (plan) drawPlan(paths, route, plan, false, visibleLayer)
+      return () => { paths.clearLayers() }
+    }
+
+    const legs: L.LatLng[][] = []
+    const limit = boundsOf(atlas)
+    let previous: L.LatLng | undefined
+    route.points.forEach((point, i) => {
+      if (!validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) {
+        previous = undefined
+        return
+      }
+      const at = latLng(point)
+      if (previous) {
+        const leg = [previous, at]
+        legs.push(leg)
+        // routePane 不接收鼠标事件，透明命中线放在默认画布的点标记下方。
+        if (canInsert) L.polyline(leg, { weight: 12, opacity: 0, bubblingMouseEvents: false })
+          .on('click', e => {
+            if (limit.contains(e.latlng)) edits.current?.insertAt(toPoint(e.latlng), i)
+          }).addTo(paths).bringToBack()
+      }
+      previous = at
+      if (route.purpose === 'farm_shiny' && i > 0 && point.kind === 'stop') {
+        const ring = { pane: mapPanes.features, color: colors.target, weight: 1.5, interactive: false }
+        L.circle(at, { ...ring, radius: EARLY_ENGAGE_RADIUS_M, dashArray: '5 6', fill: false }).addTo(paths)
+        L.circle(at, { ...ring, radius: FIGHT_LEASH_M, fillOpacity: .14 }).addTo(paths)
+      }
+    })
+    if (legs.length) {
+      L.polyline(legs, { pane: mapPanes.route, color: colors.path, weight: 3.5, interactive: false }).addTo(paths)
+      if (route.purpose !== 'farm_shiny') {
+        const band = L.polyline(legs, { pane: mapPanes.coverage, color: '#00a782', interactive: false,
+          noClip: true, smoothFactor: 0, lineCap: 'round' }).addTo(paths)
+        const unbind = scaleBand(map, band, corridor)
+        return () => { unbind(); paths.clearLayers() }
+      }
+    }
     return () => { paths.clearLayers() }
-  }, [route, plan, paths, layers.path, visibleLayer])
+  }, [route, plan, paths, layers.path, visibleLayer, spatialDraft, canInsert, atlas, map])
 
   useEffect(() => {
     if (!route || (!layers.points && !draftMode)) return
@@ -174,7 +224,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       if (!point.station && !selected && i > 0 && i < route.points.length - 1 && route.points.length > 180) {
         // 密集点保留 Canvas 命中区。点选后才创建可拖动的 DOM 标记。
         const dot = L.circleMarker(latLng(point), {
-          pane: mapPanes.route, radius: 4, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
+          pane: spatialDraft ? 'overlayPane' : mapPanes.route, radius: 4, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
         }).addTo(markers)
         if (canEdit) dot.on('click', () => edits.current?.select(i, false))
         return
@@ -235,11 +285,8 @@ function MeasuredTrack({ map, points, stroke, cover, color }: {
   useEffect(() => {
     if (stroke) group.addLayer(lines.path)
     if (cover) group.addLayer(lines.band)
-    function scale() {
-      lines.band.setStyle({ weight: 2 * corridor * map.options.crs!.scale(map.getZoom()) })
-    }
-    if (cover) { scale(); map.on('zoomend', scale) }
-    return () => { map.off('zoomend', scale); group.clearLayers() }
+    const unbind = cover && scaleBand(map, lines.band, corridor)
+    return () => { if (unbind) unbind(); group.clearLayers() }
   }, [map, group, lines, cover, stroke])
   useEffect(() => {
     const parts = segments(points).map(part => part.map(latLng))
@@ -324,13 +371,9 @@ export function LiveDrawing({ map, layers, follow, adaptive = false }: {
   }), [])
   useEffect(() => {
     if (!radius || !trail) return
-    function resize() {
-      coverage.setStyle({ weight: 2 * radius * map.options.crs!.scale(map.getZoom()) })
-    }
-    resize()
+    const unbind = scaleBand(map, coverage, radius)
     coverage.addTo(map)
-    map.on('zoomend', resize)
-    return () => { map.off('zoomend', resize); coverage.remove() }
+    return () => { unbind(); coverage.remove() }
   }, [map, coverage, radius, !!trail])
   useEffect(() => {
     if (trail) coverage.setLatLngs(segments(trail).map(part => part.map(latLng)))

@@ -76,7 +76,7 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
     AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
-    double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null)
+    double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null, double? DwellSeconds = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -84,11 +84,13 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
 
 public sealed record FarmPreset(bool Smart, string[]? Axis, int Delay, int DeathRetryCount, int Rounds);
 
+public sealed record FlightDefaults(double AboveGround, double Radius, double Tolerance);
+
 public sealed record Route(
     string Id, string Name, string MapId, string MapVersion, int Revision, Waypoint[] Points,
     WorldPoint[][]? Fences = null, WorldPoint[][]? Roads = null, bool Loop = false, string? BaseHash = null,
     bool Flight = false, bool PreviewOnly = false, string Purpose = RoutePurpose.Patrol, FarmPreset? FarmOptions = null,
-    string? SourceId = null, int? SpatialVersion = null)
+    string? SourceId = null, int? SpatialVersion = null, FlightDefaults? Defaults = null)
 {
     /// <summary>
     /// What the line was before it was stored here: the identifier it has where it was made. It does not
@@ -162,6 +164,9 @@ public sealed record Route(
             throw new DataError("route.pointCount");
         if (SpatialVersion != null && (SpatialVersion != 1 || !Flight || !editing && Points.Length < 2))
             throw new DataError("route.spatialVersion");
+        if (Defaults is { } d && (SpatialVersion == null || !(d.Radius is >= .5 and <= 60) ||
+            !new VerticalTarget(d.Tolerance, AboveGround: d.AboveGround).Valid))
+            throw new DataError("route.verticalTarget");
         if (!editing && (string.IsNullOrWhiteSpace(Name) || Name.Length > 100))
             throw new DataError("route.name");
         if (FarmOptions is { } preset && (preset.Axis != null && !BattleSequence.Valid(preset.Axis) ||
@@ -175,6 +180,9 @@ public sealed record Route(
             if (point == null || !atlas.Contains(point.Position) ||
                 (point.Teleport is { } anchor && !atlas.Contains(anchor)))
                 throw new DataError("route.bounds");
+            if (point.DwellSeconds is { } dwell && (SpatialVersion == null || Purpose != RoutePurpose.Patrol ||
+                point.Kind != WaypointKind.Stop || i == 0 || !(dwell is >= 0 and <= 600)))
+                throw new DataError("route.dwell");
             if (SpatialVersion == null ? point.Vertical != null :
                 point.Altitude != null || point.AltitudeSeconds != 0 || point.AltitudeMode != AltitudeMode.Stop ||
                 point.Height != null || point.Vertical is { Valid: false } ||

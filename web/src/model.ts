@@ -13,6 +13,7 @@ export type VerticalTarget = { tolerance: number } & (
   { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
 )
 export type Waypoint = Point & {
+  dwellSeconds?: number | null
   vertical?: VerticalTarget | null
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
@@ -34,6 +35,7 @@ export type Waypoint = Point & {
 }
 export type RoutePurpose = 'patrol' | 'farm_shiny'
 export type Route = {
+  defaults?: { aboveGround: number; radius: number; tolerance: number } | null
   purpose?: RoutePurpose
   sourceId?: string | null
   spatialVersion?: 1 | null

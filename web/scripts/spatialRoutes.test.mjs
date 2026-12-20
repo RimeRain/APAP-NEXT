@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flightDraft, newWaypoint, routesFor, validVertical } from '../src/routes.ts'
+import { flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validVertical } from '../src/routes.ts'
 
 test('XYZ patrol and shiny drafts share points while task lists remain separate', () => {
   const drafts = ['patrol', 'farm_shiny'].map(purpose => flightDraft({ points: [], loop: true }, purpose))
@@ -9,15 +9,34 @@ test('XYZ patrol and shiny drafts share points while task lists remain separate'
     const air = newWaypoint(draft, { x: 12, y: 13, z: 30 }, 1, 0)
     assert.equal(start.kind, 'takeoff')
     assert.equal(start.travel, 'ground')
-    assert.equal(air.kind, 'pass')
+    assert.equal(air.kind, draft.purpose === 'patrol' ? 'pass' : 'stop')
     assert.equal(air.travel, 'air')
     assert.ok(draft.previewOnly && !draft.loop && draft.spatialVersion === 1)
-    assert.ok(validVertical(start, 0) && !validVertical(air, 1))
+    assert.ok(validVertical(start, 0) && validVertical(air, 1))
+    assert.ok(!validVertical({ ...air, vertical: null }, 1))
     assert.ok(validVertical({ ...air, vertical: { z: 0, tolerance: 2 } }, 1))
     assert.ok(!validVertical({ ...air, vertical: { z: 10, aboveGround: 5, tolerance: 1 } }, 1))
     assert.ok(!validVertical({ ...air, vertical: { aboveGround: 5, tolerance: 0 } }, 1))
     draft.points.push(start, air)
   }
-  assert.deepEqual(drafts[0].points, drafts[1].points)
+  assert.deepEqual(drafts[0].points[1], { ...drafts[1].points[1], kind: 'pass' })
   assert.deepEqual(routesFor(drafts, 'farm_shiny'), [drafts[1]])
+})
+
+test('inserting a detour does not create combat or reuse terrain Z as a flight target', () => {
+  const route = flightDraft({ points: [] }, 'farm_shiny')
+  const first = newWaypoint(route, { x: 0, y: 0 }, 0, 2)
+  const stop = newWaypoint(route, { x: 100, y: 100 }, 1, 2)
+  route.defaults = { aboveGround: 18, radius: 4, tolerance: 2 }
+  const pass = newWaypoint(route, { x: 22, y: 22, z: 99 }, 1, 2, 'pass')
+  assert.equal(first.vertical, undefined)
+  assert.equal(stop.vertical.aboveGround, 30)
+  assert.deepEqual(pass.vertical, { aboveGround: 18, tolerance: 2 })
+  assert.equal(pass.kind, 'pass')
+  assert.equal(pass.z, undefined)
+  assert.equal(pass.radius, 4)
+  assert.ok(!validDefaults({ ...route.defaults, tolerance: 0 }))
+  const atlas = { width: 200, height: 100, metersPerPixel: .5 }
+  assert.ok(insideAtlas(first, atlas) && insideAtlas(pass, atlas))
+  assert.ok(!insideAtlas({ x: 100, y: 0 }, atlas) && !insideAtlas({ x: 0, y: 50 }, atlas))
 })

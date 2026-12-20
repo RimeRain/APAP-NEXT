@@ -16,6 +16,10 @@ internal static partial class Program
         Route RoundTrip(Route r) => JsonSerializer.Deserialize<Route>(
             JsonSerializer.Serialize(r, JsonFile.Options), JsonFile.Options)!.Checked(atlas);
         var saved = RoundTrip(route);
+        var configured = RoundTrip(route with { Defaults = new(30, 5, 4),
+            Points = [origin, absolute with { DwellSeconds = 2.5 }] });
+        Check(configured.Defaults == new FlightDefaults(30, 5, 4) && configured.Points[1].DwellSeconds == 2.5 &&
+            configured.Points[1].Vertical == absolute.Vertical, "new-point defaults do not rewrite existing targets");
         var shiny = RoundTrip(route with { Purpose = RoutePurpose.FarmShiny });
         Check(shiny.Points.SequenceEqual(saved.Points) && shiny.PreviewOnly &&
             shiny.CombatStop(shiny.Points[1]) && !saved.CombatStop(saved.Points[1]) &&
@@ -33,6 +37,9 @@ internal static partial class Program
         Check(!legacy.PreviewOnly && legacy.Points[1] is { AltitudeSeconds: -2, Altitude: 100, Vertical: null },
             "legacy time and recorded height retain independent meanings");
         foreach (var invalid in new Route[] {
+            configured with { Purpose = RoutePurpose.FarmShiny }, route with { Defaults = new(30, 0, 4) },
+            route with { Points = [origin, relative with { Kind = WaypointKind.Pass, DwellSeconds = 5 }] },
+            route with { Points = [origin, relative with { DwellSeconds = 601 }] },
             route with { SpatialVersion = 2 }, route with { SpatialVersion = null },
             route with { Points = [origin] }, route with { Points = [origin, air] },
             route with { Points = [origin, absolute with { AltitudeSeconds = 1 }] },
@@ -44,7 +51,7 @@ internal static partial class Program
         {
             bool rejected = false;
             try { invalid.Checked(atlas); }
-            catch (DataError e) when (e.Key is "route.verticalTarget" or "route.spatialVersion") { rejected = true; }
+            catch (DataError e) when (e.Key is "route.verticalTarget" or "route.spatialVersion" or "route.dwell") { rejected = true; }
             Check(rejected, "reject incomplete, mixed or unsupported spatial schema");
         }
     }

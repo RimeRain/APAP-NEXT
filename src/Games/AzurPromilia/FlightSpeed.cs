@@ -188,6 +188,15 @@ public sealed class FlightSpeed
         }
     }
 
+    // Split a fixed moving budget without re-pricing elapsed time after a HUD speed update.
+    internal static double MovingBudget(double delta, long scheduledMs, long heldMs)
+    {
+        if (scheduledMs <= 0 || heldMs <= 0) return 0;
+        if (heldMs >= scheduledMs) return delta;
+        double dead = Parameters(AltitudeMode.Smooth, delta > 0).Dead * 1000;
+        return heldMs <= dead ? 0 : delta * (heldMs - dead) / (scheduledMs - dead);
+    }
+
     // Stationary holds at panel 929 and 1026 measured about panel / 100 m/s.
     // The offsets represent net travel after coasting. Moving lifts use separate measurements.
     private static (double Rate, double Dead) Parameters(AltitudeMode mode, bool up) =>

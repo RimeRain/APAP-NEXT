@@ -881,6 +881,7 @@
   "editor.holdLimit": " · 已达单次 30 秒上限",
   "editor.direction": "正数升高，负数降低",
   "editor.altitudeMode": "升降方式",
+  "editor.stationaryAltitude": "飞往此点时仅原地升降",
   "editor.stopAltitude": "原地升降",
   "editor.smoothAltitude": "飞行中升降",
   "editor.teleportLabel": "航点前传送",

@@ -82,6 +82,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     internal double Speed => Math.Max(_speed, settings.MoveMetersPerSecond);
     internal Action<long>? OnRelease { private get; set; }
     internal bool Recovering => _script.Busy;
+    internal int ForwardLease(long now) => _moving && !_script.Busy && _unorientedAt == 0 && now >= _recoveryUntil
+        ? (int)Math.Clamp(_pulseUntil - now, 0, 300) : 0;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
 

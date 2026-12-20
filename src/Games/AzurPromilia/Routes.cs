@@ -79,7 +79,8 @@ public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKi
     WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
     AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
     double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null, double? DwellSeconds = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CalibrateGround = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CalibrateGround = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StationaryAltitude = false)
 {
     [JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -205,6 +206,8 @@ public sealed record Route(
             if (point.DwellSeconds is { } dwell && (SpatialVersion == null || Purpose != RoutePurpose.Patrol ||
                 point.Kind != WaypointKind.Stop || i == 0 || !(dwell is >= 0 and <= 600)))
                 throw new DataError("route.dwell");
+            if (point.StationaryAltitude && (SpatialVersion == null || Purpose != RoutePurpose.Patrol || i == 0))
+                throw new DataError("route.verticalTarget");
             if (point.CalibrateGround && (SpatialVersion == null || i == 0 ||
                 point.Kind != WaypointKind.Stop || point.Travel != Travel.Air))
                 throw new DataError("route.calibrateGround");

@@ -311,6 +311,8 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
     {xyz ? (ed.index > 0 || wp.vertical) && <VerticalFields ed={ed} wp={wp}/>
       : ed.route?.flight ? !shiny && <FlightFields ed={ed} wp={wp}/>
       : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
+    {xyz && !shiny && ed.index > 0 && <Switch label={t('editor.stationaryAltitude')} checked={!!wp.stationaryAltitude}
+      onChange={enabled => patch({ stationaryAltitude: enabled || undefined })}/>}
     {xyz && airStop(wp, ed.index) && <>
       <Switch label={t('editor.calibrateGround')} checked={!!wp.calibrateGround}
         onChange={enabled => patch({ calibrateGround: enabled || undefined })}/>

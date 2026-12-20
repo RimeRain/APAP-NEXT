@@ -15,6 +15,7 @@ export type VerticalTarget = { tolerance: number } & (
 )
 export type Waypoint = Point & {
   dwellSeconds?: number | null
+  stationaryAltitude?: boolean
   calibrateGround?: boolean
   vertical?: VerticalTarget | null
   station?: {

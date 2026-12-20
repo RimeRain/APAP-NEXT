@@ -41,7 +41,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
   useEffect(() => { if (visible && atlas) retain(atlas) }, [visible, atlas])
   const routeId = reviewing ? '' : running || selected
   const candidates = shiny || (!running && (page === 'farm' || page === 'map'))
-    ? routesFor(home?.routes, shiny ? 'farm_shiny' : 'patrol', atlas?.id) : home?.routes
+    ? routesFor(home?.routes, shiny ? 'farm_shiny' : page === 'farm' ? 'farm' : 'patrol', atlas?.id) : home?.routes
   const summary = candidates?.find(row => row.id === routeId && row.mapId === atlas?.id)
   const route = editing ? ed.route : summary && view?.row === summary ? view.route : undefined
   const preview = usePlan(shiny || editing && ed.invalidPoint >= 0 ? undefined : route, atlas?.revision, editing ? undefined : summary)

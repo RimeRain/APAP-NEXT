@@ -124,6 +124,7 @@ export function useWorkspaceState() {
     try {
       const updated = await request('settings', { settings })
       setHome(prev => prev && { ...prev, settings: updated })
+      if (!!updated.enableSpatialFlight !== !!home?.settings.enableSpatialFlight) await refreshRoutes()
       if (commitDraft) setSettingsEdits(current => current === settingsEdits ? undefined : current)
     } finally { setSavingSettings(false) }
   }

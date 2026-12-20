@@ -369,10 +369,10 @@ public sealed class GameLibrary
                 .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
         }, cancel);
 
-    public RouteSummary[] Routes() => _library.Values.OrderBy(x => x.Route.Name)
+    public RouteSummary[] Routes(bool enableSpatialFlight = false) => _library.Values.OrderBy(x => x.Route.Name)
         .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
-            x.Route.MapVersion, x.Route.MapId, x.Route.Flight, x.Route.PreviewOnly,
-            x.Route.Flight && x.Route.Points[0].Teleport == null, x.Route.Purpose)).ToArray();
+            x.Route.MapVersion, x.Route.MapId, x.Route.Flight, x.Route.IsPreviewOnly(enableSpatialFlight),
+            x.Route.Flight && x.Route.Points[0].Teleport == null, x.Route.Purpose, x.Route.SpatialVersion)).ToArray();
 
     public Route Get(string id, bool editing = false)
     {

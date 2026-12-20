@@ -473,7 +473,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
-        var blocked = new Dictionary<Job, DataError>();
+        // Workflow bindings and retries can change rounds, resume and other job options after validation.
+        var blocked = new Dictionary<(string Plugin, string RouteId, string[]? Lines), DataError>();
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         workflow?.Validate(jobs.Length);
         if (jobs.Any(job => job.Plugin == FarmBatch.Spec.Id))
@@ -499,19 +500,22 @@ internal sealed partial class Workbench : IAsyncDisposable
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
                     var route = stored.Checked(atlas.Atlas);
-                    if (route.PreviewOnly) throw new DataError("route.previewOnly");
+                    if (route.IsPreviewOnly(settings.EnableSpatialFlight)) throw new DataError("route.previewOnly");
                     // The single gate that binds a task to a line: each task runs lines of its own purpose only.
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
+                    if (route.SpatialVersion != null && !route.HasFlightTerrain(atlas.Terrain))
+                        throw new DataError("nav.heightUnavailable");
                     if (map != null && map != route.MapId) throw new DataError("error.job");
                     map = route.MapId;
                     routes[route.Id] = route;
                 }
             }
-            catch (DataError error) { blocked[job] = error; }
+            catch (DataError error) { blocked[(job.Plugin, job.RouteId, job.Lines)] = error; }
         }
         workflow?.ValidateRules(jobs, Plugins);
         // A plain queue in which nothing can start reports its first reason instead of starting.
-        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey(job))) throw blocked.Values.First();
+        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey((job.Plugin, job.RouteId, job.Lines))))
+            throw blocked.Values.First();
         var calibration = _turn;
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
@@ -528,7 +532,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
             bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
-            if (blocked.TryGetValue(job, out var error)) throw error;
+            if (blocked.TryGetValue((job.Plugin, job.RouteId, job.Lines), out var error)) throw error;
             if (job.Plugin == FarmBatch.Spec.Id)
             {
                 Route[] lines = [.. job.Lines!.Select(id => routes[id])];

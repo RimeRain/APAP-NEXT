@@ -150,6 +150,8 @@
   "nav.flightHold": "已换算飞行升降时间",
   "nav.flightHeight": "飞行高度预测记录",
   "nav.flying": "已确认飞行",
+  "nav.heightUnavailable": "高度基准缺失或目标超出单次升降范围，请检查地形与航点高度",
+  "nav.spatialDwell": "到达空中停留点",
   "nav.flightLost": "飞行标识持续丢失，请检查是否落地或进入战斗",
   "nav.launchFailed": "起飞后未识别到飞行标识，请检查跳跃键和起飞位置",
   "nav.stillMounted": "起点仍处于骑乘状态，未能起飞",

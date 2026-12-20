@@ -24,7 +24,7 @@ export function FarmPanel({route: loaded}: {route?:Route}) {
     return row('farm')
   })
   const [changes, saveChanges] = useState<Record<string, Partial<Row>>>({})
-  const routes = routesFor(home?.routes, 'patrol', home?.atlas.id)
+  const routes = routesFor(home?.routes, 'farm', home?.atlas.id)
   const summary = routes.find(r => r.id === selected)
   const route = summary && loaded?.id === selected ? loaded : undefined
   const preset = route?.farmOptions

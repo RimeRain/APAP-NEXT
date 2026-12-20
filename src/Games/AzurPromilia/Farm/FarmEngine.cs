@@ -136,6 +136,7 @@ public sealed partial class FarmEngine : IDisposable
         // before it, learn into the same one, and the next launch starts from it.
         _calibration = game.Calibration;
         _points = [.. points];
+        if (_points[0].Spatial != null) ConfigureFlight();
         _lastHeight = _points[1].HeightM;
         _position = new Positioning(game);
         // Every line opens with its teleport, wherever the player stands: the teleport is what puts the line at
@@ -193,6 +194,7 @@ public sealed partial class FarmEngine : IDisposable
             }
             if (_game.BlockedReason is { } blocked) return Failed(run, blocked);
             // The session is handling a menu, a popup, a lost window or a loading screen, and has released the keys.
+            InterruptHeight(run.NowMs);
             _script.Clear();
             _keys.Forget();
             _vision.ResetConfirm();
@@ -226,7 +228,8 @@ public sealed partial class FarmEngine : IDisposable
             if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
         if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
-        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null);
+        if (_xyz && _game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
+        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: _xyz);
         if (watch)
         {
             var scan = state == LocationState.Measured && _game.Scanner is { } scanner
@@ -298,6 +301,7 @@ public sealed partial class FarmEngine : IDisposable
     {
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
+        InterruptHeight(now);
         _landingScan?.Resume(now);
         if (_mode == Mode.Land) ResetLandingCheck();
         if (_mode == Mode.Fight)
@@ -342,6 +346,7 @@ public sealed partial class FarmEngine : IDisposable
             return FarmStep.Running;
         }
         // The line opens on the first party slot.
+        if (_xyz) (_departure, _airArrival) = (true, _position.Teleported && _flying);
         _script.Add(Slot(0), 150);
         StartMount(run, now, Next.Line);
         return FarmStep.Running;
@@ -381,7 +386,7 @@ public sealed partial class FarmEngine : IDisposable
             return FarmStep.Running;
         }
         var point = _points[_index];
-        var (peak, along, _) = FarmPath.FlightProfile(_points, _index, _lastHere);
+        var (peak, along, _) = _xyz ? default : FarmPath.FlightProfile(_points, _index, _lastHere);
         if (_airborne && peak is { } high && _plannedPeak is { } planned && high - planned >= 3)
         {
             double rise = high - planned, reach = along > 1 ? along : 60;
@@ -405,6 +410,7 @@ public sealed partial class FarmEngine : IDisposable
         if (_airborne && !_flying && ++_notFlyingStreak >= 4)
         {
             run.Log.Add("farmShiny.mountLost");
+            if (_xyz) return Failed(run, "nav.flightLost");
             FirstSlot(now, 0);
             _airborne = false;
             _cruiseClimbMs = 0;
@@ -450,7 +456,10 @@ public sealed partial class FarmEngine : IDisposable
 
         double arrival = FarmPath.ArrivalRadius(point, _airborne, _landed, _settings);
         bool transit = !point.Combat && _index + 1 < _points.Length;
-        bool reached = transit ? FarmPath.ShouldAdvanceTransit(_steerHere, point, _points[_index + 1], _airborne) : distance <= arrival;
+        var arrivalFix = _xyz ? _here : _steerHere;
+        bool reached = transit ? FarmPath.ShouldAdvanceTransit(arrivalFix, point, _points[_index + 1], _airborne)
+            : arrivalFix.DistanceTo(target) <= arrival;
+        if (_xyz && AdjustHeight(run, reached) is { } adjusting) return adjusting;
         if (reached)
         {
             if (!uncleared)
@@ -540,7 +549,7 @@ public sealed partial class FarmEngine : IDisposable
         if (climbing) _cruiseClimbMs = Math.Max(0, _cruiseClimbMs - (int)(dt * 1000));
 
         // Far from the flight target the party slot alternates to trigger the mount radar.
-        if (_airborne && !_keys.Climb && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
+        if (_airborne && !_keys.Climb && !_vertical.BlocksParty(_lastFixAt) && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
         {
             double toTarget = Math.Max(distance, _steerHere.DistanceTo(_points[FarmPath.ChainEnd(_points, _index)].Position));
             switch (FarmPath.FlightScanSlot(_slotTwo, toTarget, _settings.FlightScanStopDistanceM))
@@ -601,6 +610,7 @@ public sealed partial class FarmEngine : IDisposable
         _lostStreak++;
         if (_lostStreak == 1)
         {
+            InterruptHeight(now, run);
             _advancingBeforeLoss = _keys.Forward && _airborne == _flying;
             _lostSince = now;
             _stuck.RecoveryCompleted(); // re-anchor on the next measurement; preserve escalation
@@ -629,6 +639,7 @@ public sealed partial class FarmEngine : IDisposable
 
     private FarmStep Advance(RunContext run, long now, bool passed = true)
     {
+        if (!passed && _verticalAt != 0) return Failed(run, "nav.heightUnavailable");
         // A point that was dealt with is where the line's height is now assumed to be.
         if (passed && _points[_index].HeightM is { } height) _lastHeight = height;
         _index++;
@@ -646,6 +657,7 @@ public sealed partial class FarmEngine : IDisposable
 
     private void ResetPoint(long now)
     {
+        _adjustments = 0;
         _pointStartedAt = now;
         _pointStartDistance = _lastHere is { } here ? here.DistanceTo(_points[_index].Position) : 0;
         _stuck.Reset();
@@ -680,6 +692,7 @@ public sealed partial class FarmEngine : IDisposable
         _script.Clear();
         if (_airborne)
         {
+            InterruptHeight(now);
             run.Release();
             _keys.Forget();
             _cruiseClimbMs = 0;

@@ -6,6 +6,18 @@ internal static partial class Program
 {
     private static void FlightHeights()
     {
+        var speed = new FlightSpeed();
+        var relativePoint = new Waypoint(10, 20, Vertical: new(2, AboveGround: 12));
+        Check(relativePoint.Vertical!.Absolute(null) == null && relativePoint.Vertical!.Absolute(-20) == -8,
+            "resolve clearance at the waypoint, never assume sea level for missing terrain");
+        Check(speed.DurationForDistance(270, AltitudeMode.Stop, 0) == null &&
+            speed.DurationForDistance(-269, AltitudeMode.Stop, 0) is < 0, "reject holds clipped by the 30s limit");
+        var motion = new VerticalMotion();
+        motion.Start(2);
+        motion.Pulse(1000);
+        motion.Cancel();
+        Check(!motion.Pending && motion.Pulse(1100) == 0 && motion.BlocksParty(1100),
+            "early height stop cancels renewal but keeps the party switch guard");
         var height = new FlightHeight(new FlightSpeed());
         height.Launch(100, FlightHeight.GroundRise);
         height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);

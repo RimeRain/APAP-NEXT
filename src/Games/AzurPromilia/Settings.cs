@@ -11,7 +11,8 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
     bool ObserveAltitude = false, double? TakeoffRise = FlightHeight.GroundRise,
-    double? AirTeleportRise = FlightHeight.AirArrival)
+    double? AirTeleportRise = FlightHeight.AirArrival, bool EnableSpatialFlight = false,
+    bool PreciseFlight = false)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);

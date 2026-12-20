@@ -413,6 +413,7 @@ internal static partial class Program
         DiscoveryGroups();
         FlightSpeeds();
         FlightHeights();
+        FarmSpatial();
         BossStart();
         KiboAssociations(new());
         PartyRotation();

@@ -47,6 +47,7 @@ internal sealed class FarmLine : IActivity
             _held = true;
             return;
         }
+        if (route.SpatialVersion != null && route.IsPreviewOnly(game.Settings.EnableSpatialFlight)) return;
         var points = new FarmWaypoint[route.Points.Length];
         for (int i = 0; i < points.Length; i++)
         {
@@ -54,7 +55,7 @@ internal sealed class FarmLine : IActivity
             // The start is not flown to. A stop is a combat point, a pass is flown over. Recorded heights
             // tell the engine how long to climb before setting off and when to lose height before a landing.
             points[i] = new(point.Position, route.CombatStop(point), HeightM: point.Altitude,
-                ToleranceM: route.ArrivalRadius(i));
+                ToleranceM: route.ArrivalRadius(i), Spatial: route.SpatialVersion == 1 ? point : null);
         }
         var engine = _engine = new FarmEngine(game, game.Settings, points, route.Points[0].Teleport, route.Points[0])
         { GoalOffset = goalOffset };
@@ -92,6 +93,11 @@ internal sealed class FarmLine : IActivity
                 run.Log.Add("farmShiny.avoided");
                 run.Status("farmShiny.avoided");
                 return StepResult.Done;
+            }
+            if (_engine == null)
+            {
+                run.Fail("route.previewOnly");
+                return StepResult.Unavailable;
             }
         }
         var step = _saving == null && _saveFind == null ? await _engine!.Step(frame, run, cancel).ConfigureAwait(false) : FarmStep.Shiny;

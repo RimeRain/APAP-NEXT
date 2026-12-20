@@ -34,7 +34,7 @@ public sealed class Patrol : IActivity
         _travel = new GroundTravel(game, atlas, route);
         _stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { route, atlas.Id, atlas.Version, atlas.Revision }, JsonFile.Options)));
-        if (resume && journal.ReadProgress(_stamp) is { Next: >= 0 } saved && saved.Next < Count)
+        if (resume && route.SpatialVersion == null && journal.ReadProgress(_stamp) is { Next: >= 0 } saved && saved.Next < Count)
         {
             _next = saved.Next;
             _skipped = saved.Skipped;

@@ -149,7 +149,19 @@ public sealed class FlightSpeed
         return meters;
     }
 
-    public double Duration(double seconds, AltitudeMode mode, long at, double extraMeters = 0)
+    internal double? DurationForDistance(double delta, AltitudeMode mode, long at)
+    {
+        if (!double.IsFinite(delta)) return null;
+        if (delta == 0) return 0;
+        var (rate, dead) = Parameters(mode, delta > 0);
+        var seconds = DurationCore(Math.CopySign(Math.Abs(delta) / rate + dead, delta), mode, at, 0);
+        return Math.Abs(seconds) <= 30 ? seconds : null;
+    }
+
+    public double Duration(double seconds, AltitudeMode mode, long at, double extraMeters = 0) =>
+        Math.Clamp(DurationCore(seconds, mode, at, extraMeters), -30, 30);
+
+    private double DurationCore(double seconds, AltitudeMode mode, long at, double extraMeters)
     {
         lock (_gate)
         {
@@ -172,7 +184,7 @@ public sealed class FlightSpeed
                 elapsed += until;
                 remaining -= velocity * until;
             }
-            return Math.CopySign(Math.Min(30, elapsed), seconds == 0 ? 1 : seconds);
+            return Math.CopySign(elapsed, seconds == 0 ? 1 : seconds);
         }
     }
 

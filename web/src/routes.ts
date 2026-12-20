@@ -5,8 +5,10 @@ export type Purpose = Summary['purpose']
 // The one place that picks lines for a page or a task. Lines of different purposes are kept apart:
 // the patrol page shows patrol lines, a farm task is offered farm lines. An older summary without a
 // purpose is a patrol line.
-export function routesFor(routes: Summary[] | undefined, purpose: Purpose, mapId?: string) {
-  return (routes ?? []).filter(row => (row.purpose ?? 'patrol') === purpose && (!mapId || row.mapId === mapId))
+export function routesFor(routes: Summary[] | undefined, purpose: Purpose | 'farm', mapId?: string) {
+  const expected = purpose === 'farm' ? 'patrol' : purpose
+  return (routes ?? []).filter(row => (row.purpose ?? 'patrol') === expected && (!mapId || row.mapId === mapId)
+    && (purpose !== 'farm' || !row.spatialVersion))
 }
 
 export const flightDefaults = { aboveGround: 30, radius: 5, tolerance: 4 }

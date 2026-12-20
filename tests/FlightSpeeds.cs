@@ -47,6 +47,15 @@ internal static partial class Program
         Check(Math.Abs(speed.VerticalDelta(28000, 28000, 32000, VerticalDirection.Up, AltitudeMode.Smooth)
             - 6.21 * (1.72 * 1.1 + 2 * 1.15)) < 1e-9, "integrate both sides of the last speed change");
         speed.Observe(32000, 1035, now);
+        foreach (var mode in new[] { AltitudeMode.Stop, AltitudeMode.Smooth })
+        foreach (double delta in new[] { -38.0, 35.0 })
+        {
+            double seconds = speed.DurationForDistance(delta, mode, 28000)!.Value;
+            long ms = (long)Math.Round(Math.Abs(seconds) * 1000);
+            var direction = seconds > 0 ? VerticalDirection.Up : VerticalDirection.Down;
+            Check(Math.Abs(speed.VerticalDelta(28000, 28000, 28000 + ms, direction, mode) - delta) < .01,
+                "XYZ signed hold inverts displacement across a boost boundary");
+        }
         speed.Observe(35000, 1035, now);
         var resumed = new FlightSpeed(speed.Estimate);
         Check(resumed.Effective(120000) == 1035 && speed.Effective(90000) == 1035, "no double boost on reload");

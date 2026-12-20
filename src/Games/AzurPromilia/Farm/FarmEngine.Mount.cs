@@ -22,8 +22,7 @@ public sealed partial class FarmEngine
         {
             case MountPhase.Check:
                 if (_flying) return Mounted(run, now);
-                TripleJump(run, now);
-                return FarmStep.Running;
+                return Launch(run, now);
             case MountPhase.Verify:
                 // Allow the flight HUD to appear after the third jump.
                 if (_flying) return Settled();
@@ -34,16 +33,14 @@ public sealed partial class FarmEngine
             case MountPhase.AfterEscape:
                 _mountAttempt++;
                 if (_flying) return Mounted(run, now);
-                TripleJump(run, now);
-                return FarmStep.Running;
+                return Launch(run, now);
             case MountPhase.Confirm:
                 if (_flying) return Mounted(run, now);
                 if (now - _mountAt < 750) return FarmStep.Running;
                 if (!_fromLong) return NoMount(run, now);
                 // A slot was chosen and nothing took off: repeat the jump sequence.
                 (_fromLong, _mountAttempt) = (false, 1);
-                TripleJump(run, now);
-                return FarmStep.Running;
+                return Launch(run, now);
             case MountPhase.LongHold:
                 _probes = 0;
                 _mountPhase = MountPhase.LongProbe;
@@ -68,12 +65,19 @@ public sealed partial class FarmEngine
         }
     }
 
+    private FarmStep Launch(RunContext run, long now)
+    {
+        if (_xyz && !RecordGround(run)) return Failed(run, "nav.heightUnavailable");
+        TripleJump(run, now);
+        return FarmStep.Running;
+    }
+
     private void TripleJump(RunContext run, long now)
     {
-        const int gap = 180;
-        for (int i = 0; i < 3; i++) _script.Add(Tap("jump", 55), i < 2 ? gap : 350);
+        for (int i = 0; i < 2; i++) _script.Add(Tap("jump", TakeoffTiming.TapMs), TakeoffTiming.IntervalMs);
+        _script.Add(Tap("jump", TakeoffTiming.HoldMs), TakeoffTiming.HoldMs);
         _script.Tick(now, run);
-        _mountAt = now + 2 * gap + 350;
+        _mountAt = now + 2 * TakeoffTiming.IntervalMs + TakeoffTiming.HoldMs;
         _mountPhase = MountPhase.Verify;
     }
 
@@ -129,11 +133,13 @@ public sealed partial class FarmEngine
 
     private FarmStep Mounted(RunContext run, long now)
     {
+        if (_xyz && !_flying) return MountFailed(run, "farmShiny.mountFailed");
         bool recovery = _mountNext == Next.RecoveryClimb;
         (_airborne, _notFlyingStreak, _slotTwo) = (true, 0, false);
         _flightDashAt = _scanSwitchAt = now;
         _stuck.Reset();
         ResetSteering();
+        if (_xyz) return BeginFlight(run, now, recovery);
         // The height now is assumed to be that of the last point dealt with. The stretch ahead ends at
         // its next combat point: the rise to its highest point decides how long to climb before setting off.
         var (peak, along, _) = FarmPath.FlightProfile(_points, _index, _lastHere);
@@ -195,6 +201,7 @@ public sealed partial class FarmEngine
         _keys.Forget();
         run.Log.Add(key);
         if (_picture is { } picture) MountFailure?.Invoke(picture);
+        if (_xyz) return Failed(run, key);
         if (_mountNext == Next.RecoveryClimb)
         {
             _mode = Mode.Recover;
@@ -218,6 +225,7 @@ public sealed partial class FarmEngine
 
     private void StartLand(RunContext run, long now, Next next, int zone)
     {
+        if (_xyz) EndFlight(run, now);
         (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
         ResetLandingCheck();
         _keys.Stop(run);
@@ -238,6 +246,7 @@ public sealed partial class FarmEngine
 
     private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)
     {
+        if (_vertical.BlocksParty(capturedMs)) return FarmStep.Running;
         // Step has already checked this fresh frame for a special before any switch or dismount.
         if (_landingScan is { } scan)
         {

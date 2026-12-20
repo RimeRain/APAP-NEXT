@@ -12,6 +12,12 @@ public sealed class VerticalMotion
     // Space/Ctrl can still suppress a party change on the first frame after release.
     public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
 
+    public void Cancel()
+    {
+        _remaining = 0;
+        _sent = null;
+    }
+
     public void Start(double seconds)
     {
         if (Pending || !double.IsFinite(seconds) || Math.Abs(seconds) is <= 0 or > 30)

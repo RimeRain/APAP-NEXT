@@ -161,7 +161,7 @@ public sealed record FarmSettings(
 /// is the world height the point was recorded at, when the line has one.
 /// </summary>
 public sealed record FarmWaypoint(WorldPoint Position, bool Combat, string Name = "", double TimeoutS = 25,
-    double ToleranceM = 6.5, double? HeightM = null);
+    double ToleranceM = 6.5, double? HeightM = null, Waypoint? Spatial = null);
 
 /// <summary>A planned climb: hold the climb key for HoldS, dashing when told, then climb for CruiseS while flying.</summary>
 public readonly record struct ClimbPlan(double HoldS, bool Dash, double CruiseS);
@@ -273,6 +273,7 @@ public static class FarmPath
     public static bool ShouldAdvanceTransit(WorldPoint position, FarmWaypoint current, FarmWaypoint next, bool airborne)
     {
         double distance = position.DistanceTo(current.Position);
+        if (current.Spatial != null) return distance <= current.ToleranceM;
         if (distance <= Math.Max(current.ToleranceM, airborne ? 10.5 : 7.5)) return true;
         double dx = next.Position.X - current.Position.X, dy = next.Position.Y - current.Position.Y;
         if (Math.Sqrt(dx * dx + dy * dy) < 1 || distance > (airborne ? 16 : 12)) return false;
@@ -282,7 +283,7 @@ public static class FarmPath
     /// <summary>Jumps to the nearest point ahead, but never past an uncleared combat point.</summary>
     public static int AdvancePassed(IReadOnlyList<FarmWaypoint> points, int index, WorldPoint position, IReadOnlySet<int> cleared)
     {
-        if (index >= points.Count) return index;
+        if (index >= points.Count || points[index].Spatial != null) return index;
         int barrier = index;
         for (int i = index; i <= Math.Min(points.Count - 1, index + 8); i++)
         {
@@ -352,6 +353,7 @@ public static class FarmPath
     public static double Descent(double dropM) => dropM < 8 ? 0 : Math.Clamp((dropM - 6) / 14, 0.45, 1.25);
 
     public static double ArrivalRadius(FarmWaypoint point, bool airborne, bool landed, FarmSettings settings) =>
+        point.Spatial != null ? point.ToleranceM :
         airborne && point.Combat ? Math.Max(point.ToleranceM, settings.FlightStandoffLandingM) :
         airborne ? Math.Max(point.ToleranceM, 6.5) : landed ? Math.Min(point.ToleranceM, 4.5) : point.ToleranceM;
 

@@ -31,6 +31,8 @@ public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Pan
 /// <summary>One writer per map and capture stream. Read never publishes trail points or starts OCR.</summary>
 public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
 {
+    public double? Elevation(WorldPoint point) => terrain?.Value?.Elevation(point);
+
     private MotionTrack? _motion;
     private long _sequence = -1, _capture;
     private SpatialFix? _last;
@@ -110,7 +112,7 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
             _last = _last with { HorizontalSpeed = m.HorizontalSpeed, CourseDeg = m.Course, IsMoving = m.IsMoving };
         }
         if ((needed & SpatialFields.Terrain) != 0)
-            _last = _last with { GroundZ = terrain?.Value?.Elevation(_last.Position) };
+            _last = _last with { GroundZ = Elevation(_last.Position) };
         if ((needed & SpatialFields.StaticZ) != 0 && frame != null)
         {
             if ((_computed & SpatialFields.Altitude) != 0) throw new InvalidOperationException("Request static Z before dynamic altitude");

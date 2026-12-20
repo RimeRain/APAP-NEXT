@@ -20,6 +20,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
     private readonly PositionContinuity _position = new();
     private readonly PatrolRotation _rotation = new(true, settings.SwitchSeconds, settings.PartyKeys);
     private readonly Queue<WorldPoint> _coverage = new();
+    private WorldPoint[]? _coverageSnapshot;
     private WorldPoint? _lastScan;
     private GameVision? _vision;
     private MapLocator? _locator;
@@ -29,10 +30,10 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
 
     public WorldPoint[] Coverage()
     {
-        lock (_coverage) return _coverage.ToArray();
+        lock (_coverage) return _coverageSnapshot ??= _coverage.ToArray();
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         _position.Reset();
         _scanner?.Reset();
@@ -46,13 +47,13 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         var status = device();
         if (frame == null || status.CaptureId != frame.CaptureId)
         {
-            if (_sequence != -1) Reset();
+            if (_sequence != -1) Reset(run.NowMs);
             run.Update(new(status.State));
             return StepResult.Continue;
         }
         if (frame.CaptureId != _capture)
         {
-            Reset();
+            Reset(run.NowMs);
             _capture = frame.CaptureId;
         }
         if (_sequence == frame.Sequence) return StepResult.Continue;
@@ -124,6 +125,7 @@ public sealed class Exploration(Settings settings, GameAssets assets, ReadText r
         {
             if (_coverage.Count >= 1024) _coverage.Dequeue();
             _coverage.Enqueue(point);
+            _coverageSnapshot = null;
         }
         _lastScan = point;
     }

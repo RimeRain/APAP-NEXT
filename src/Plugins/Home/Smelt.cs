@@ -24,7 +24,7 @@ public sealed class Smelt(GameSession game, ProductionOrder[] orders, HomeBuildi
     private bool _partial;
     private int _lastFree = -1, _continuity;
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         game.Reset();
         _deadline = 0;

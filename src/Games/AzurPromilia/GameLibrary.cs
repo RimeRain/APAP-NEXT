@@ -369,10 +369,27 @@ public sealed class GameLibrary
                 .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
         }, cancel);
 
-    public RouteSummary[] Routes(bool enableSpatialFlight = false) => _library.Values.OrderBy(x => x.Route.Name)
-        .Select(x => new RouteSummary(x.Route.Id, x.Route.Name, x.Route.Revision, x.Source, x.Route.Points.Length,
-            x.Route.MapVersion, x.Route.MapId, x.Route.Flight, x.Route.IsPreviewOnly(enableSpatialFlight),
-            x.Route.Flight && x.Route.Points[0].Teleport == null, x.Route.Purpose, x.Route.SpatialVersion)).ToArray();
+    public RouteSummary[] Routes(bool enableSpatialFlight = false)
+    {
+        var maps = new Dictionary<string, GameAssets>();
+        (string, TerrainGrid?) Terrain(string id)
+        {
+            if (!maps.TryGetValue(id, out var map)) maps[id] = map = AssetsFor(id);
+            return (map.Atlas.Version, map.Terrain);
+        }
+        return _library.Values.OrderBy(x => x.Route.Name).Select(x =>
+        {
+            var route = x.Route;
+            string? reason;
+            try { reason = route.PreviewReason(enableSpatialFlight, () => Terrain(route.MapId)); }
+            catch (DataError error) { reason = error.Key; }
+            catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+            { reason = "atlas.invalid"; }
+            return new RouteSummary(route.Id, route.Name, route.Revision, x.Source, route.Points.Length,
+                route.MapVersion, route.MapId, route.Flight, reason != null, route.Flight && route.Points[0].Teleport == null,
+                route.Purpose, route.SpatialVersion, reason);
+        }).ToArray();
+    }
 
     public Route Get(string id, bool editing = false)
     {

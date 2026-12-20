@@ -13,6 +13,15 @@ internal static partial class Program
         Check(speed.DurationForDistance(270, AltitudeMode.Stop, 0) == null &&
             speed.DurationForDistance(-269, AltitudeMode.Stop, 0) is < 0, "reject holds clipped by the 30s limit");
         var motion = new VerticalMotion();
+        motion.Start(-.3);
+        motion.Pulse(1000);
+        motion.Interrupt(1020);
+        Check(motion.Pulse(8000) == 280 && !motion.Ascending, "resume charges only the elapsed descent before pause");
+        motion.Cancel();
+        Check(VerticalMotion.Plan(speed, 0, -12, 1, 0, true) == 0 &&
+            VerticalMotion.Plan(speed, 0, -12, 1, 0, false) < 0, "defer descent until inside the measured circle");
+        Check(VerticalMotion.Plan(speed, 0, 2, 2, 3, false) == 0 &&
+            VerticalMotion.Plan(speed, 0, 3, 2, 3, false) == null, "accept tolerance after the final correction, never schedule a fourth");
         motion.Start(2);
         motion.Pulse(1000);
         motion.Cancel();

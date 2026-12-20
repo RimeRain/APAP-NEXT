@@ -16,6 +16,7 @@ internal sealed partial class Shell
     private bool _visible = true;
     private bool _publisher;
     private bool _previewPage;
+    private int _pageGeneration;
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
@@ -59,6 +60,7 @@ internal sealed partial class Shell
             core.NavigationCompleted += (_, e) =>
             {
                 _ready = e.IsSuccess;
+                _pageGeneration++;
                 if (!_ready) ShowProblem(T("app.webview"));
             };
             core.Navigate(Origin + "index.html");
@@ -193,23 +195,33 @@ internal sealed partial class Shell
     {
         var cancel = _closing.Token;
         string? prior = null;
+        int generation = -1;
+        WorldPoint[]? sentCoverage = null;
         while (!cancel.IsCancellationRequested)
         {
             try
             {
                 bool paint = _visible && _ready;
                 bool preview = paint && _previewPage;
+                if (generation != _pageGeneration)
+                {
+                    generation = _pageGeneration;
+                    prior = null;
+                    sentCoverage = null;
+                }
+                WorldPoint[]? coverage = null;
                 string? payload = await Task.Run(() =>
                 {
                     _workspace.Maintain(preview);
                     if (!paint) return null;
-                    var snapshot = _workspace.Snapshot(true);
+                    var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage);
                     return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
                 }, cancel);
-                if (payload != null && payload != prior && !cancel.IsCancellationRequested && _ready)
+                if (payload != null && payload != prior && !cancel.IsCancellationRequested && _ready && generation == _pageGeneration)
                 {
                     _web?.CoreWebView2?.PostWebMessageAsJson(payload);
                     prior = payload;
+                    sentCoverage = coverage;
                 }
                 await Task.Delay(paint ? 170 : 900, cancel);
             }

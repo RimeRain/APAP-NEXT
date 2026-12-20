@@ -5,12 +5,13 @@ import { corridor, pulseRadius, segments } from './track'
 import { EARLY_ENGAGE_RADIUS_M, FIGHT_LEASH_M } from '../farmShinyRange'
 import { followView, type FollowView } from './followView'
 import { useRouteRelief } from './TerrainMap'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import type { Atlas, Plan, Point, Route, TrackPoint } from '../model'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Atlas, Plan, Point, Route, TrackPoint, Waypoint } from '../model'
 import { useBatchTracks } from '../batchTracks'
 import { useSnapshot } from '../bridge'
 import { pointLabel, t } from '../text'
 import type { Highlight } from '../workspace'
+import { fixedRadius } from '../routes'
 import { plannedColor } from '../routeSketch'
 import { validWaypoint, type Editor } from './useEditor'
 
@@ -122,6 +123,23 @@ export function pin(group: L.LayerGroup, point: Point, glyph: HTMLElement, title
   return L.marker(latLng(point), { icon, title, keyboard: interactive, interactive, ...options }).addTo(group)
 }
 
+function sameXY(a: Point, b: Point) {
+  return a.x === b.x && a.y === b.y
+}
+
+// 高度只影响提示。保留平面图层，除非点的位置、外观或可见性改变。
+function usePlanarPoints(source?: Waypoint[]) {
+  const [points, setPoints] = useState(source)
+  const unchanged = useMemo(() => source === points || (source && points && source.length === points.length &&
+    source.every((p, i) => {
+      const q = points[i]
+      return p === q || (sameXY(p, q) && p.layer === q.layer && p.kind === q.kind && p.radius === q.radius &&
+        p.station === q.station && p.teleport === q.teleport && validWaypoint(p) === validWaypoint(q))
+    })), [source, points])
+  if (!unchanged) setPoints(source)
+  return points
+}
+
 type Props = {
   map: L.Map
   layers: Layers
@@ -142,14 +160,18 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
   const visibleLayer = ed?.visibleLayer
   const draftMode = !!ed
   const spatialDraft = draftMode && route?.spatialVersion === 1
-  const points = route?.points
+  const points = usePlanarPoints(route?.points)
   const roads = route?.roads, fences = route?.fences
   const shiny = route?.purpose === 'farm_shiny'
   const savedPlan = spatialDraft ? undefined : plan
   const canEdit = draftMode && !ed.busy && !sketch
   const canInsert = spatialDraft && canEdit && (ed.tool === 'point' || ed.tool === 'insert')
   const edits = useRef(ed)
-  useLayoutEffect(() => { edits.current = ed }, [ed])
+  const latestPoints = useRef(route?.points)
+  useLayoutEffect(() => {
+    edits.current = ed
+    latestPoints.current = route?.points
+  }, [ed, route?.points])
 
   useEffect(() => {
     if (!points || !layers.path) return
@@ -223,6 +245,9 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       }
     })
     const pins: L.Layer[] = []
+    const title = (point: Waypoint, i: number) => t('editor.number', { n: i + 1 }) + ' · ' +
+      t(point.station ? 'farm.base' : 'kind.' + point.kind) + ' · ' + pointLabel(point, relief)
+    let labeled = latestPoints.current ?? points
     const draw = (i: number, selected: boolean) => {
       const point = points[i]
       if (!point || !validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
@@ -236,8 +261,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
         if (canEdit) dot.on('click', () => edits.current?.select(i, false))
         return
       }
-      const label = t('editor.number', { n: i + 1 }) + ' · ' + t(point.station?'farm.base':'kind.' + point.kind) + ' · ' + pointLabel(point, relief)
-      const marker = pin(markers, point, symbol('wp ' + (point.station ? 'station' : point.kind) + (selected ? ' selected' : ''), String(i + 1)), label,
+      const marker = pin(markers, point, symbol('wp ' + (point.station ? 'station' : point.kind) + (selected ? ' selected' : ''), String(i + 1)), title(labeled[i], i),
         { draggable: canEdit, zIndexOffset: selected ? 800 : 0 })
       pins[i] = marker
       if (canEdit) marker.on('click', () => edits.current?.select(i, false)).on('dragend', () => {
@@ -249,6 +273,17 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
     const selected = edits.current?.index
     points.forEach((_, i) => { if (i !== selected) draw(i, false) })
     highlightPoint.current = index => {
+      const latest = latestPoints.current ?? points
+      if (latest !== labeled) {
+        latest.forEach((point, i) => {
+          const marker = pins[i]
+          if (point === labeled[i] || !(marker instanceof L.Marker)) return
+          const element = marker.getElement()
+          const label = title(point, i)
+          if (element && element.title !== label) element.title = label
+        })
+        labeled = latest
+      }
       if (previous === index) return
       if (ring) markers.removeLayer(ring)
       if (previous != null && pins[previous]) draw(previous, false)
@@ -256,13 +291,13 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       if (index == null || !points[index]) return
       draw(index, true)
       if (pins[index]) ring = L.circle(latLng(points[index]), {
-        radius: points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
+        radius: fixedRadius(route, index) ?? points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
       }).addTo(markers)
     }
     highlightPoint.current(selected)
     return () => { highlightPoint.current = undefined; markers.clearLayers() }
-  }, [points, markers, layers.points, draftMode, spatialDraft, canEdit, atlas, visibleLayer, relief])
-  useEffect(() => { highlightPoint.current?.(active) }, [active])
+  }, [points, markers, layers.points, shiny, draftMode, spatialDraft, canEdit, atlas, visibleLayer, relief])
+  useEffect(() => { highlightPoint.current?.(active) }, [active, route?.points])
 
   useEffect(() => {
     function draw(points: Point[], fence: boolean) {

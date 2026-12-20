@@ -35,6 +35,8 @@ export function receive(snapshot: Snapshot) {
       snapshot = { ...snapshot, measured: extendTrack(prior.measured, prior.measuredCount, snapshot.measured, snapshot.measuredCount) }
     }
   }
+  if (snapshot.explore?.scan && snapshot.coverage == null && last?.runId === snapshot.runId)
+    snapshot = { ...snapshot, coverage: last.coverage }
   recordEnd(snapshot)
   last = snapshot.preview === undefined && last?.runId === snapshot.runId
     ? { ...snapshot, preview: last.preview }

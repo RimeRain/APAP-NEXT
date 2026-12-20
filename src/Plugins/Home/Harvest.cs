@@ -17,7 +17,7 @@ public sealed class Harvest(GameSession game, HomeBuildings buildings, HomeSched
     private long _retryMenu;
     private long _deadline, _readyAt, _sentFrame = -1;
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         game.Reset();
         _homeSettled = false;

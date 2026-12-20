@@ -12,6 +12,14 @@ public sealed class VerticalMotion
     // Space/Ctrl can still suppress a party change on the first frame after release.
     public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
 
+    // Zero: no stationary hold here. Null: no safe plan; never truncate a long leg.
+    internal static double? Plan(FlightSpeed speed, long now, double delta, double tolerance,
+        int attempts, bool climbOnly)
+    {
+        if (Math.Abs(delta) <= tolerance || climbOnly && delta < 0) return 0;
+        return attempts >= 3 ? null : speed.DurationForDistance(delta, AltitudeMode.Stop, now);
+    }
+
     public void Cancel()
     {
         _remaining = 0;

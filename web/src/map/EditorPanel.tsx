@@ -15,7 +15,7 @@ import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon 
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
-import { airStop, changePointKind, flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
+import { airStop, changePointKind, fixedRadius, flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -260,6 +260,7 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   const relief = useRouteRelief(ed.route)
   const { patch } = ed
   const xyz = ed.route?.spatialVersion === 1
+  const fixed = fixedRadius(ed.route, ed.index)
   const shiny = ed.route?.purpose === 'farm_shiny'
   const heightSource = t(wp.height != null ? 'editor.estimatedHeight' : relief ? 'map.groundZ' : 'editor.unknownHeight')
   const canCamp = wp.travel === 'ground' && (wp.kind === 'stop' || wp.kind === 'pass')
@@ -284,8 +285,10 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
             <option key={kind} value={kind}>{t(xyz && !shiny && kind === 'stop' ? 'editor.pausePoint' : shiny && kind === 'stop' ? 'editor.combat' : 'kind.' + kind)}</option>)}
         </select>
       </Field>
-      <Field label={t('editor.radius')}><Numeric value={wp.radius} {...waypointLimits.radius}
-        onChange={radius => patch({ radius }, 'radius')}/></Field>
+      <Field label={t('editor.radius')} help={fixed != null ? t('editor.fixedRadius') : undefined}>
+        {fixed != null ? <input readOnly value={fixed}/> : <Numeric value={wp.radius} {...waypointLimits.radius}
+          onChange={radius => patch({ radius }, 'radius')}/>}
+      </Field>
       {!xyz && <><Field label={t('editor.travel')}>
         <select disabled={ed.route?.flight} value={wp.travel} onChange={e => patch({ station: null, travel: e.target.value as Waypoint['travel'] })}>
           <option value="ground">{t('travel.ground')}</option>

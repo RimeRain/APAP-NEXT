@@ -5,7 +5,22 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 public sealed partial class FarmEngine
 {
+    private bool _recoveryClimb;
+    private long _recoveryPartyAfter;
+
+    private void FinishRecoveryClimb(long now)
+    {
+        if (!_recoveryClimb) return;
+        _recoveryClimb = false;
+        _recoveryPartyAfter = now + 400;
+    }
+
+    private bool BlocksParty(long capturedMs) =>
+        capturedMs < _recoveryPartyAfter || _vertical.BlocksParty(capturedMs);
+
     // ---- Mounting ----
+
+    private bool CheckingArrival => _departure && _position.Teleported && _mountPhase == MountPhase.Check;
 
     private void StartMount(RunContext run, long now, Next next)
     {
@@ -18,6 +33,11 @@ public sealed partial class FarmEngine
     private FarmStep Mount(RunContext run, long now)
     {
         if (_script.Tick(now, run)) return FarmStep.Running;
+        // Let the teleport HUD settle before distinguishing an air arrival from a ground launch.
+        if (_xyz && _mountPhase is (MountPhase.Check or MountPhase.AfterEscape or MountPhase.Confirm) &&
+            !FreshFix(run.NowMs, _mountStartedAt + (CheckingArrival && !_flying ? (run.Live.Mounted ? 1800 : 450) : 0)))
+            return now - _mountStartedAt > _points[_index].TimeoutS * 1000
+                ? Failed(run, "nav.locationFailed") : FarmStep.Running;
         switch (_mountPhase)
         {
             case MountPhase.Check:
@@ -180,7 +200,11 @@ public sealed partial class FarmEngine
         }
         if (now < _climbUntil) return FarmStep.Running;
         _keys.SetClimb(run, false);
-        if (_mountNext == Next.RecoveryClimb) _mode = Mode.Recover;
+        if (_mountNext == Next.RecoveryClimb)
+        {
+            _recoveryPartyAfter = now + 400;
+            _mode = Mode.Recover;
+        }
         else if (_climbInFlight)
         {
             // A climb on the way does not count against the point's time limit.
@@ -234,7 +258,7 @@ public sealed partial class FarmEngine
         if (next == Next.FightHere || zone >= 0)
         {
             run.Release();
-            _landingScan = new LandingScan(_scanSwitchAt, now);
+            _landingScan = new LandingScan(_scanSwitchAt, now, _party.Length);
             _notFlyingStreak = 0;
             run.Status("farmShiny.landingScan");
             return;
@@ -246,7 +270,7 @@ public sealed partial class FarmEngine
 
     private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)
     {
-        if (_vertical.BlocksParty(capturedMs)) return FarmStep.Running;
+        if (BlocksParty(capturedMs)) return FarmStep.Running;
         // Step has already checked this fresh frame for a special before any switch or dismount.
         if (_landingScan is { } scan)
         {
@@ -259,12 +283,12 @@ public sealed partial class FarmEngine
                     run.Log.Add("farmShiny.landingScan", "brake");
                     return FarmStep.Running;
                 }
-                if (scan.NextKey(now) is { } key)
+                if (scan.NextSlot(now) is { } slot)
                 {
-                    run.Send(new(InputKind.Tap, key, 45));
-                    run.Log.Add("farmShiny.landingScan", key);
+                    run.Send(Slot(slot));
+                    run.Log.Add("farmShiny.landingScan", (slot + 1).ToString());
                     _scanSwitchAt = now;
-                    _slotTwo = key != "1";
+                    _slotTwo = slot != 0;
                 }
                 if (!scan.Complete(now)) return FarmStep.Running;
             }
@@ -311,6 +335,7 @@ public sealed partial class FarmEngine
     private void FirstSlot(long now, int settleMs)
     {
         int limit = _slotTwo ? (int)Math.Max(0, 1200 - (now - _scanSwitchAt)) : 0;
+        if (_recoveryPartyAfter > now) limit = Math.Max(limit, (int)(_recoveryPartyAfter - now));
         if (limit > 0) _script.Wait(limit);
         _script.Add(Slot(0), settleMs);
         _slotTwo = false;

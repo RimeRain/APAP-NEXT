@@ -8,21 +8,27 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
-        var cruise = new LandingScan(0, 3000);
-        Check(!cruise.TakeBrake(3079) && cruise.NextKey(3079) == null && cruise.TakeBrake(3100) &&
-            cruise.NextKey(3150) == null && cruise.NextKey(3300) == "1" && !cruise.TakeBrake(3400),
+        var cruise = new LandingScan(0, 3000, 4);
+        Check(!cruise.TakeBrake(3079) && cruise.NextSlot(3079) == null && cruise.TakeBrake(3100) &&
+            cruise.NextSlot(3150) == null && cruise.NextSlot(3300) == 0 && !cruise.TakeBrake(3400),
             "brake once after releasing forward and finish the tap before the first switch");
-        var landing = new LandingScan(100, 200);
+        var pair = new LandingScan(0, 0, 2);
+        Check(pair.TakeBrake(100) && pair.NextSlot(1500) == 0 && pair.NextSlot(3000) == 1 &&
+            pair.NextSlot(4500) == 0 && pair.Complete(6000), "two slots return to the first without repeating the second");
+        var landing = new LandingScan(100, 200, 3);
         Check(landing.TakeBrake(300), "brake even while the cruise switch is cooling down");
-        Check(landing.NextKey(1599) == null && landing.NextKey(1600) == "1",
+        Check(landing.NextSlot(1599) == null && landing.NextSlot(1600) == 0,
             "landing respects the last cruise switch");
-        Check(landing.NextKey(3099) == null && landing.NextKey(5000) == "2" && landing.NextKey(5001) == null,
+        Check(landing.NextSlot(3099) == null && landing.NextSlot(5000) == 1 && landing.NextSlot(5001) == null,
             "late frames never bunch landing switches");
         landing.Resume(9000);
-        Check(landing.NextKey(10499) == null && landing.NextKey(10500) == "3" && landing.NextKey(12000) == "1",
+        Check(landing.NextSlot(10499) == null && landing.NextSlot(10500) == 2 && landing.NextSlot(12000) == 0,
             "resume keeps the slot sequence and restores an observation interval");
-        Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextKey(15000) == null,
+        Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextSlot(15000) == null,
             "observe the last slot before dismounting and never cycle twice");
+        Check(!FarmGuard.LaunchFix(1100, 999, 1000) && FarmGuard.LaunchFix(1500, 1000, 1000) &&
+            !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
+            "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
         Check(!settle.Ready(0, true) && !settle.Ready(100, false) && !settle.Ready(2599, false) &&
             settle.Ready(2600, false), "Opening waits 2.5 seconds from the first unmounted observation");

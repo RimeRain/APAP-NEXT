@@ -6,7 +6,7 @@ import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { routesFor } from './routes'
-import { copy, insert, utilityKinds, type Row } from './workflowPlan'
+import { copy, insert, patrolResumeHint, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, shutdown: Power }
 type Props = {
@@ -15,6 +15,8 @@ type Props = {
 }
 export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
+  const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
+  const resumeHint = patrolResumeHint(lines)
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
   const records = useFoundEvents()
   const loop = r.kind === 'loop'
@@ -43,14 +45,16 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       </select>
       <select aria-label={t('task.route')} value={r.route} onChange={e => patch({ route: e.target.value })}>
         <option value="">{t('wf.fromMap')}</option>
-        {r.route && !patrol.routes.some(s => s.id === r.route && !s.previewOnly) && <option disabled value={r.route}>{t('queue.missing')}</option>}
+        {r.route && !lines.length && <option disabled value={r.route}>{t('queue.missing')}</option>}
+        {r.route && lines[0]?.previewOnly && <option disabled value={r.route}>{lines[0].name} · {t(lines[0].previewReason ?? 'route.previewOnly')}</option>}
         {patrol.routes.filter(s => !s.previewOnly && (!r.map || r.map === s.mapId)).map(s => <option key={s.id} value={s.id}>{mapName(s.mapId)} · {s.name}</option>)}
       </select>
       <button onClick={() => go('map')}>{t('wf.configure')}</button>
       <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
-      {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
+      {r.route && !resumeHint && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
+      {resumeHint && <small className="wf-hint">{t(resumeHint)}</small>}
       {!r.route && <small className="wf-hint">{t('wf.patrolHint')} {t(r.skip ? 'wf.skipRange' : 'wf.stopRange',
-        { n: patrol.checked.filter(s => !r.map || r.map === s.mapId).length })}</small>}
+        { n: lines.length })}</small>}
     </>}
     {r.kind === 'farm' && <>
       <FarmOptions direct={direct} r={r} patch={patch} />

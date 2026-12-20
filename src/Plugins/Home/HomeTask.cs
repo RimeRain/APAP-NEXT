@@ -35,7 +35,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     public string Label => "ap." + job.Plugin;
     public int Count => _hatch ? 3 : 1;
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         game.Reset();
         if (_phase == Phase.Sleep) return;

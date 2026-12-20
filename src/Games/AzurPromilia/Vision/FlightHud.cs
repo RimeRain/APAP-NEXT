@@ -67,7 +67,11 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
             return (food, sample);
         var box = new PixelRect(X(1120), Y(778), X(1194) - X(1120), Y(812) - Y(778));
         var digits = SpeedDigits(frame, box);
-        if (digits == null) return (food, sample);
+        if (digits == null)
+        {
+            _next = now + 700;
+            return (food, sample);
+        }
         _at = now;
         _calibrationSample = calibrating;
         _next = now + 3000;
@@ -100,15 +104,18 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
         int stride = box.Width * 4;
         var pixels = new byte[stride * box.Height];
         Array.Fill(pixels, (byte)255);
+        bool ink = false;
         for (int y = 0; y < box.Height; y++)
         for (int x = 0; x < box.Width; x++)
         {
             int i = (box.Y + y) * frame.Stride + (box.X + x) * 4;
             int b = frame.Pixels[i], g = frame.Pixels[i + 1], r = frame.Pixels[i + 2];
             if (g <= 138 || g - r <= 63 || b <= 78 || g - b is <= 11 or >= 90 || b - r <= 31) continue;
+            ink = true;
             int j = y * stride + x * 4;
             pixels[j] = pixels[j + 1] = pixels[j + 2] = 0;
         }
+        if (!ink) return null;
         return new(frame.WindowId, frame.Sequence, frame.CapturedMs, box.Width, box.Height, stride,
             pixels, new(0, 0, box.Width, box.Height), frame.Source, pooled: false);
     }

@@ -1,7 +1,42 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
-import { compile, row } from '../src/workflowPlan.ts'
+import { changePointKind, fixedRadius, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+import { compile, patrolResumeHint, patrolSelection, row } from '../src/workflowPlan.ts'
+import { clearSelection } from '../src/map/routeOrder.ts'
+
+test('clear removes stored checks and hides checked and previewed XYZ across maps', () => {
+  const lines = [{ id: 'old' }, { id: 'xyz', spatialVersion: 1 },
+    { id: 'offline', spatialVersion: 1, previewOnly: true }, { id: 'preview', spatialVersion: 1 }]
+  assert.deepEqual(clearSelection(lines, ['old', 'xyz', 'offline'], ['other', 'xyz'], 'preview'),
+    { checked: [], hidden: ['other', 'xyz', 'offline', 'preview'] })
+})
+
+test('legacy shiny radius is fixed after takeoff only', () => {
+  const shiny = { purpose: 'farm_shiny' }
+  assert.equal(fixedRadius(shiny, 0), undefined)
+  assert.equal(fixedRadius(shiny, 1), 6.5)
+  assert.equal(fixedRadius({ ...shiny, spatialVersion: 1 }, 1), undefined)
+  assert.equal(fixedRadius({ purpose: 'patrol' }, 1), undefined)
+})
+
+test('XYZ never resumes via explicit, inherited or bound workflow settings', () => {
+  const lines = [{ id: 'old', mapId: 'a' }, { id: 'xyz', spatialVersion: 1, mapId: 'b' }]
+  const jobs = lines.map(s => ({ plugin: 'patrol', routeId: s.id, rounds: 1, resume: true }))
+  const source = row('daily')
+  const binding = { source: source.id, field: 'ok', op: 'bind', value: '' }
+  const fixed = { ...row('patrol'), route: 'xyz', resume: true }
+  assert.equal(patrolResumeHint(patrolSelection(fixed, lines, [])), 'patrol.xyzRestart')
+  assert.equal(patrolResumeHint(patrolSelection(row('patrol'), lines, lines)), 'patrol.mixedResume')
+  assert.equal(patrolResumeHint(patrolSelection({ map: 'a' }, lines, lines)), undefined)
+  const rows = [source, row('patrol'), { ...fixed, bindings: { resume: binding } },
+    { ...fixed, id: 'legacy', binding, target: 'resume' }]
+  const result = compile({ id: 'test', name: 'test', rows }, jobs, '', lines)
+  assert.deepEqual(result.jobs.slice(1).map(j => j.resume), [true, false, false, false])
+  for (const step of result.workflow.groups.flatMap(g => g.steps)) {
+    assert.equal(step.bindings?.resume, undefined)
+    assert.notEqual(step.target, 'resume')
+  }
+})
 
 test('XYZ patrol selection does not feed the ordinary farm task', () => {
   const legacy = { id: 'old' }

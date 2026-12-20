@@ -15,6 +15,21 @@ internal sealed class FlightHeight(FlightSpeed speed)
 
     public bool Calibrated => _ground.HasValue;
 
+    internal static FlightHeight? Attach(SpatialTrack track, FlightSpeed speed, bool fast)
+    {
+        if (track.Altimeter != null) return null;
+        var height = new FlightHeight(speed);
+        track.Attach(new Altimetry(Update: (_, fix, restart) =>
+        {
+            if (restart) height.Reset();
+            if (!fix.Flying) return default;
+            var reading = height.Read(fix.CapturedMs);
+            return fast ? reading with { Mode = "fast" } : reading;
+        }));
+        track.Requested |= SpatialFields.Altitude | SpatialFields.Terrain;
+        return height;
+    }
+
     public void Reset()
     {
         _ground = null;

@@ -227,7 +227,8 @@ public sealed partial class FarmEngine : IDisposable
             _bar = bars.Length > 0 ? bars[0] : null;
             if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
-        if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
+        _inCombat = scene.InCombat;
+        if (_inCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
         if (_xyz && _game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: _xyz);
         if (watch)
@@ -269,6 +270,7 @@ public sealed partial class FarmEngine : IDisposable
             : _here;
         run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
             Target = _index < _points.Length ? _points[_index].Position : null });
+        if (InterceptCombat(run, scene, now)) return FarmStep.Running;
         return _mode switch
         {
             Mode.Origin => Origin(run, scene, now),
@@ -297,11 +299,12 @@ public sealed partial class FarmEngine : IDisposable
         return FarmStep.Review;
     }
 
-    public void Interrupt()
+    public void Interrupt(long releasedAt)
     {
         // Reset is called on resumption. Never carry a paused observation window into the next decision.
         long now = Environment.TickCount64;
-        InterruptHeight(now);
+        InterruptHeight(releasedAt);
+        if (_verticalAt != 0) _verticalAt += Math.Max(0, now - releasedAt);
         _landingScan?.Resume(now);
         if (_mode == Mode.Land) ResetLandingCheck();
         if (_mode == Mode.Fight)
@@ -346,7 +349,8 @@ public sealed partial class FarmEngine : IDisposable
             return FarmStep.Running;
         }
         // The line opens on the first party slot.
-        if (_xyz) (_departure, _airArrival) = (true, _position.Teleported && _flying);
+        _departure = _xyz;
+        ResetPoint(now);
         _script.Add(Slot(0), 150);
         StartMount(run, now, Next.Line);
         return FarmStep.Running;
@@ -457,7 +461,7 @@ public sealed partial class FarmEngine : IDisposable
         double arrival = FarmPath.ArrivalRadius(point, _airborne, _landed, _settings);
         bool transit = !point.Combat && _index + 1 < _points.Length;
         var arrivalFix = _xyz ? _here : _steerHere;
-        bool reached = transit ? FarmPath.ShouldAdvanceTransit(arrivalFix, point, _points[_index + 1], _airborne)
+        bool reached = transit && !_xyz ? FarmPath.ShouldAdvanceTransit(arrivalFix, point, _points[_index + 1], _airborne)
             : arrivalFix.DistanceTo(target) <= arrival;
         if (_xyz && AdjustHeight(run, reached) is { } adjusting) return adjusting;
         if (reached)
@@ -549,7 +553,7 @@ public sealed partial class FarmEngine : IDisposable
         if (climbing) _cruiseClimbMs = Math.Max(0, _cruiseClimbMs - (int)(dt * 1000));
 
         // Far from the flight target the party slot alternates to trigger the mount radar.
-        if (_airborne && !_keys.Climb && !_vertical.BlocksParty(_lastFixAt) && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
+        if (_airborne && !_keys.Climb && !BlocksParty(_lastFixAt) && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
         {
             double toTarget = Math.Max(distance, _steerHere.DistanceTo(_points[FarmPath.ChainEnd(_points, _index)].Position));
             switch (FarmPath.FlightScanSlot(_slotTwo, toTarget, _settings.FlightScanStopDistanceM))
@@ -702,6 +706,7 @@ public sealed partial class FarmEngine : IDisposable
             // From the third blocked flight on the escape sidesteps, to the left on every second point of the line.
             // Point 0 is the start, so the line's points are the even indices here.
             var routine = holdingForward ? RecoveryLadder.Flight(attempt, FarmGuard.Left(_index, attempt, 3)) : RecoveryLadder.TurnStall();
+            _recoveryClimb = holdingForward;
             Play(routine);
             return;
         }
@@ -733,6 +738,7 @@ public sealed partial class FarmEngine : IDisposable
     {
         _keys.Refresh(run);
         if (_script.Tick(now, run)) return FarmStep.Running;
+        FinishRecoveryClimb(now);
         if (_remount)
         {
             _remount = false;

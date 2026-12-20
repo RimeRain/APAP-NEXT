@@ -563,8 +563,12 @@ internal sealed partial class Workbench : IAsyncDisposable
                     var now = DateTimeOffset.UtcNow;
                     var cycle = _chestLedger.ResolveCycleDate(now);
                     var plan = PrepareChests(job, target, cycle);
-                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
+                    var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
                         calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
+                    if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
+                        chests.SegmentStarted += (run, segment) => _chestDisplay = display with
+                        { Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount };
+                    return activity;
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());

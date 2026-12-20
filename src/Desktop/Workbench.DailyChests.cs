@@ -5,7 +5,8 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
-    private sealed record ChestDisplay(string Map, string Id, string Title);
+    private sealed record ChestDisplay(string Map, string Id, string Title, Route? Segment = null,
+        long RunId = 0, long TrailStart = 0);
     private volatile ChestDisplay? _chestDisplay;
     private volatile string _lastChestTarget = "";
 

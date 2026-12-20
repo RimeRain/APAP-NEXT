@@ -72,6 +72,10 @@ internal sealed partial class Shell
                 _ = Publish();
             }
         }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            ShowProblem(T("app.missingWebview"), missingWebView: true);
+        }
         catch (Exception error)
         {
             ShowProblem(T("app.webview") + " · " + error.GetType().Name);

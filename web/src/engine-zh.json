@@ -1,4 +1,7 @@
 {
+  "app.missingWebview": "缺少 Microsoft Edge WebView2 运行时，请安装后重新加载。",
+  "app.downloadWebview": "前往微软官网下载 WebView2",
+  "app.webviewUrl": "请在浏览器中打开 https://developer.microsoft.com/microsoft-edge/webview2/",
   "settings.cpuTargetFault": "无法打开游戏进程；检查窗口绑定和权限",
   "settings.cpuAffinityApplied": "已应用游戏 CPU 亲和性",
   "settings.cpuAffinityRestored": "已恢复游戏 CPU 亲和性",

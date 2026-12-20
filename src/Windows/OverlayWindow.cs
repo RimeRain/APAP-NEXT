@@ -8,6 +8,18 @@ public static class OverlayWindow
     public static PixelRect? Bounds(long id) => id != 0 && WindowTarget.TryMeasure((nint)id, out var c) &&
         c.Foreground && c.Width > 0 && c.Height > 0 ? new(c.X, c.Y, c.Width, c.Height) : null;
 
+    // Read the physical client without enabling capture or focusing the game.
+    public static bool? MeetsDisplayRequirement(DeviceOptions target, long boundWindow)
+    {
+        using var dpi = new WindowTarget.PhysicalPixels();
+        var handle = boundWindow != 0 ? (nint)boundWindow : WindowTarget.Find(target);
+        if (!WindowTarget.TryMeasure(handle, out var client) || client.Width <= 0 || client.Height <= 0) return null;
+        const int caption = 0x00C00000; // WS_CAPTION: distinguish a framed client from borderless fullscreen.
+        var style = GetWindowLongPtrW(handle, -16);
+        if (style == 0) return null;
+        return client.Width == 1920 && client.Height == 1080 && (style & caption) == caption;
+    }
+
     public static bool Prepare(nint window)
     {
         const int extended = -20;

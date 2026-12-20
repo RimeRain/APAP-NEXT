@@ -9,6 +9,11 @@ internal static partial class Program
     private static void CheckTurnLearning()
     {
         var profile = new TurnProfile("GAME", InputChannel.SendInput, 3.2);
+        var flight = new TurnCalibration(profile with { Initial = 12.6 });
+        Check(!flight.Observe(-385, -175) && flight.PixelsPerDegree == 12.6,
+            "one inverted camera cone cannot change the first flight turn");
+        Check(flight.Observe(-396, -180) && flight.Estimate.Learned != null,
+            "a corroborated scale change can still be learned");
         var learning = new TurnCalibration(profile);
         Check(!learning.Observe(120, -30) && !learning.Observe(120, double.NaN) &&
             !learning.Observe(10, 5) && !learning.Observe(120, 2), "ignore invalid angular measurements");

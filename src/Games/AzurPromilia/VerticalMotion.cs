@@ -4,10 +4,13 @@ namespace Apap.Games.AzurPromilia;
 public sealed class VerticalMotion
 {
     private long? _sent;
+    private long _partyAfter;
     private int _pulse;
     private int _remaining;
     public bool Pending => _remaining > 0;
     public bool Ascending { get; private set; }
+    // Space/Ctrl can still suppress a party change on the first frame after release.
+    public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
 
     public void Start(double seconds)
     {
@@ -21,12 +24,19 @@ public sealed class VerticalMotion
     // Pulses expire on the input thread, even if capture or recognition fails.
     public int Pulse(long now)
     {
-        if (_sent.HasValue)
-            _remaining -= (int)Math.Clamp(now - _sent.Value, 0, _pulse);
+        Interrupt(now);
+        if (!Pending) return 0;
         _pulse = Math.Min(300, _remaining);
         _sent = now;
+        _partyAfter = now + _pulse + 400;
         return _pulse;
     }
 
-    public void Interrupt() => _sent = null;
+    // Charge the elapsed portion once. Losing a frame cannot refund an already held key.
+    public void Interrupt(long now)
+    {
+        if (_sent is not { } sent) return;
+        _remaining -= (int)Math.Clamp(now - sent, 0, _pulse);
+        _sent = null;
+    }
 }

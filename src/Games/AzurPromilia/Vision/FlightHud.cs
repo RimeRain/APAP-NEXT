@@ -63,20 +63,22 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
                 if (_calibrationSample && calibrating) sample = _panel;
             }
         }
-        if ((calibrating && (!cruising || food != 1)) || _pending != null || now < _next || frame.Retain() is not { } copy)
+        if ((calibrating && (!cruising || food != 1)) || _pending != null || now < _next)
             return (food, sample);
+        var box = new PixelRect(X(1120), Y(778), X(1194) - X(1120), Y(812) - Y(778));
+        var digits = SpeedDigits(frame, box);
+        if (digits == null) return (food, sample);
         _at = now;
         _calibrationSample = calibrating;
         _next = now + 3000;
-        var box = new PixelRect(X(1120), Y(780), X(1300) - X(1120), Y(822) - Y(780));
         _pending = Task.Run(async () =>
         {
-            using var owned = copy;
+            using var owned = digits;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(1200);
             try
             {
-                var hits = await read(owned, box, locale, timeout.Token).ConfigureAwait(false);
+                var hits = await read(owned, owned.Content, locale, timeout.Token).ConfigureAwait(false);
                 if (timeout.IsCancellationRequested) return 0;
                 var values = hits.Select(h => h.Text.Replace(" ", "").Trim())
                     .Where(s => s.Length is 3 or 4 && s.All(char.IsAsciiDigit))
@@ -87,6 +89,28 @@ internal sealed class FlightHud(ReadText read, string locale, Func<bool>? sprint
             catch (Exception ex) when (ex is not OutOfMemoryException) { return 0; }
         });
         return (food, sample);
+    }
+
+    // Green numerals on a translucent panel. Isolate them before OCR so scenery
+    // cannot append characters. The worker only owns this small image.
+    private static Frame? SpeedDigits(Frame frame, PixelRect box)
+    {
+        if (box.Width < 1 || box.Height < 1 ||
+            box.Intersect(new(0, 0, frame.Width, frame.Height)) != box) return null;
+        int stride = box.Width * 4;
+        var pixels = new byte[stride * box.Height];
+        Array.Fill(pixels, (byte)255);
+        for (int y = 0; y < box.Height; y++)
+        for (int x = 0; x < box.Width; x++)
+        {
+            int i = (box.Y + y) * frame.Stride + (box.X + x) * 4;
+            int b = frame.Pixels[i], g = frame.Pixels[i + 1], r = frame.Pixels[i + 2];
+            if (g <= 138 || g - r <= 63 || b <= 78 || g - b is <= 11 or >= 90 || b - r <= 31) continue;
+            int j = y * stride + x * 4;
+            pixels[j] = pixels[j + 1] = pixels[j + 2] = 0;
+        }
+        return new(frame.WindowId, frame.Sequence, frame.CapturedMs, box.Width, box.Height, stride,
+            pixels, new(0, 0, box.Width, box.Height), frame.Source, pooled: false);
     }
 
     private static double Food(Frame frame, int x, int y)

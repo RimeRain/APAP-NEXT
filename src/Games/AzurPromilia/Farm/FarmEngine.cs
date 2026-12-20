@@ -110,6 +110,8 @@ public sealed partial class FarmEngine : IDisposable
     private readonly LandingSettle _settle = new();
     private long? _landingCheckAt;
     private LandingScan? _landingScan;
+    private LandingScan? _approach;
+    private bool _brakedShort;
     private Next _landNext;
     private int _landTries, _landZone;
     private long _landAt;
@@ -306,6 +308,7 @@ public sealed partial class FarmEngine : IDisposable
         InterruptHeight(releasedAt);
         if (_verticalAt != 0) _verticalAt += Math.Max(0, now - releasedAt);
         _landingScan?.Resume(now);
+        _approach?.Resume(now);
         if (_mode == Mode.Land) ResetLandingCheck();
         if (_mode == Mode.Fight)
         {
@@ -460,9 +463,12 @@ public sealed partial class FarmEngine : IDisposable
 
         double arrival = FarmPath.ArrivalRadius(point, _airborne, _landed, _settings);
         bool transit = !point.Combat && _index + 1 < _points.Length;
-        var arrivalFix = _xyz ? _here : _steerHere;
+        bool combatStop = uncleared && _airborne;
+        var arrivalFix = _xyz || combatStop ? _here : _steerHere;
         bool reached = transit && !_xyz ? FarmPath.ShouldAdvanceTransit(arrivalFix, point, _points[_index + 1], _airborne)
             : arrivalFix.DistanceTo(target) <= arrival;
+        if (combatStop && _flying && !_departure &&
+            ApproachStop(run, target, arrival, reached) is { } stopping) return stopping;
         if (_xyz && AdjustHeight(run, reached) is { } adjusting) return adjusting;
         if (reached)
         {
@@ -661,6 +667,8 @@ public sealed partial class FarmEngine : IDisposable
 
     private void ResetPoint(long now)
     {
+        _approach = null;
+        _brakedShort = false;
         _adjustments = 0;
         _pointStartedAt = now;
         _pointStartDistance = _lastHere is { } here ? here.DistanceTo(_points[_index].Position) : 0;
@@ -685,72 +693,6 @@ public sealed partial class FarmEngine : IDisposable
         _appliedDx = 0;
         _previous = null;
         _trusted = null;
-    }
-
-    // ---- Recovery ----
-
-    private void StartRecovery(RunContext run, long now, StuckSeverity severity, bool holdingForward)
-    {
-        (_mode, _recoveryStartedAt) = (Mode.Recover, now);
-        _lastEscape = RecoveryLadder.SkipsWaypoint(_airborne, severity, _stuck.ConsecutiveRecoveries);
-        _script.Clear();
-        if (_airborne)
-        {
-            InterruptHeight(now);
-            run.Release();
-            _keys.Forget();
-            _cruiseClimbMs = 0;
-            _flightDashAt = now;
-            int attempt = _stuck.ConsecutiveRecoveries;
-            run.Status(!holdingForward ? "farmShiny.stuckTurn" : attempt <= 2 ? "farmShiny.stuckFlight" : "farmShiny.stuckFlightSide");
-            // From the third blocked flight on the escape sidesteps, to the left on every second point of the line.
-            // Point 0 is the start, so the line's points are the even indices here.
-            var routine = holdingForward ? RecoveryLadder.Flight(attempt, FarmGuard.Left(_index, attempt, 3)) : RecoveryLadder.TurnStall();
-            _recoveryClimb = holdingForward;
-            Play(routine);
-            return;
-        }
-        if (severity == StuckSeverity.Mild)
-        {
-            run.Status("farmShiny.stuckGround");
-            _keys.Move(run, true, false);
-            Play(RecoveryLadder.Ground(severity));
-            return;
-        }
-        _keys.Stop(run);
-        if (!_landed)
-        {
-            // The jump did not get through: back off and take to the air instead.
-            run.Status("farmShiny.stuckRemount");
-            _script.Add(Hold("backward", (int)(RecoveryLadder.MountRetryBackS * 1000)), (int)(RecoveryLadder.MountRetryBackS * 1000));
-            _remount = true;
-            return;
-        }
-        run.Status("farmShiny.stuckGroundHard");
-        // Do not renew forward while backing up. Start it with the sideways jump.
-        var ground = RecoveryLadder.Ground(severity, FarmGuard.Left(_index, _stuck.ConsecutiveRecoveries, 2));
-        _script.Play(ground, new(Hold, Tap, Drop), holdForward: true);
-    }
-
-    private void Play(RecoveryRoutine routine) => _script.Play(routine, new(Hold, Tap, Drop));
-
-    private FarmStep Recover(RunContext run, long now)
-    {
-        _keys.Refresh(run);
-        if (_script.Tick(now, run)) return FarmStep.Running;
-        FinishRecoveryClimb(now);
-        if (_remount)
-        {
-            _remount = false;
-            StartMount(run, now, Next.RecoveryClimb);
-            return FarmStep.Running;
-        }
-        _mode = Mode.Travel;
-        _lastTickAt = now;
-        _stuck.RecoveryCompleted();
-        ResetSteering();
-        _pointStartedAt += now - _recoveryStartedAt;
-        return FarmStep.Running;
     }
 
     // ---- Shared ----

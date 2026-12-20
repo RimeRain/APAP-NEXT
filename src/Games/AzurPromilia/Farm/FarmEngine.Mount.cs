@@ -258,7 +258,8 @@ public sealed partial class FarmEngine
         if (next == Next.FightHere || zone >= 0)
         {
             run.Release();
-            _landingScan = new LandingScan(_scanSwitchAt, now, _party.Length);
+            _landingScan = _approach ?? new LandingScan(_scanSwitchAt, now, _party.Length);
+            _approach = null;
             _notFlyingStreak = 0;
             run.Status("farmShiny.landingScan");
             return;
@@ -266,6 +267,54 @@ public sealed partial class FarmEngine
         FirstSlot(now, 100);
         // Everything else that is still down goes up before the mount is released.
         _script.Add(new(InputKind.ReleaseAll), 50);
+    }
+
+    private FarmStep? ApproachStop(RunContext run, WorldPoint target, double arrival, bool reached)
+    {
+        if (_approach == null && _verticalAt != 0 && !_keys.Forward) return null;
+        long now = run.NowMs;
+        if (_approach == null && (reached || (!_brakedShort && _keys.Forward && _hasVelocity &&
+            LandingScan.Approaching(_here, target, _velocity, now - _lastFixAt, arrival))))
+        {
+            _keys.Stop(run);
+            _approach = new LandingScan(_scanSwitchAt, now, _party.Length);
+            run.Log.Add("farmShiny.landingScan", $"release distance={_here.DistanceTo(target):F2} age={now - _lastFixAt}ms");
+        }
+        if (_approach is { } approach)
+        {
+            if (!approach.Settled)
+            {
+                _stuck.Pause(now / 1000d);
+                if (BrakeAndSettle(run, approach, now) is { } waiting) return waiting;
+            }
+            if (!reached)
+            {
+                _approach = null;
+                _brakedShort = true;
+                run.Log.Add("farmShiny.landingScan", $"reapproach distance={_here.DistanceTo(target):F2}");
+            }
+        }
+        return null;
+    }
+
+    private FarmStep? BrakeAndSettle(RunContext run, LandingScan scan, long now)
+    {
+        if (scan.TakeBrake(now))
+        {
+            run.Send(Tap("forward", LandingScan.BrakeMs));
+            run.Log.Add("farmShiny.landingScan", "brake");
+            return FarmStep.Running;
+        }
+        if (FreshFix(now, 0)) scan.ObserveStop(_here, _lastFixAt);
+        if (scan.Settled)
+        {
+            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_points[_index].Position):F2}");
+            return null;
+        }
+        if (!scan.TimedOut(now)) return FarmStep.Running;
+        run.Release();
+        run.Log.Add("farmShiny.reviewHud", "brake");
+        return FarmStep.Review;
     }
 
     private FarmStep Land(RunContext run, long now, Vision.Scene scene, long capturedMs)
@@ -277,12 +326,7 @@ public sealed partial class FarmEngine
             if (_flying)
             {
                 _notFlyingStreak = 0;
-                if (scan.TakeBrake(now))
-                {
-                    run.Send(Tap("forward", LandingScan.BrakeMs));
-                    run.Log.Add("farmShiny.landingScan", "brake");
-                    return FarmStep.Running;
-                }
+                if (!scan.Settled && BrakeAndSettle(run, scan, run.NowMs) is { } waiting) return waiting;
                 if (scan.NextSlot(now) is { } slot)
                 {
                     run.Send(Slot(slot));
@@ -340,5 +384,69 @@ public sealed partial class FarmEngine
         _script.Add(Slot(0), settleMs);
         _slotTwo = false;
         _scanSwitchAt = now + limit;
+    }
+
+    private void StartRecovery(RunContext run, long now, StuckSeverity severity, bool holdingForward)
+    {
+        (_mode, _recoveryStartedAt) = (Mode.Recover, now);
+        _lastEscape = RecoveryLadder.SkipsWaypoint(_airborne, severity, _stuck.ConsecutiveRecoveries);
+        _script.Clear();
+        if (_airborne)
+        {
+            InterruptHeight(now);
+            run.Release();
+            _keys.Forget();
+            _cruiseClimbMs = 0;
+            _flightDashAt = now;
+            int attempt = _stuck.ConsecutiveRecoveries;
+            run.Status(!holdingForward ? "farmShiny.stuckTurn" : attempt <= 2 ? "farmShiny.stuckFlight" : "farmShiny.stuckFlightSide");
+            // From the third blocked flight on the escape sidesteps, to the left on every second point of the line.
+            // Point 0 is the start, so the line's points are the even indices here.
+            var routine = holdingForward ? RecoveryLadder.Flight(attempt, FarmGuard.Left(_index, attempt, 3)) : RecoveryLadder.TurnStall();
+            _recoveryClimb = holdingForward;
+            Play(routine);
+            return;
+        }
+        if (severity == StuckSeverity.Mild)
+        {
+            run.Status("farmShiny.stuckGround");
+            _keys.Move(run, true, false);
+            Play(RecoveryLadder.Ground(severity));
+            return;
+        }
+        _keys.Stop(run);
+        if (!_landed)
+        {
+            // The jump did not get through: back off and take to the air instead.
+            run.Status("farmShiny.stuckRemount");
+            _script.Add(Hold("backward", (int)(RecoveryLadder.MountRetryBackS * 1000)), (int)(RecoveryLadder.MountRetryBackS * 1000));
+            _remount = true;
+            return;
+        }
+        run.Status("farmShiny.stuckGroundHard");
+        // Do not renew forward while backing up. Start it with the sideways jump.
+        var ground = RecoveryLadder.Ground(severity, FarmGuard.Left(_index, _stuck.ConsecutiveRecoveries, 2));
+        _script.Play(ground, new(Hold, Tap, Drop), holdForward: true);
+    }
+
+    private void Play(RecoveryRoutine routine) => _script.Play(routine, new(Hold, Tap, Drop));
+
+    private FarmStep Recover(RunContext run, long now)
+    {
+        _keys.Refresh(run);
+        if (_script.Tick(now, run)) return FarmStep.Running;
+        FinishRecoveryClimb(now);
+        if (_remount)
+        {
+            _remount = false;
+            StartMount(run, now, Next.RecoveryClimb);
+            return FarmStep.Running;
+        }
+        _mode = Mode.Travel;
+        _lastTickAt = now;
+        _stuck.RecoveryCompleted();
+        ResetSteering();
+        _pointStartedAt += now - _recoveryStartedAt;
+        return FarmStep.Running;
     }
 }

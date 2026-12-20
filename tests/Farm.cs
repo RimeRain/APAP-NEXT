@@ -8,6 +8,24 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
+        Check(LandingScan.Approaching(default, new(9, 0), new(12, 0), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(12, 0), 0, 6.5), "release lead includes frame age");
+        Check(!LandingScan.Approaching(default, new(9, 0), new(-20, 0), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(0, 20), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(20, 0), 301, 6.5) &&
+            !LandingScan.Approaching(default, new(11, 0), new(30, 0), 200, 6.5), "ignore receding, lateral, stale and excessive lead");
+        var stop = new LandingScan(0, 1000, 3);
+        stop.TakeBrake(1100);
+        stop.ObserveStop(default, 1150);
+        stop.ObserveStop(default, 1350);
+        stop.ObserveStop(new(1, 0), 1550);
+        stop.ObserveStop(new(1, 0), 1550);
+        Check(!stop.Settled && stop.TimedOut(3355), "pre-tap, drift and duplicate fixes cannot prove a stop");
+        stop.ObserveStop(new(1.3, 0), 1750);
+        Check(stop.Settled && !stop.TimedOut(3355), "bounded jitter across fresh fixes confirms braking");
+        stop.Resume(4000);
+        stop.ObserveStop(new(1.3, 0), 4050);
+        Check(!stop.Settled && !stop.TakeBrake(4100), "resume needs fresh evidence without a second tap");
         var cruise = new LandingScan(0, 3000, 4);
         Check(!cruise.TakeBrake(3079) && cruise.NextSlot(3079) == null && cruise.TakeBrake(3100) &&
             cruise.NextSlot(3150) == null && cruise.NextSlot(3300) == 0 && !cruise.TakeBrake(3400),

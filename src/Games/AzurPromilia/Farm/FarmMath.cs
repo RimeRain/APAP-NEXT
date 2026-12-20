@@ -23,6 +23,29 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySi
 {
     public const int BrakeMs = 55;
     private long? _brakeAt = arrivedAt + 80;
+    private long _observeAfter, _anchorAt;
+    private WorldPoint _anchor;
+    public bool Settled { get; private set; }
+    public bool TimedOut(long now) => _brakeAt == null && !Settled && now - _observeAfter >= 2200;
+
+    // Forecast only the release of W. Never use this projection as an arrival fix.
+    public static bool Approaching(WorldPoint here, WorldPoint target, WorldPoint velocity, long ageMs, double radius)
+    {
+        if (ageMs is < 0 or > 300) return false;
+        double speed = velocity.DistanceTo(default);
+        if (speed < 3) return false;
+        double seconds = Math.Min((ageMs + 150) / 1000d, 4 / speed);
+        var projected = new WorldPoint(here.X + velocity.X * seconds, here.Y + velocity.Y * seconds);
+        return projected.DistanceTo(target) <= radius;
+    }
+
+    public void ObserveStop(WorldPoint here, long capturedMs)
+    {
+        if (_brakeAt != null || Settled || capturedMs < _observeAfter || capturedMs <= _anchorAt) return;
+        if (_anchorAt == 0 || capturedMs - _anchorAt > 500 || here.DistanceTo(_anchor) > .65)
+            (_anchor, _anchorAt) = (here, capturedMs);
+        else if (capturedMs - _anchorAt >= 180) Settled = true;
+    }
     private const int IntervalMs = 1500;
     private readonly int[] _slots = partySize == 2 ? [0, 1, 0] : [0, 1, 2, 0];
     private int _index;
@@ -33,12 +56,20 @@ internal sealed class LandingScan(long lastSwitchAt, long arrivedAt, int partySi
     {
         if (_brakeAt is not { } due || now < due) return false;
         _brakeAt = null;
+        _observeAfter = now + BrakeMs;
         _nextAt = Math.Max(_nextAt, now + BrakeMs + 80);
         return true;
     }
 
     public bool Complete(long now) => _index == _slots.Length && now >= _nextAt;
-    public void Resume(long now) => _nextAt = now + IntervalMs;
+    public void Resume(long now)
+    {
+        _nextAt = now + IntervalMs;
+        if (_index != 0) return;
+        _observeAfter = now;
+        _anchorAt = 0;
+        Settled = false;
+    }
 
     public int? NextSlot(long now)
     {

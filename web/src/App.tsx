@@ -9,7 +9,6 @@ import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
-import Readiness from './Readiness'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
 const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
@@ -49,7 +48,6 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       {!folded && <IconButton className="brand-collapse" icon={PanelLeftClose} onClick={toggle}
         label={t('nav.collapse')} />}
     </div>
-    {home && <Readiness folded={folded} />}
     <nav aria-label={t('nav.title')}>
       <div className="rail-group"><span className="group-label">{t('nav.overview')}</span>
         {item('home', 'home', House)}

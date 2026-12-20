@@ -36,6 +36,7 @@ export function useWorkspaceState() {
   const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
   const [editRequest, setEditRequest] = useState<{ id: string }>()
+  const [downloadingMap, setDownloadingMap] = useState('')
   const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
   const switchBusy = useRef(false)
@@ -88,6 +89,17 @@ export function useWorkspaceState() {
     const { atlas, atlases, routes, preferredRoute } = await request('init')
     setHome(prev => prev && { ...prev, atlas, atlases, routes, preferredRoute })
     setSelected(id => preferred(routes, atlas.id, id, preferredRoute))
+  }
+  async function downloadMissingMap(id: string) {
+    if (downloadingMap) return
+    setDownloadingMap(id)
+    try {
+      if (await request('downloadMap', { id, source: 'auto' })) {
+        await refreshLibrary()
+        notify(t('atlas.done'))
+      }
+    } catch (error) { report(error) }
+    finally { setDownloadingMap('') }
   }
   async function selectMap(id: string, confirmedEditId?: string) {
     if (!home || switchBusy.current) return
@@ -201,7 +213,7 @@ export function useWorkspaceState() {
     discoveryTarget, showDiscoveries, allDates, setAllDates,
     selected, setSelected, focusRoute, refreshRoutes, refreshLibrary, setAtlas, selectMap, switchingMap, disabledPlugins, togglePlugin, pluginFocus, setPluginFocus, workflowLibrary, storePlans, enqueue, start, starting, markRevision, deleteMark, reviewDiscovery,
     historyTarget, highlight, setHighlight, inspect, editRequest, edit,
-    clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, draftChanged, setDraftChanged,
+    clearEdit: () => setEditRequest(undefined), mapDialog, showMapDialog, downloadingMap, downloadMissingMap, draftChanged, setDraftChanged,
   }
 }
 export const Workspace = createContext<ReturnType<typeof useWorkspaceState> | null>(null)

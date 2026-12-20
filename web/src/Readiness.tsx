@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, CircleAlert, Clock, ShieldCheck } from 'lucide-react'
-import { request } from './bridge'
+import { CircleCheck, Download, Layers, Monitor, Package, RefreshCw, ShieldCheck } from 'lucide-react'
+import { request, useActive } from './bridge'
 import type { Commands } from './model'
 import { mapName, t } from './text'
-import { Dialog, report } from './ui'
+import { IconButton, report } from './ui'
 import { useWorkspace } from './workspace'
 
-export default function Readiness({ folded }: { folded: boolean }) {
-  const { home, showMapDialog } = useWorkspace()
-  const [open, setOpen] = useState(false)
+export default function Readiness() {
+  const { home, downloadingMap, downloadMissingMap, starting, switchingMap } = useWorkspace()
+  const active = useActive()
   const [revision, refresh] = useState(0)
   const [check, setCheck] = useState<Commands['readiness'][1] | null>()
   useEffect(() => {
@@ -20,7 +20,7 @@ export default function Readiness({ folded }: { folded: boolean }) {
       let delay = 5000
       try {
         const next = await request('readiness')
-        if (next.display == null && next.runtime && !open) delay = 15000
+        if (next.display == null && next.runtime) delay = 15000
         if (live) setCheck(old => old?.runtime === next.runtime && old.display === next.display ? old : next)
       } catch { if (live) setCheck(null) }
       finally {
@@ -35,39 +35,35 @@ export default function Readiness({ folded }: { folded: boolean }) {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', probe)
     }
-  }, [revision, open])
+  }, [revision])
 
-  const missing = home?.atlases.filter(a => !a.hasImage).map(a => mapName(a.id)) ?? []
-  const count = missing.length + Number(check?.runtime === false) + Number(check?.display === false)
-  const warning = count > 0 || check === null
-  const ready = !warning && check?.display === true
-  const label = count ? t('ready.missing', { n: count }) : t(check === null ? 'ready.error' :
-    !check ? 'ready.check' : ready ? 'ready.ok' : 'ready.wait')
-  const Icon = warning ? CircleAlert : ready ? ShieldCheck : Clock
-  const close = () => setOpen(false)
-  return <>
-    <button className={'readiness' + (warning ? ' issue' : ready ? ' ready' : '')}
-      aria-label={label} title={label} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      <Icon size={16} />{!folded && <><span>{label}</span><ChevronRight size={14} /></>}
-    </button>
-    {open && <div className="resource-details"><Dialog title={t('ready.title')} close={close} footer={<>
-      <button className="button" disabled={check === undefined} onClick={() => { setCheck(undefined); refresh(n => n + 1) }}>{t('ready.recheck')}</button>
-      <button className="button primary" onClick={close}>{t('common.close')}</button>
-    </>}>
-      {!check && <div role="status">{t(check === null ? 'ready.error' : 'ready.check')}</div>}
-      {check && <div className={'resource-row' + (check.runtime ? '' : ' warning')}>
-        <span>{t('ready.runtime')}{!check.runtime && <small>{t('ready.install')}</small>}</span>
-        {check.runtime ? <span className="tag good">{t('ready.pass')}</span> :
-          <button className="button" onClick={() => void request('downloadRuntime').catch(report)}>{t('ready.download')}</button>}
-      </div>}
-      <div className={'resource-row' + (missing.length ? ' warning' : '')}>
-        {missing.length ? <><span>{t('ready.missingMap', { maps: missing.join('、') })}</span>
-          <button className="button" onClick={() => { close(); showMapDialog('download') }}>{t('atlas.download')}</button></> :
-          <>{t('ready.maps')}<span className="tag good">{t('ready.pass')}</span></>}
-      </div>
-      {check && (check.display === false ? <div className="warning">{t('ready.window')}</div> :
-        <div className="resource-row">{t('ready.game')}<span className={check.display ? 'tag good' : 'tag'}>
-          {t(check.display ? 'ready.pass' : 'ready.wait')}</span></div>)}
-    </Dialog></div>}
-  </>
+  const missing = home?.atlases.filter(a => !a.hasImage) ?? []
+  const unknown = t(check === null ? 'ready.error' : 'ready.check')
+  const pass = <span className="resource-pass"><CircleCheck size={14} />{t('ready.pass')}</span>
+  return <section className="resources" aria-label={t('ready.title')}>
+    <header><ShieldCheck size={17} /><strong>{t('ready.title')}</strong>
+      <IconButton icon={RefreshCw} label={t('ready.recheck')} disabled={check === undefined}
+        onClick={() => { setCheck(undefined); refresh(n => n + 1) }} />
+    </header>
+    <div className="resource-line">
+      <Package size={15} />{t('ready.runtime')}
+      {!check ? <small>{unknown}</small> : check.runtime ? pass :
+        <button onClick={() => void request('downloadRuntime').catch(report)} title={t('ready.install')}>
+          <Download size={13} />{t('ready.download')}</button>}
+    </div>
+    <div className="resource-line">
+      <Layers size={15} />{t('ready.maps')}
+      {!missing.length ? pass : <div className="resource-maps">{missing.map(a =>
+        <button key={a.id} disabled={active || starting || switchingMap || !!downloadingMap}
+          title={active ? t('settings.running') : t('ready.getMap', { name: mapName(a.id) })}
+          onClick={() => void downloadMissingMap(a.id)}>
+          <Download size={13} />{downloadingMap === a.id ? t('ready.loading') : mapName(a.id)}
+        </button>)}</div>}
+    </div>
+    <div className="resource-line">
+      <Monitor size={15} />{t('ready.game')}
+      {!check ? <small>{unknown}</small> : check.display == null ? <small>{t('ready.wait')}</small> :
+        check.display ? pass : <span className="resource-requirement">{t('ready.window')}</span>}
+    </div>
+  </section>
 }

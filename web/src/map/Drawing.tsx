@@ -138,6 +138,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
   const feature = useGroup(map)
   const sketch = ed?.sketch
   const active = ed?.index
+  const highlightPoint = useRef<((index?: number) => void) | undefined>(undefined)
   const visibleLayer = ed?.visibleLayer
   const draftMode = !!ed
   const spatialDraft = draftMode && route?.spatialVersion === 1
@@ -199,7 +200,6 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
     const limit = boundsOf(atlas)
     points.forEach((point, i) => {
       if (!validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
-      const selected = active === i
       if (point.station) {
         for (const key of ['soft','hard'] as const) {
           const polygon = point.station[key==='soft'?'inner':'outer']
@@ -214,9 +214,6 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
           }).addTo(markers)
         }
       }
-      if (selected) L.circle(latLng(point), {
-        radius: point.radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
-      }).addTo(markers)
       if (point.teleport) {
         const tp = pin(markers, point.teleport, symbol('site-symbol tp'), t('map.teleport') + ' · ' + pointLabel(point.teleport, relief), { draggable: canEdit && (!spatialDraft || i === 0) })
         tp.on('dragend', () => {
@@ -224,24 +221,48 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
           else tp.setLatLng(latLng(point.teleport!))
         })
       }
+    })
+    const pins: L.Layer[] = []
+    const draw = (i: number, selected: boolean) => {
+      const point = points[i]
+      if (!point || !validWaypoint(point) || (visibleLayer != null && point.layer !== visibleLayer)) return
+      if (pins[i]) markers.removeLayer(pins[i])
       if (!point.station && !selected && i > 0 && i < points.length - 1 && points.length > 180) {
         // 密集点保留 Canvas 命中区。点选后才创建可拖动的 DOM 标记。
         const dot = L.circleMarker(latLng(point), {
           pane: spatialDraft ? 'overlayPane' : mapPanes.route, radius: 4, color: '#fff', fillColor: colors.path, fillOpacity: 1, weight: 1.5, interactive: canEdit, bubblingMouseEvents: false,
         }).addTo(markers)
+        pins[i] = dot
         if (canEdit) dot.on('click', () => edits.current?.select(i, false))
         return
       }
       const label = t('editor.number', { n: i + 1 }) + ' · ' + t(point.station?'farm.base':'kind.' + point.kind) + ' · ' + pointLabel(point, relief)
       const marker = pin(markers, point, symbol('wp ' + (point.station ? 'station' : point.kind) + (selected ? ' selected' : ''), String(i + 1)), label,
         { draggable: canEdit, zIndexOffset: selected ? 800 : 0 })
+      pins[i] = marker
       if (canEdit) marker.on('click', () => edits.current?.select(i, false)).on('dragend', () => {
         if (limit.contains(marker.getLatLng())) edits.current?.patch(toPoint(marker.getLatLng()), '', i)
         else marker.setLatLng(latLng(point))
       })
-    })
-    return () => { markers.clearLayers() }
-  }, [points, active, markers, layers.points, draftMode, spatialDraft, canEdit, atlas, visibleLayer, relief])
+    }
+    let previous: number | undefined, ring: L.Circle | undefined
+    const selected = edits.current?.index
+    points.forEach((_, i) => { if (i !== selected) draw(i, false) })
+    highlightPoint.current = index => {
+      if (previous === index) return
+      if (ring) markers.removeLayer(ring)
+      if (previous != null && pins[previous]) draw(previous, false)
+      previous = index
+      if (index == null || !points[index]) return
+      draw(index, true)
+      if (pins[index]) ring = L.circle(latLng(points[index]), {
+        radius: points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
+      }).addTo(markers)
+    }
+    highlightPoint.current(selected)
+    return () => { highlightPoint.current = undefined; markers.clearLayers() }
+  }, [points, markers, layers.points, draftMode, spatialDraft, canEdit, atlas, visibleLayer, relief])
+  useEffect(() => { highlightPoint.current?.(active) }, [active])
 
   useEffect(() => {
     function draw(points: Point[], fence: boolean) {

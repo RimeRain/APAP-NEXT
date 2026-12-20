@@ -33,6 +33,7 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
     private SpatialFix? _last;
     private SpatialFields _computed;
     private bool _restart = true;
+    internal Action? ClearPanel { get; init; }
 
     public SpatialFields Requested
     {
@@ -43,6 +44,11 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
             var stopped = field & ~value;
             if ((stopped & SpatialFields.Motion) != 0) _motion?.Reset();
             if ((stopped & SpatialFields.Altitude) != 0) _restart = true;
+            if ((stopped & SpatialFields.Panel) != 0)
+            {
+                ClearPanel?.Invoke();
+                if (_last?.PanelSpeed != null) _last = _last with { PanelSpeed = null, PanelCapturedMs = null };
+            }
             field = value;
         }
     }
@@ -60,6 +66,12 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
 
     public void Reset()
     {
+        ClearPanel?.Invoke();
+        ResetMeasurements();
+    }
+
+    private void ResetMeasurements()
+    {
         _last = null;
         _computed = SpatialFields.None;
         _motion?.Reset();
@@ -76,7 +88,7 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
     {
         if (_capture != capture || _last != null && (_last.MapId != measurement.MapId ||
             measurement.CapturedMs - _last.CapturedMs is < 0 or > 1000))
-            Reset();
+            ResetMeasurements();
         if (_sequence != sequence || _last == null)
         {
             if ((_computed & SpatialFields.Motion) == 0) _motion?.Reset();

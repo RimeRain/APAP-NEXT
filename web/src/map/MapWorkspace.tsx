@@ -57,7 +57,7 @@ export default function MapWorkspace({ visible }: { visible: boolean }) {
     return () => { live = false }
   }, [summary, editing, visible])
 
-  const profile = editing && route?.spatialVersion === 1 && route.points.length > 1
+  const profile = editing && route?.spatialVersion === 1
   return <TerrainMap atlas={atlas}><div className={'map-workspace' + (editing ? profile ? ' with-profile' : '' : ' patrol-view') + (reviewing || panelOpen ? '' : ' panel-collapsed')}>
     <ViewBoundary>
       <MapCanvas key={atlas?.id + '/' + atlas?.revision} atlas={atlas} visible={visible} reviewing={reviewing}

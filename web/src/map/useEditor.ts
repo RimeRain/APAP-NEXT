@@ -4,7 +4,7 @@ import type { Atlas, Point, Route, Waypoint } from '../model'
 import { t } from '../text'
 import { notify, useAction, validNumber } from '../ui'
 import { useWorkspace } from '../workspace'
-import { insideAtlas, newWaypoint, validDefaults, validVertical } from '../routes'
+import { insideAtlas, newWaypoint, validDefaults, validVertical, validDraft } from '../routes'
 
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
@@ -56,7 +56,7 @@ function at<T>(items: T[], index: number, replacement: T): T[] {
 }
 
 export function useEditor(editing: boolean) {
-  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged } = useWorkspace()
+  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged, selectMap } = useWorkspace()
   const [draft, setDraft] = useState<Draft>()
   const [sketch, setSketch] = useState<Sketch>()
   const [tool, setTool] = useState<Tool>('point')
@@ -97,8 +97,12 @@ export function useEditor(editing: boolean) {
   async function open(id: string) {
     if (!home) return
     confirmSwitch(undefined)
-    if (id) reset(await request('route', { id }))
-    else reset(blank(home.atlas))
+    if (!id) return reset(blank(home.atlas))
+    const target = home.routes.find(row => row.id === id)
+    if (target && target.mapId !== home.atlas.id) return selectMap(target.mapId, id)
+    const next = await request('route', { id })
+    if (next.mapId !== home.atlas.id) throw new Error('atlas.invalid')
+    reset(next)
   }
   function selectRoute(id: string) {
     if (changed) confirmSwitch(id)
@@ -234,8 +238,9 @@ export function useEditor(editing: boolean) {
     }
     throw error
   }
+  const canSave = !busy && !sketch && invalidPoint < 0 && !!route && validDraft(route, home?.atlas.id)
   function save(asCopy: boolean) {
-    if (!route || sketch || invalidPoint >= 0 || !validDefaults(route.defaults)) return
+    if (!route || !canSave) return
     void run(async () => {
       const result = await request('saveRoute', { route, asCopy: asCopy || copyOnly }).catch(preserveDraft)
       reset(result)
@@ -264,7 +269,7 @@ export function useEditor(editing: boolean) {
     route, index, current, saved, busy, copyOnly, inUse, conflict, changed, invalidPoint,
     filterLayer, visibleLayer: onlyCurrentLayer && invalidPoint < 0 ? current?.layer : undefined,
     selectRoute, switchTo, confirmSwitch, discard: () => switchTo !== undefined && run(() => open(switchTo)),
-    askDelete, confirmDelete, deleteRoute, exportRoute, save, section, setSection,
+    askDelete, confirmDelete, deleteRoute, exportRoute, canSave, save, section, setSection,
     drawZone, switchTool, tool, sketch, minVertices, moveVertex, removeShape, finishSketch,
     undo, redo, canUndo: sketch ? !!sketch.points.length : !!draft?.past.length, canRedo: !sketch && !!draft?.future.length,
     focus, commit, select, patch, shift, place, removePoint, insertAt, nextKind, setPointKind,

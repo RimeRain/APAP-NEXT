@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validVertical } from '../src/routes.ts'
+import { flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+
+test('a draft can only be saved on its own atlas even when coordinates fit both maps', () => {
+  const route = { mapId: 'b', name: 'import', points: [{ x: 10, y: 10 }] }
+  assert.ok(!validDraft(route, 'a'))
+  assert.ok(validDraft(route, 'b'))
+  assert.ok(!validDraft(flightDraft(route, 'farm_shiny'), 'b'))
+})
 
 test('legacy flight additions remain stops without XYZ targets, including shiny combat stops', () => {
   for (const purpose of ['patrol', 'farm_shiny']) {

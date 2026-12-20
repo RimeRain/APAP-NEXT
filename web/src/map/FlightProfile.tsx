@@ -8,13 +8,14 @@ import type { Editor } from './useEditor'
 import './flightProfile.css'
 
 export function FlightProfile({ ed }: { ed: Editor }) {
-  const [open, setOpen] = useState(true)
+  const ready = (ed.route?.points.length ?? 0) >= 2
+  const [open, setOpen] = useState(ready)
   const [input, setInput] = useState('10')
   return <section className="profile-dock">
-    <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {t(open ? 'profile.hide' : 'profile.show')}
+    <button type="button" className="link" disabled={!ready} aria-expanded={open && ready} onClick={() => setOpen(!open)}>
+      {t(!ready ? 'profile.needPoints' : open ? 'profile.hide' : 'profile.show')}
     </button>
-    {open && <ProfileChart ed={ed} input={input} setInput={setInput}/>}
+    {open && ready && <ProfileChart ed={ed} input={input} setInput={setInput}/>}
   </section>
 }
 
@@ -45,7 +46,7 @@ function ProfileChart({ ed, input, setInput }: { ed: Editor; input: string; setI
     <button type="button" disabled={locked} title={t('profile.locate')} aria-label={t('profile.locate')}
       onClick={e => {
         const box = e.currentTarget.getBoundingClientRect()
-        ed.select(e.detail ? plot.nearest(1000 * (e.clientX - box.left) / box.width) : Math.max(0, ed.index))
+        ed.select(plot.nearest(e.detail ? 1000 * (e.clientX - box.left) / box.width : xs[current] ?? 0, ed.index))
       }}>
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
         <path className="fp-ground" d={plot.ground} />

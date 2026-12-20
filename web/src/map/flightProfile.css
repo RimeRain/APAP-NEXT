@@ -10,12 +10,13 @@
 .flight-profile .fp-flight { color: var(--green-text); }
 .flight-profile .fp-missing { color: var(--amber); stroke-width: 6; }
 .flight-profile .fp-risk { color: var(--red); stroke-width: 4; }
+.flight-profile path:is(.fp-risk, .fp-missing) { stroke-linecap: round; }
 .flight-profile .fp-current { stroke-dasharray: 3 3; stroke-width: 1; }
 .flight-profile label { display: inline-flex; align-items: center; gap: 4px; }
 .flight-profile label input { width: 76px; }
 .flight-profile .fp-actions small { margin-left: auto; }
 @container (max-width: 560px) {
   .flight-profile > div { gap: 4px 8px; }
-  .flight-profile svg { height: 80px; }
+  .flight-profile svg { height: 72px; }
   .flight-profile .fp-actions small { margin-left: 0; }
 }

@@ -21,12 +21,12 @@ export const FIT_FARM_SHINY = 'apap:fit-farm-shiny'
 export function FarmShinyDrawing({ map, atlas, layers, records }: {
   map: L.Map; atlas: Atlas; layers: Layers; records: FoundEvents
 }) {
-  const { farmShiny: { routes, checked, hidden } } = useWorkspace()
+  const { selected: routeId, farmShiny: { routes, checked, hidden } } = useWorkspace()
   const group = useGroup(map)
   const finds = records.events
   const [selected, select] = useState<number>()
-  const lines = useMemo(() => shinyLines(routes, checked, hidden, atlas.id, layers.farmShiny ? finds : []),
-    [routes, checked, hidden, atlas.id, layers.farmShiny, finds])
+  const lines = useMemo(() => shinyLines(routes, checked, hidden, atlas.id, layers.farmShiny ? finds : [], routeId),
+    [routes, checked, hidden, atlas.id, layers.farmShiny, finds, routeId])
   const current = selected == null ? undefined : lines.find(row => row.events.some(e => e.id === selected))
   const find = current?.events.find(e => e.id === selected)
   useEffect(() => {

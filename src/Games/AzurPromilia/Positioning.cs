@@ -86,6 +86,7 @@ public sealed class Positioning(GameSession game)
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false,
         double landingToleranceM = 24)
     {
+        game.Spatial.Reset();
         _needMap = true;
         _retryRegistrationAt = 0;
         _lastMissFrame = -1;
@@ -113,7 +114,8 @@ public sealed class Positioning(GameSession game)
         game.Navigation.Reset();
     }
 
-    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false)
+    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false,
+        bool panelHandled = false)
     {
         RecoveryPoint = null;
         if (game.Locator == null)
@@ -149,7 +151,6 @@ public sealed class Positioning(GameSession game)
         {
             _confirmingTeleport = _needMap = _requestedDetail = false;
             game.Spatial.Reset();
-            game.Hud.ClearPanel();
             Teleported = true;
             _mapSeed = _landing ?? _anchor;
             _anchor = null;
@@ -293,6 +294,8 @@ public sealed class Positioning(GameSession game)
         }
         _closing = false;
         if (frame.Sequence != scene.FrameId || !game.IsCurrent(frame)) return LocationState.Observing;
+        if (!panelHandled && (game.Spatial.Requested & SpatialFields.Panel) != 0)
+            game.Hud.Observe(frame, scene, token);
         // A static observation remains valid, but cannot prove the effect of a command issued from it.
         if (_lastAcceptedId == scene.FrameId)
             return run.LastCommandFrame == scene.FrameId ? LocationState.Observing : LocationState.Measured;
@@ -315,7 +318,7 @@ public sealed class Positioning(GameSession game)
             _lastAcceptedId = scene.FrameId;
             _mapCycles = 0;
             var fields = game.Spatial.Requested;
-            var panel = (fields & SpatialFields.Panel) != 0 ? game.Hud.Panel(frame.CapturedMs, scene.Flying) : null;
+            var panel = (fields & SpatialFields.Panel) != 0 ? game.Hud.Panel(frame) : null;
             if ((fields & ~SpatialFields.Panel) == SpatialFields.None && panel == null)
                 run.Measure(Position, fix!.Score);
             else
@@ -347,7 +350,6 @@ public sealed class Positioning(GameSession game)
         run.Log.Add("nav.relocate", $"cycle={++_mapCycles} mini={scene.MiniMap?.Width} score={fix?.Score:F2} ambiguous={fix?.Ambiguous} flying={scene.Flying}");
         if (_mapCycles >= 4) return LocationState.Unavailable;
         game.Spatial.Reset();
-        game.Hud.ClearPanel();
         _mapSeed = _continuity.Position ?? _mapSeed;
         _searchedAtlas = false;
         _continuity.RecheckAfterMap();

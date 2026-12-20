@@ -76,8 +76,8 @@ public sealed partial class GameSession : IDisposable
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
-        Hud = new(text, settings.GameLocale, fight ? null : Speed, sprint);
-        Spatial = new(assets.Relief);
+        Hud = new(text, settings.GameLocale, sprint);
+        Spatial = new(assets.Relief) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
@@ -99,7 +99,6 @@ public sealed partial class GameSession : IDisposable
     public void Reset()
     {
         Spatial.Reset();
-        Hud.ClearPanel();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
         ClearBossEvidence();
@@ -153,7 +152,6 @@ public sealed partial class GameSession : IDisposable
         {
             run.Release();
             Spatial.Reset();
-            Hud.ClearPanel();
             Discontinuity++;
             _disengaged = true;
         }

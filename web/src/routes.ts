@@ -14,6 +14,10 @@ export function validDefaults(d: Route['defaults']) {
   return !d || (d.aboveGround >= 0 && d.aboveGround <= 5000 && d.radius >= .5 && d.radius <= 60 &&
     Number.isFinite(d.tolerance) && d.tolerance > 0)
 }
+export function validDraft(route: Route, mapId: string | undefined) {
+  return route.mapId === mapId && validDefaults(route.defaults) && !!route.name.trim()
+    && route.points.length >= (route.spatialVersion ? 2 : 1)
+}
 export function insideAtlas(p: Point, atlas: Atlas) {
   return p.x >= 0 && p.y >= 0 && p.x < atlas.width * atlas.metersPerPixel && p.y < atlas.height * atlas.metersPerPixel
 }

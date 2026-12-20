@@ -122,8 +122,14 @@ public sealed class GroundTravel
             _movement.SuspendFlight();
             return Arrival.Approaching;
         }
-        if (_route.Flight && !_rotation.LightEffect(frame.CapturedMs))
-            _game.Hud.Observe(frame, scene, run, token, _movement.Cruising(run.NowMs) && !_reviewing);
+        if (_route.Flight && (_game.Spatial.Requested & SpatialFields.Panel) != 0 && _game.IsCurrent(frame))
+        {
+            var (food, sample) = _game.Hud.Observe(frame, scene, token, calibrating: true,
+                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.LightEffect(frame.CapturedMs));
+            if (food is { } ratio) _game.Speed.Food(ratio);
+            if (sample is { } p && _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow))
+                run.Log.Add("nav.flightSpeed", $"panel={p.Speed} base={_game.Speed.Estimate?.Base} stacking={_game.Speed.Estimate?.Stacking}");
+        }
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
             !scene.Hits.ContainsKey("interact") && run.NowMs - _lastInteract < 4500)
@@ -136,7 +142,7 @@ public sealed class GroundTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
         bool current = _game.IsCurrent(frame);
         if (state != LocationState.Measured || !current) _movement.SuspendFlight();
         if (!current) return Arrival.Approaching;

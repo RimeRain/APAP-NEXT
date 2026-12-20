@@ -82,6 +82,8 @@ test('long legs share the sample budget and retain all endpoints including verti
   assert.equal(view.samples.at(-1).distance, 99e6)
   const plot = profilePlot(view)
   assert.equal(plot.nearest(0), 0)
+  assert.equal(plot.nearest(0, 0), 1)
+  assert.equal(plot.nearest(0, 1), 0)
   assert.equal(plot.nearest(510), 51)
   assert.equal(plot.nearest(1000), 100)
 })

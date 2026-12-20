@@ -765,6 +765,7 @@
   "editor.xyzShiny": "刷闪 S · XYZ",
   "editor.xyzPreview": "XYZ 仅供预览。首点为起飞点，加点或插入时可点航段添加途经点。",
   "editor.manualHeight": "无法换算，手动输入另一基准的高度",
+  "profile.needPoints": "添加至少两个航点后可展开高度剖面",
   "profile.show": "展开高度剖面",
   "profile.hide": "收起高度剖面",
   "editor.nextPoint": "后续加点类型",

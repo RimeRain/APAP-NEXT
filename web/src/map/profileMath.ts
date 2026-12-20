@@ -70,14 +70,18 @@ export function profilePlot({ samples, nodes }: Profile) {
     const z = samples[n].flight
     return z == null ? '' : `M${xs[n].toFixed(2)},${y(z).toFixed(2)}h0`
   })
-  function nearest(x: number) {
+  function nearest(x: number, selected = -1) {
     let left = 0, right = nodes.length - 1
     while (left < right) {
       const mid = (left + right) >>> 1
       if (xs[nodes[mid]] < x) left = mid + 1
       else right = mid
     }
-    return left && x - xs[nodes[left - 1]] <= xs[nodes[left]] - x ? left - 1 : left
+    let hit = left && x - xs[nodes[left - 1]] <= xs[nodes[left]] - x ? left - 1 : left
+    const column = xs[nodes[hit]]
+    if (selected >= 0 && xs[nodes[selected]] === column && xs[nodes[selected + 1]] === column) return selected + 1
+    while (hit > 0 && xs[nodes[hit - 1]] === column) hit--
+    return hit
   }
   return { distance, minimum, xs, dots, nearest, ground: line('ground'), flight: line('flight'), markers: dots.join(''),
     missing: bands(gap => gap == null), risk: (clearance: number) => bands(gap => gap != null && gap < clearance - 1e-8) }

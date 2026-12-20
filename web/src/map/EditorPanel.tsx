@@ -422,9 +422,8 @@ function Shapes({ ed }: { ed: Editor }) {
 export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const { home, go, edit } = useWorkspace()
   const [revealTick, setRevealTick] = useState(0)
-  const { route, current, busy, saved, copyOnly, inUse, conflict, changed } = ed
+  const { route, current, busy, saved, copyOnly, inUse, conflict, changed, canSave } = ed
   const isLocal = saved?.source === 'local'
-  const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && validDefaults(route.defaults) && route.name.trim() && route.points.length >= (route.spatialVersion ? 2 : 1)
   return <aside className="inspector editor">
     <div className="editor-head">
       <label htmlFor="editor-route">{t('editor.routes')}</label>

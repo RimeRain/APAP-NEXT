@@ -3,7 +3,7 @@
   "name": "002 帝那图姆",
   "mapId": "sprout-valley",
   "mapVersion": "1",
-  "revision": 1,
+  "revision": 2,
   "points": [
     {
       "x": 629.3856096,
@@ -17,8 +17,10 @@
         "x": 629.3856096,
         "y": 624.84825
       },
-      "altitudeSeconds": 4.4,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 596.41312923,
@@ -27,8 +29,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 522.77825691,
@@ -37,8 +41,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 533.33943381,
@@ -48,8 +54,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 1",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 601.69371769,
@@ -58,8 +66,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 702.67061934,
@@ -68,8 +78,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 731.64914485,
@@ -78,8 +90,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 3.023,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 147.39,
+        "tolerance": 1
+      }
     },
     {
       "x": 755.83484892,
@@ -89,8 +103,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 2",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 164.42,
+        "tolerance": 1
+      }
     },
     {
       "x": 745.48201902,
@@ -99,8 +115,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": -3.023,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 164.42,
+        "tolerance": 1
+      }
     },
     {
       "x": 698.15667532,
@@ -110,8 +128,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 3",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.26,
+        "tolerance": 1
+      }
     },
     {
       "x": 713.2802689,
@@ -120,8 +140,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 3.023,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 147.26,
+        "tolerance": 1
+      }
     },
     {
       "x": 752.32400357,
@@ -130,8 +152,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 164.29,
+        "tolerance": 1
+      }
     },
     {
       "x": 800.46689604,
@@ -140,8 +164,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": -3.023,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 164.29,
+        "tolerance": 1
+      }
     },
     {
       "x": 867.17880145,
@@ -151,8 +177,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 4",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.12,
+        "tolerance": 1
+      }
     },
     {
       "x": 958.46078055,
@@ -161,8 +189,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.12,
+        "tolerance": 1
+      }
     },
     {
       "x": 1005.10486877,
@@ -172,8 +202,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 5",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.12,
+        "tolerance": 1
+      }
     },
     {
       "x": 1127.48290669,
@@ -182,8 +214,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 147.12,
+        "tolerance": 1
+      }
     },
     {
       "x": 1145.03713344,
@@ -193,8 +227,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 6",
-      "altitudeSeconds": 1,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 147.12,
+        "tolerance": 1
+      }
     },
     {
       "x": 1112.93797595,
@@ -203,8 +239,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 1.8,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 151.59,
+        "tolerance": 1
+      }
     },
     {
       "x": 989.246932,
@@ -214,13 +252,18 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 7",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 161.03,
+        "tolerance": 1
+      }
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": false
+  "previewOnly": true,
+  "sourceId": "sprout-valley-002",
+  "spatialVersion": 1,
+  "purpose": "patrol"
 }

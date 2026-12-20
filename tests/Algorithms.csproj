@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/FlightMigration.cs" Link="Spatial/FlightMigration.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/SpatialTrack.cs" Link="Spatial/SpatialTrack.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/TerrainGrid.cs" Link="Spatial/TerrainGrid.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Farm/FarmMath.cs" Link="FarmMath.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Stuck.cs" Link="Base/Stuck.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Base/Recovery.cs" Link="Base/Recovery.cs"/>
@@ -34,5 +39,20 @@
     <Compile Include="../src/Games/AzurPromilia/PatrolRotation.cs" Link="PatrolRotation.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightSpeed.cs" Link="FlightSpeed.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRewardTracker.cs" Link="DailyChests/ChestRewardTracker.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestAmountParser.cs" Link="DailyChests/ChestAmountParser.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestFlightMath.cs" Link="DailyChests/ChestFlightMath.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestModuleInterfaces.cs" Link="DailyChests/ChestModuleInterfaces.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/DailyChestLedger.cs" Link="DailyChests/DailyChestLedger.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCheckpointPolicy.cs" Link="DailyChests/ChestCheckpointPolicy.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCatalogModels.cs" Link="DailyChests/ChestCatalogModels.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestTerrainSampler.cs" Link="DailyChests/ChestTerrainSampler.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.cs" Link="DailyChests/ChestRoutePlanner.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.Baked.cs" Link="DailyChests/ChestRoutePlanner.Baked.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestBakedStaticNav.cs" Link="DailyChests/ChestBakedStaticNav.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRouteConstraints.cs" Link="DailyChests/ChestRouteConstraints.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestCavePlanner.cs" Link="DailyChests/ChestCavePlanner.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/WalkApproachSequence.cs" Link="DailyChests/WalkApproachSequence.cs"/>
   </ItemGroup>
 </Project>

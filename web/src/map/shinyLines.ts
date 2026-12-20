@@ -1,7 +1,7 @@
 import type { LineEvent, Summary } from '../model'
 
-export function shinyLines(routes: Summary[], checked: Summary[], hidden: string[], mapId: string, finds: LineEvent[]) {
-  const selected = new Set(checked.map(line => line.id))
+export function shinyLines(routes: Summary[], checked: Summary[], hidden: string[], mapId: string, finds: LineEvent[], selected?: string) {
+  const batch = new Set(checked.map(line => line.id))
   const found = new Map<string, LineEvent[]>()
   for (const event of finds) {
     if (event.scope !== 'farm_shiny' || event.kind !== 'found' || event.state !== '') continue
@@ -12,6 +12,6 @@ export function shinyLines(routes: Summary[], checked: Summary[], hidden: string
   return routes.flatMap(line => {
     if (line.mapId !== mapId || hidden.includes(line.id)) return []
     const events = found.get(line.id) ?? []
-    return selected.has(line.id) || events.length ? [{ line, events }] : []
+    return line.id === selected || batch.has(line.id) || events.length ? [{ line, events }] : []
   })
 }

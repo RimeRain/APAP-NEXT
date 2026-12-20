@@ -1,7 +1,23 @@
 export type Point = { x: number; y: number; z?: number | null }
+/** Last accepted world measurement; milliseconds on the capture clock, metres and degrees north-clockwise. */
+export type SpatialFix = Readonly<{
+  mapId: string; capturedMs: number; position: Readonly<Pick<Point, 'x' | 'y'>>
+  headingDeg?: number | null; cameraDeg?: number | null; mounted: boolean; flying: boolean
+  horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
+  panelSpeed?: number | null; panelCapturedMs?: number | null
+  groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
+  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | null
+}>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'
+export type VerticalTarget = { tolerance: number } & (
+  { z: number; aboveGround?: never } | { aboveGround: number; z?: never }
+)
 export type Waypoint = Point & {
+  dwellSeconds?: number | null
+  stationaryAltitude?: boolean
+  calibrateGround?: boolean
+  vertical?: VerticalTarget | null
   station?: {
     seconds:number; soft:number; hard:number; mode?:string; inner?:Point[]; outer?:Point[]; sweep?:Point[]; laps?:number
     bossCampKills?:number; bossRespawnS?:number; bossDailyLimit?:number
@@ -20,7 +36,12 @@ export type Waypoint = Point & {
   altitudeSeconds?: number
   altitudeMode?: 'stop' | 'smooth'
 }
+export type RoutePurpose = 'patrol' | 'farm_shiny'
 export type Route = {
+  defaults?: { aboveGround: number; radius: number; tolerance: number } | null
+  purpose?: RoutePurpose
+  sourceId?: string | null
+  spatialVersion?: 1 | null
   id: string
   baseHash?: string
   name: string
@@ -39,14 +60,15 @@ export type ConvertedLine = {
   name: string; mapId: string; folder: string; farm: boolean; notes: string[]
   route?: Route; approach?: Route; error?: string
 }
-export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision'> & {
+export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
   flight: boolean
   previewOnly: boolean
+  previewReason?: string | null
   manualStart: boolean
   /** What the line is for. A line that states none is an ordinary line; lines of the farm batch are kept apart. */
-  purpose?: 'patrol' | 'farm_shiny'
+  purpose?: RoutePurpose
 }
 export type Atlas = {
   id: string
@@ -89,6 +111,9 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  preciseFlight?: boolean
+  takeoffRise?: number | null
+  airTeleportRise?: number | null
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
@@ -96,7 +121,7 @@ export type Settings = {
 export type Job = {
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt'
+  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -112,8 +137,14 @@ export type Job = {
   routeId: string
   rounds: number
   resume: boolean
-  category: 'daily' | 'mail'
+  category: string
 }
+export type DailyChestMarker = Point & { done: boolean }
+export type DailyChestSegment = {
+  id: string; title: string; mapId: string; chestCount: number; waypointCount: number
+  distanceMeters: number; isCave: boolean; status: 'pending' | 'done' | 'failed'; points: Point[]; chests: DailyChestMarker[]
+}
+export type DailyChestsPlan = { mapId: string; configured: boolean; cycleDate: string; segments: DailyChestSegment[] }
 
 /// Something recorded on a line of the farm batch: a special kibo found on it, or a spot on it that was cleared.
 export type LineEvent = {
@@ -142,6 +173,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
+  feedbackMark?: { sequence: number; developer: boolean }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
@@ -181,6 +213,7 @@ export type Snapshot = {
     inputErrors: number
     heldCount: number
   }
+  spatial?: SpatialFix | null
   pose?: Point | null
   poseMs: number
   mounted: boolean
@@ -282,6 +315,7 @@ type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export interface Commands {
+  dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
   cycles: [void, Cycles]
@@ -339,6 +373,7 @@ export interface Commands {
   openData: [void, boolean]
   watchPreview: [{ visible: boolean }, boolean]
   screenshot: [void, boolean]
+  feedbackMark: [void, boolean]
   copyScreenshot: [void, boolean]
   openScreenshots: [void, boolean]
 }

@@ -32,5 +32,11 @@ internal static partial class Program
         foreach (var other in new[] { data with { Revision = "other" }, data with { MetersPerPixel = .4 },
             data with { Sites = [known, known] }, data with { Sites = [known with { Samples = 2 }] } })
             Check(ReferenceEquals(original, other.Resolve(original, atlas)), "no unverified origin");
+
+        Check(DepartureCheck.LabelMatches(["测试首领"], "测试首领"), "exact boss label");
+        Check(DepartureCheck.LabelMatches(["0试首领"], "测试首领"), "boss label with icon-clipped first char");
+        Check(DepartureCheck.LabelMatches(["0斗蜥"], "角斗蜥"), "3-char boss label with clipped first char");
+        Check(!DepartureCheck.LabelMatches(["0鸡"], "菜鸡"), "2-char boss name never relaxes to single char");
+        Check(!DepartureCheck.LabelMatches(["星脉节点"], "测试首领"), "unrelated panel rejected");
     }
 }

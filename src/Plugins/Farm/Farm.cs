@@ -69,10 +69,10 @@ public sealed class Farm : IActivity
         game.EnableBattleWatch(_route.HealingPin(null) == null ? job with { DeathRetryCount = 0 } : job, _bosses);
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         _game.Reset();
-        _travel.Reobserve();
+        _travel.Reobserve(releasedAt);
         _until = 0;
         _continuous = _target = false;
         if (_camp != null) _camp.Turns = 0;

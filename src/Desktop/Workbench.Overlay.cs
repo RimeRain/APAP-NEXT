@@ -338,7 +338,7 @@ internal sealed partial class Workbench
                         {
                             WorldPoint[] points = [.. route!.Points.Select(p => p.Position)];
                             plan = new([new Leg(0, points.Length - 1, points, false, 0, Travel.Air)], 0);
-                            combatStops = [.. route.Points.Skip(1).Where(p => p.Kind != WaypointKind.Pass).Select(p => p.Position)];
+                            combatStops = [.. route.Points.Where(route.CombatStop).Select(p => p.Position)];
                         }
                         else try { plan = new GroundPlanner(assets.Atlas, route!, assets.NavMesh).Plan(route!, token); }
                         catch (DataError error) { NoteFault(error); }

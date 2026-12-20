@@ -32,6 +32,7 @@ public sealed partial class GameSession : IDisposable
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
     internal FlightSpeed Speed { get; }
+    public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
     public string TargetMap { get; }
     private readonly KiboSite[] _teleports;
@@ -69,13 +70,14 @@ public sealed partial class GameSession : IDisposable
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
         Calibration = calibration ?? new(settings.TurnProfile());
         Speed = speed ?? new();
-        Hud = new(text, settings.GameLocale, Speed, sprint);
+        Hud = new(text, settings.GameLocale, sprint);
+        Spatial = new(assets.Relief) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
@@ -89,13 +91,15 @@ public sealed partial class GameSession : IDisposable
         if (needMap && assets.MapPath != null)
         {
             Locator = assets.OpenLocator(settings);
-            Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
-                read: text, locale: settings.GameLocale);
+            if (enableScanner)
+                Scanner = new PatrolScanner(assets.Atlas, 1 / settings.MiniPixelsPerMeter, assets.ModelRoot, settings.ReviewMeters,
+                    read: text, locale: settings.GameLocale);
         }
     }
 
     public void Reset()
     {
+        Spatial.Reset();
         _mapFrame = -1;
         _mapResult = CurrentMap = null;
         ClearBossEvidence();
@@ -148,10 +152,11 @@ public sealed partial class GameSession : IDisposable
         if (!_disengaged)
         {
             run.Release();
+            Spatial.Reset();
             Discontinuity++;
             _disengaged = true;
         }
-        run.Update(run.Live with { Status = reason, Pose = null, HeadingDeg = null, CameraDeg = null,
+        run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
             Confidence = 0, Prediction = null, Rejoin = null });
     }
 
@@ -199,8 +204,9 @@ public sealed partial class GameSession : IDisposable
             return null;
         }
         var device = _device();
-        if (!device.Foreground && Settings.Device.Input is
-            { Keyboard: InputChannel.SendInput, Click: InputChannel.SendInput, Turn: InputChannel.SendInput })
+        // Navigation requires the keyboard even if clicks and turns use background messages.
+        if (!device.Foreground && Settings.Device.Input is { Keyboard: InputChannel.SendInput } &&
+            (position != null || Settings.Device.Input is { Click: InputChannel.SendInput, Turn: InputChannel.SendInput }))
         {
             _lostFocus = true;
             Interrupt(run, "device.focus");
@@ -256,6 +262,7 @@ public sealed partial class GameSession : IDisposable
         {
             Interrupt(run, "session.battle");
             _recovering = true;
+            if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);
@@ -406,11 +413,15 @@ public sealed partial class GameSession : IDisposable
     public void Dispose()
     {
         _watch?.Dispose();
-        try { Scanner?.Dispose(); }
+        try { Spatial.Attach(null); }
         finally
         {
-            _vision.Dispose();
-            Locator?.Dispose();
+            try { Scanner?.Dispose(); }
+            finally
+            {
+                _vision.Dispose();
+                Locator?.Dispose();
+            }
         }
     }
 }

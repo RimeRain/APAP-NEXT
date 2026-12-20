@@ -11,7 +11,7 @@ function Export() {
   const { home, saveSettings, savingSettings } = useWorkspace()
   const { run, busy } = useAction()
   const active = useActive()
-  const [images, setImages] = useState(0)
+  const [images, setImages] = useState(3)
   return <section className="panel stack panel-section">
     <Caption>{t('diagnostics.title')}</Caption>
     <p>{t('diagnostics.text')}</p>

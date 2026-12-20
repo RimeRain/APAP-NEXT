@@ -73,9 +73,9 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         return StepResult.Continue;
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
-        _line?.Reset();
+        _line?.Reset(releasedAt);
     }
 
     public void Dispose()

@@ -4,7 +4,7 @@ using Apap.Games.AzurPromilia.Vision;
 
 namespace Apap.Games.AzurPromilia;
 
-public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut }
+public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut, Replanning }
 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
 public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
@@ -80,13 +80,20 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal void SuspendFlight() => _flight?.Suspend();
     internal double Speed => Math.Max(_speed, settings.MoveMetersPerSecond);
+    internal Action<long>? OnRelease { private get; set; }
     internal bool Recovering => _script.Busy;
+    internal int ForwardLease(long now) => _moving && !_script.Busy && _unorientedAt == 0 && now >= _recoveryUntil
+        ? (int)Math.Clamp(_pulseUntil - now, 0, 300) : 0;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
 
     public void Halt(RunContext run, bool worldVisible, bool releaseAll = false)
     {
-        if (_moving || releaseAll) run.Release();
+        if (_moving || _script.Busy || releaseAll)
+        {
+            OnRelease?.Invoke(run.NowMs);
+            run.Release();
+        }
         _script.Clear();
         if (_moving) _stuck.Pause(run.NowMs / 1000d);
         if (_moving)
@@ -115,12 +122,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     }
 
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
-        RunContext run, CancellationToken token, bool verticalActive = false)
+        RunContext run, CancellationToken token)
     {
         long now = run.NowMs;
         var goal = target.Position;
+        // A spatial pass can become a mandatory stop after a height correction.
+        if (target.Kind != WaypointKind.Pass) _passed = false;
         double distance = p.DistanceTo(goal);
-        var flight = target.Travel == Travel.Air && scene.Flying && !verticalActive
+        var flight = target.Travel == Travel.Air && scene.Flying
             ? _flight ??= new FlightProgress() : null;
         if (flight != null) flight.Measure(frame.CapturedMs);
         else SuspendFlight();
@@ -198,7 +207,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             Reset();
             _brakeUntil = now + 320;
             run.Update(run.Live with { Status = "nav.flightReplan", Rejoin = null, Prediction = null });
-            return DriveResult.Moving;
+            return DriveResult.Replanning;
         }
 
         if (_lastForward is { } since && _moving && since.DistanceTo(p) >= 1.4)

@@ -5,6 +5,7 @@ using Apap.Plugins.Patrol;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
+using Apap.Plugins.DailyChests;
 using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
@@ -19,6 +20,10 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
     private string IndexFile => Path.Combine(_root, "home-index.json");
+    private readonly DailyChestLedger _chestLedger = new();
+    private string? _savedChestLedgerJson;
+    private DateOnly _savedChestLedgerCycle;
+    private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
     private readonly string _settingsFile;
     private string TurnFile => Path.Combine(_root, "turn-calibration.json");
     private string FlightFile => Path.Combine(_root, "flight-speed.json");
@@ -145,21 +150,41 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
+        _device.Configure(new DeviceOptions(StopKey: _settings.Device.StopKey));
+        _log.OnAdded = OnLogAdded;
+        StartQuickCaptureWriter();
         LoadOverlay();
     }
 
     private void Emergency()
     {
+        Frame? liveFrame = null;
+        RunView? state = null;
         lock (_control)
         {
+            if (_engine != null)
+            {
+                state = _engine.View();
+                liveFrame = _device?.Acquire();
+            }
             _intent++;
             _hatchAlarm.Cancel();
             _engine?.Stop();
             UnbindIdle();
+        }
+        if (liveFrame != null && state != null)
+        {
+            double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+            _diagnostics.QueueIncidentSnapshot("emergency_stop", "f10", liveFrame, state,
+                ResolveDiagnosticAtlas(state), speed, isSweepEmpty: false, bypassThrottle: true);
+        }
+        else
+        {
+            liveFrame?.Dispose();
         }
         _log.Add("task.emergency");
     }
@@ -213,13 +238,20 @@ internal sealed partial class Workbench : IAsyncDisposable
         _deviceBound = false;
     }
 
-    public object Snapshot(bool withPreview)
+    public object Snapshot(bool withPreview) => Snapshot(withPreview, null, out _);
+
+    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
     {
+        lock (_chestLedger) SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
+        var chest = state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display &&
+            display.Id == state.RouteId ? display : null;
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
             ? _exploration : null;
+        var options = exploration?.Options;
+        coverage = options?.Scan == true ? exploration!.Coverage() : null;
         var live = state.Live;
         var settings = _settings;
         using var frame = _device.Acquire();
@@ -235,7 +267,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         return new
         {
-            Cleared = cleared, Screenshot = _shot, ScreenshotKeyReady = _device.ScreenshotKeyReady,
+            Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
@@ -243,12 +275,15 @@ internal sealed partial class Workbench : IAsyncDisposable
             HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
-            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = _runMaps.GetValueOrDefault(state.RouteId, ""),
-            Explore = exploration?.Options, Coverage = exploration?.Options.Scan == true ? exploration.Coverage() : null,
-            RouteName = state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "explore" ? _text(state.RouteName) : state.RouteName,
+            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
+            Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
+            RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
-            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs, live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
+            live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
+            Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
+                live.Spatial is { } fix && Environment.TickCount64 - fix.CapturedMs is >= 0 and <= 1000 ? fix : null,
+            live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
@@ -348,7 +383,38 @@ internal sealed partial class Workbench : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch];
+    private void LoadChestLedger(DateOnly cycle)
+    {
+        string path = ChestLedgerFile(cycle);
+        if (!File.Exists(path)) return;
+        try
+        {
+            string json = File.ReadAllText(path);
+            _chestLedger.ImportJson(json);
+            _savedChestLedgerCycle = cycle;
+            _savedChestLedgerJson = _chestLedger.ExportJson(cycle);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+    }
+
+    private void SaveChestLedger()
+    {
+        var cycle = _chestLedger.ResolveCycleDate(DateTimeOffset.UtcNow);
+        string current = _chestLedger.ExportJson(cycle);
+        if (cycle == _savedChestLedgerCycle && current == _savedChestLedgerJson) return;
+        if (_chestLedger.CompletedChestIds(cycle).Count == 0 && _savedChestLedgerJson == null) return;
+        try
+        {
+            string path = ChestLedgerFile(cycle);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, current);
+            _savedChestLedgerCycle = cycle;
+            _savedChestLedgerJson = current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+    }
+
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec];
 
     private static void ValidateJob(Job job)
     {
@@ -362,6 +428,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
             job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
+            job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
     }
@@ -410,7 +477,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
         var byMap = new Dictionary<string, GameAssets>();
-        var blocked = new Dictionary<Job, DataError>();
+        // Workflow bindings and retries can change rounds, resume and other job options after validation.
+        var blocked = new Dictionary<(string Plugin, string RouteId, string[]? Lines), DataError>();
         if (jobs.Length > 256 || jobs.Length == 0 && workflow == null) throw new DataError("error.queue");
         workflow?.Validate(jobs.Length);
         if (jobs.Any(job => job.Plugin == FarmBatch.Spec.Id))
@@ -436,7 +504,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
                     var route = stored.Checked(atlas.Atlas);
-                    if (route.PreviewOnly) throw new DataError("route.previewOnly");
+                    if (route.PreviewReason(() => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
+                        throw new DataError(reason);
                     // The single gate that binds a task to a line: each task runs lines of its own purpose only.
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
                     if (map != null && map != route.MapId) throw new DataError("error.job");
@@ -444,11 +513,12 @@ internal sealed partial class Workbench : IAsyncDisposable
                     routes[route.Id] = route;
                 }
             }
-            catch (DataError error) { blocked[job] = error; }
+            catch (DataError error) { blocked[(job.Plugin, job.RouteId, job.Lines)] = error; }
         }
         workflow?.ValidateRules(jobs, Plugins);
         // A plain queue in which nothing can start reports its first reason instead of starting.
-        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey(job))) throw blocked.Values.First();
+        if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey((job.Plugin, job.RouteId, job.Lines))))
+            throw blocked.Values.First();
         var calibration = _turn;
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
@@ -464,7 +534,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         IActivity Create(Job job)
         {
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
-            if (blocked.TryGetValue(job, out var error)) throw error;
+            bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
+            if (blocked.TryGetValue((job.Plugin, job.RouteId, job.Lines), out var error)) throw error;
             if (job.Plugin == FarmBatch.Spec.Id)
             {
                 Route[] lines = [.. job.Lines!.Select(id => routes[id])];
@@ -474,14 +545,27 @@ internal sealed partial class Workbench : IAsyncDisposable
                     calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true),
                     _journal, _shots, at => SpotCleared(at, map, job.IntervalSec));
             }
-            var target = patrol ? byMap[routes[job.RouteId].MapId] : assets;
+            var target = patrol ? byMap[routes[job.RouteId].MapId] :
+                dailyChests && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
+            if (dailyChests && target.MapPath == null) throw new DataError("atlas.required");
+            var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
             var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol,
-                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown);
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
+                combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
+                calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
+                enableScanner: !dailyChests);
             try
             {
                 if (job.Plugin == "hatch")
                     lock (_control) _hatchAlarm.Set(generation, null);
+                if (dailyChests)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var cycle = _chestLedger.ResolveCycleDate(now);
+                    var plan = PrepareChests(job, target, cycle);
+                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
+                        calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
+                }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
                 return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
@@ -577,10 +661,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally
         {
+            StopQuickCaptureWriter();
+            try { await _quickCaptureWriter.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
             _tiles.Dispose();
             _device.Dispose();
             _processTuning.Dispose();
             SaveHomeIndex();
+            SaveChestLedger();
             SaveTurn(flush: true);
             _shots.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);

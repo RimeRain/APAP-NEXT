@@ -1,5 +1,11 @@
 import type { Summary } from '../model'
 
+export function clearSelection(routes: Summary[], checked: string[], hidden: string[], previewId: string) {
+  const selected = new Set([...checked, previewId])
+  const spatial = routes.filter(row => row.spatialVersion && selected.has(row.id)).map(row => row.id)
+  return { checked: [], hidden: [...new Set([...hidden, ...spatial])] }
+}
+
 export function sortedRoutes(rows: Summary[], order: string[] = []) {
   const priority = new Map(order.map((id, index) => [id, index]))
   const group = (r: Summary) => r.name.split(' · ')[1] || r.source

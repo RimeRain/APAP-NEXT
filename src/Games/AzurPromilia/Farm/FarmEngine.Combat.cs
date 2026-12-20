@@ -13,6 +13,7 @@ public sealed partial class FarmEngine
     private Stage _fight;
     private WorldPoint _origin;
     private bool _onTheWay;
+    private bool _inCombat, _combatHandled;
     /// <summary>A target already in view when the fight starts, before any scanning.</summary>
     private Target? _pending;
     private Target? _idleReference;
@@ -27,6 +28,31 @@ public sealed partial class FarmEngine
     private SkillReadiness _skills;
     private long _encounterAt;
     private long _gapCloseAt, _skillCastAt, _lastRAt, _lastEAt;
+
+    // A continuous HUD signal gets one search. Only the combat loop can confirm a kill.
+    private bool InterceptCombat(RunContext run, Vision.Scene scene, long now)
+    {
+        if (!_inCombat) { _combatHandled = false; return false; }
+        if (_mode is Mode.Fight or Mode.Land) _combatHandled = true;
+        if (_combatHandled || _mode == Mode.Origin || now < _combatCooldownUntil) return false;
+        _combatHandled = true;
+        run.Release();
+        _script.Clear();
+        _keys.Forget();
+        FinishRecoveryClimb(now);
+        _remount = false;
+        _aggroStreak = _earlyStreak = 0;
+        _landZone = _located ? FarmPath.NearestCombatZone(_route, _index, _here, _settings.EarlyEngageRadiusM) : -1;
+        run.Status("farmShiny.aggro");
+        if (_airborne || scene.Mounted) StartLand(run, now, Next.FightOnTheWay, _landZone);
+        else
+        {
+            EndFlight(run, now);
+            StartFight(run, now, _landZone >= 0 ? _route.Points[_landZone].Position : _here,
+                _mode == Mode.Travel ? _bar : null, true);
+        }
+        return true;
+    }
 
     /// <summary>Clears one spot. A fight met on the way to a point may begin with a target in view.</summary>
     private void StartFight(RunContext run, long now, WorldPoint origin, Target? target, bool onTheWay, long? landingAt = null)
@@ -283,7 +309,7 @@ public sealed partial class FarmEngine
                 _absentSince ??= now;
                 _absentTicks++;
             }
-            switch (FarmGuard.Target(_bar != null, _combo, _absentTicks, now - (_absentSince ?? now)))
+            switch (FarmGuard.Target(_bar != null, _combo || _inCombat, _absentTicks, now - (_absentSince ?? now)))
             {
                 case TargetState.Rescan:
                     run.Log.Add("farmShiny.disengaged");
@@ -379,7 +405,7 @@ public sealed partial class FarmEngine
         {
             SpotsCleared++;
             run.Log.Add("farmShiny.spotCleared", _clearedRounds.ToString());
-            SpotCleared?.Invoke(_points[_index].Position);
+            SpotCleared?.Invoke(_route.Points[_index].Position);
         }
         else
         {
@@ -403,26 +429,12 @@ public sealed partial class FarmEngine
         // A spot cleared from a distance counts as done when the fight stayed within 8 m of it.
         if (_landZone >= 0 && _clearedRounds > 0 && _lastHere is { } here)
         {
-            double off = here.DistanceTo(_points[_landZone].Position);
+            double off = here.DistanceTo(_route.Points[_landZone].Position);
             if (off <= 8)
             {
                 _cleared.Add(_landZone);
-                SpotCleared?.Invoke(_points[_landZone].Position);
+                SpotCleared?.Invoke(_route.Points[_landZone].Position);
             }
-            if (off <= 14 && _points[_landZone].HeightM is { } fought) _lastHeight = fought;
-        }
-        int passed = FarmPath.AdvancePassed(_points, _index, _here, _cleared);
-        if (passed > _index)
-        {
-            // The height is taken to be that of the last point with a recorded height that was skipped over.
-            for (int k = passed - 1; k >= _index; k--)
-                if (_points[k].HeightM is { } skipped)
-                {
-                    _lastHeight = skipped;
-                    break;
-                }
-            _index = passed;
-            ResetPoint(now);
         }
         _mode = Mode.Travel;
         return FarmStep.Running;

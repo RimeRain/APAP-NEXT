@@ -86,6 +86,7 @@ public sealed class Positioning(GameSession game)
     public void Reset(WorldPoint? anchor, WorldPoint? hint = null, Waypoint? departure = null, bool requireTeleport = false,
         double landingToleranceM = 24)
     {
+        game.Spatial.Reset();
         _needMap = true;
         _retryRegistrationAt = 0;
         _lastMissFrame = -1;
@@ -113,7 +114,8 @@ public sealed class Positioning(GameSession game)
         game.Navigation.Reset();
     }
 
-    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false)
+    public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false,
+        bool panelHandled = false)
     {
         RecoveryPoint = null;
         if (game.Locator == null)
@@ -148,6 +150,7 @@ public sealed class Positioning(GameSession game)
         if (_confirmingTeleport && scene is { Page: "ap.world", Overlay: null, MiniMap: not null })
         {
             _confirmingTeleport = _needMap = _requestedDetail = false;
+            game.Spatial.Reset();
             Teleported = true;
             _mapSeed = _landing ?? _anchor;
             _anchor = null;
@@ -291,6 +294,8 @@ public sealed class Positioning(GameSession game)
         }
         _closing = false;
         if (frame.Sequence != scene.FrameId || !game.IsCurrent(frame)) return LocationState.Observing;
+        if (!panelHandled && (game.Spatial.Requested & SpatialFields.Panel) != 0)
+            game.Hud.Observe(frame, scene, token);
         // A static observation remains valid, but cannot prove the effect of a command issued from it.
         if (_lastAcceptedId == scene.FrameId)
             return run.LastCommandFrame == scene.FrameId ? LocationState.Observing : LocationState.Measured;
@@ -312,7 +317,18 @@ public sealed class Positioning(GameSession game)
             _recoveryFix = null;
             _lastAcceptedId = scene.FrameId;
             _mapCycles = 0;
-            run.Measure(Position, fix!.Score);
+            var fields = game.Spatial.Requested;
+            var panel = (fields & SpatialFields.Panel) != 0 ? game.Hud.Panel(frame) : null;
+            if ((fields & ~SpatialFields.Panel) == SpatialFields.None && panel == null)
+                run.Measure(Position, fix!.Score);
+            else
+            {
+                var sample = new SpatialFix(game.TargetMap, frame.CapturedMs, Position, scene.HeadingDeg,
+                    scene.CameraDeg, scene.Mounted, scene.Flying, PanelSpeed: panel?.Speed, PanelCapturedMs: panel?.At);
+                var spatial = game.Spatial.Read(frame, sample, fields);
+                game.Spatial.Requested &= ~SpatialFields.StaticZ;
+                run.Measure(spatial, fix!.Score);
+            }
             return LocationState.Measured;
         }
         if (check == PositionCheck.Wait)
@@ -321,7 +337,7 @@ public sealed class Positioning(GameSession game)
             return LocationState.Observing;
         }
         run.Update(run.Live with { Status = fix?.Ambiguous == true ? "nav.ambiguous" : "nav.searching",
-            Pose = null, Confidence = fix?.Score ?? 0, Prediction = null });
+            Pose = null, Spatial = null, Confidence = fix?.Score ?? 0, Prediction = null });
         if (check == PositionCheck.Missing)
         {
             if (_recoveryFix is { } point && frame.Sequence > _recoveryFrame &&
@@ -333,6 +349,7 @@ public sealed class Positioning(GameSession game)
         _recoveryFix = null;
         run.Log.Add("nav.relocate", $"cycle={++_mapCycles} mini={scene.MiniMap?.Width} score={fix?.Score:F2} ambiguous={fix?.Ambiguous} flying={scene.Flying}");
         if (_mapCycles >= 4) return LocationState.Unavailable;
+        game.Spatial.Reset();
         _mapSeed = _continuity.Position ?? _mapSeed;
         _searchedAtlas = false;
         _continuity.RecheckAfterMap();
@@ -478,7 +495,11 @@ public sealed class Positioning(GameSession game)
                 _recoveryAt = frame.CapturedMs;
             }
             _mapSeed = player;
-            if (!_continuity.Landing) run.Measure(player, fix.Score);
+            if (!_continuity.Landing)
+            {
+                game.Spatial.Reset();
+                run.Measure(player, fix.Score);
+            }
         }
         _needMap = false;
         _closing = true;

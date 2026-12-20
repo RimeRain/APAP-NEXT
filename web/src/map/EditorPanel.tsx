@@ -1,6 +1,5 @@
-import { useRelief } from './TerrainMap'
-import { useSnapshot } from '../bridge'
-import { flightTime } from './flightTime'
+import { useRouteRelief } from './TerrainMap'
+import { verticalHeight } from './relief'
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownRight, Crosshair, Download,
@@ -14,6 +13,7 @@ import { Blank, Dialog, Field, IconButton, Numeric, Segments, Switch, type Icon 
 import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
+import { airStop, changePointKind, flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -27,7 +27,8 @@ const tabs = [
 export function EditTools({ ed }: { ed: Editor }) {
   if (!ed.route) return null
   return <div className="edit-tools float" role="toolbar" aria-label={t('editor.mapTools')}>
-    {tools.map(([tool, icon]) =>
+    {tools.filter(([key]) => !ed.route?.spatialVersion || (key !== 'roads' && key !== 'fences' &&
+      (key !== 'teleport' || ed.index === 0))).map(([tool, icon]) =>
       <IconButton key={tool} icon={icon} label={t('editor.' + tool)}
         disabled={ed.busy || !!ed.sketch || (['teleport', 'insert'].includes(tool) && !ed.current)}
         active={ed.tool === tool} onClick={() => ed.switchTool(tool)} />)}
@@ -127,80 +128,154 @@ function StationFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   </section>
 }
 
-function FlightFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
-  const measured = useSnapshot()?.flightSpeed
-  const [editing, setEditing] = useState<number>()
-  const speed = editing ?? measured ?? 900
-  const mode = wp.altitudeMode ?? 'stop'
-  const seconds = wp.altitudeSeconds ?? 0
-  const local = flightTime(seconds, mode, mode, speed)
-  const limit = (v: number) => Math.max(-30, Math.min(30, v))
-  const round = (v: number) => Number(v.toFixed(3))
-  return <div className="point-flight" title={t('editor.direction')}>
-    <Field label={t('editor.baseline')}>
-      <Numeric value={seconds} {...waypointLimits.altitudeSeconds}
-        onChange={altitudeSeconds => ed.patch({ altitudeSeconds }, 'altitudeSeconds')}/>
-    </Field>
-    <div onFocus={() => setEditing(speed)} onBlur={() => setEditing(undefined)}>
-      <Field label={measured ? t('editor.localSeconds', { n: Math.round(speed) }) : t('editor.unmeasured')}>
-        {measured ? <Numeric value={round(limit(local))}
-          min={round(limit(flightTime(-30, mode, mode, speed)))} max={round(limit(flightTime(30, mode, mode, speed)))}
-          onChange={v => ed.patch({ altitudeSeconds: round(flightTime(v, mode, mode, speed, true)) }, 'altitudeSeconds')}/>
-          : <input readOnly value="—"/>}
+function AddPoints({ ed }: { ed: Editor }) {
+  const { home } = useWorkspace()
+  const relief = useRouteRelief(ed.route)
+  const [x, setX] = useState('')
+  const [y, setY] = useState('')
+  const route = ed.route!
+  const p = { x: Number(x), y: Number(y) }
+  const ready = !!x && !!y && home && insideAtlas(p, home.atlas)
+  const ground = ready ? relief?.elevation(p) : undefined
+  const d = route.defaults ?? flightDefaults
+  const update = (key: keyof typeof d, value: number) =>
+    ed.commit({ ...route, defaults: { ...d, [key]: value } }, ed.index, 'defaults.' + key)
+  return <fieldset disabled={!!ed.sketch} className="stack add-points">
+    {route.spatialVersion && <>
+      <Field label={t('editor.nextPoint')}>
+        <select value={ed.nextKind} onChange={e => {
+          ed.setPointKind(e.target.value === 'pass' ? 'pass' : 'stop')
+          if (ed.tool !== 'insert') ed.switchTool('point')
+        }}>
+          <option value="pass">{t('kind.pass')}</option>
+          <option value="stop">{t(route.purpose === 'farm_shiny' ? 'editor.combat' : 'editor.pausePoint')}</option>
+        </select>
       </Field>
-    </div>
-    <Field label={t('editor.altitudeMode')}>
-      <select value={mode} onChange={e => {
-        const next = e.target.value as 'smooth' | 'stop'
-        ed.patch({ altitudeMode: next, altitudeSeconds: round(flightTime(seconds, mode, next, 900)) })
-      }}>
-        <option value="stop">{t('editor.stopAltitude')}</option>
-        <option value="smooth">{t('editor.smoothAltitude')}</option>
+      <details open={!validDefaults(d) || undefined}>
+        <summary>{t('editor.defaults', { height: d.aboveGround, radius: d.radius, tolerance: d.tolerance })}</summary>
+        <div className="point-position">
+          <Field label={t('editor.relative')}><Numeric value={d.aboveGround} min={0} max={5000} onChange={v => update('aboveGround', v)}/></Field>
+          <Field label={t('editor.radius')}><Numeric value={d.radius} {...waypointLimits.radius} onChange={v => update('radius', v)}/></Field>
+          <Field label={t('editor.tolerance')}><Numeric value={d.tolerance} min={Number.MIN_VALUE} onChange={v => update('tolerance', v)}/></Field>
+        </div>
+      </details>
+    </>}
+    <details>
+      <summary>{t('editor.exact')}</summary>
+      <div className="point-position">
+        <Field label={t('editor.x')}><input type="number" step="any" value={x} onChange={e => setX(e.target.value)}/></Field>
+        <Field label={t('editor.y')}><input type="number" step="any" value={y} onChange={e => setY(e.target.value)}/></Field>
+        <Field label={t('map.groundZ')}><input readOnly value={ground?.toFixed(1) ?? '—'}/></Field>
+      </div>
+      {x && y && !ready && <small className="danger">{t('map.outside')}</small>}
+      <div className="actions">
+        <button className="button compact" disabled={!ready} onClick={() => ed.insertAt(p, route.points.length, ed.nextKind, true)}>{t('editor.append')}</button>
+        <button className="button compact" disabled={!ready || !ed.current} onClick={() => ed.insertAt(p, ed.index + 1, ed.nextKind, true)}>{t('editor.after')}</button>
+      </div>
+    </details>
+  </fieldset>
+}
+
+function VerticalFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
+  const ground = useRouteRelief(ed.route)?.elevation(wp)
+  const [manual, setManual] = useState('')
+  const target = wp.vertical
+  const relative = target?.aboveGround != null
+  const tolerance = target?.tolerance ?? 3
+  const z = verticalHeight(wp, ground)
+  const agl = ground != null && z != null ? z - ground : undefined
+  const converted = relative ? z : agl
+  const minimum = relative ? -2000 : 0
+  const convertible = converted != null && converted >= minimum && converted <= 5000
+  function changeReference(value: number) {
+    setManual('')
+    ed.patch({ vertical: relative ? { z: value, tolerance } : { aboveGround: value, tolerance } })
+  }
+  return <div className="point-flight">
+    <Field label={t('editor.reference')}>
+      <select value={relative ? 'aboveGround' : 'z'} disabled={!convertible}
+        onChange={() => { if (convertible) changeReference(converted) }}>
+        <option value="z">{t('editor.absolute')}</option>
+        <option value="aboveGround">{t('editor.relative')}</option>
       </select>
     </Field>
-    <small>{t('editor.direction')}{Math.abs(local) > 30 && t('editor.holdLimit')}</small>
+    <Field label={t('editor.targetZ')}>
+      <Numeric value={target?.aboveGround ?? target?.z ?? NaN} min={relative ? 0 : -2000} max={5000}
+        onChange={v => ed.patch({ vertical: relative ? { aboveGround: v, tolerance } : { z: v, tolerance } }, 'vertical')}/>
+    </Field>
+    <Field label={t('editor.tolerance')}>
+      <Numeric value={tolerance} min={Number.MIN_VALUE} onChange={v => ed.patch({ vertical: relative
+        ? { aboveGround: target?.aboveGround ?? NaN, tolerance: v } : { z: target?.z ?? NaN, tolerance: v } }, 'tolerance')}/>
+    </Field>
+    <small>{t('editor.heights', { z: z != null && Number.isFinite(z) ? z.toFixed(1) : '—', agl: agl != null && Number.isFinite(agl) ? agl.toFixed(1) : '—' })}</small>
+    {!convertible && <details className="manual-height">
+      <summary>{t('editor.manualHeight')}</summary>
+      <Field label={t(relative ? 'editor.absolute' : 'editor.relative')}>
+        <input type="number" step="any" min={minimum} max={5000} value={manual} onChange={e => setManual(e.target.value)}/>
+      </Field>
+      <button type="button" className="button compact" disabled={!manual || !(Number(manual) >= minimum && Number(manual) <= 5000)}
+        onClick={() => changeReference(Number(manual))}>{t('common.apply')}</button>
+    </details>}
   </div>
 }
 
 function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
-  const relief = useRelief()
+  const relief = useRouteRelief(ed.route)
   const { patch } = ed
+  const xyz = ed.route?.spatialVersion === 1
+  const shiny = ed.route?.purpose === 'farm_shiny'
   const heightSource = t(wp.height != null ? 'editor.estimatedHeight' : relief ? 'map.groundZ' : 'editor.unknownHeight')
   const canCamp = wp.travel === 'ground' && (wp.kind === 'stop' || wp.kind === 'pass')
   return <fieldset disabled={!!ed.sketch} className="waypoint-body" aria-label={t('editor.details')}>
     <div className="point-position">
       <Field label={t('editor.x')}><Numeric value={wp.x} onChange={x => patch({ x }, 'x')}/></Field>
       <Field label={t('editor.y')}><Numeric value={wp.y} onChange={y => patch({ y }, 'y')}/></Field>
-      <Field label={t('editor.z', { source: heightSource })}>
+      {xyz && <Field label={t('map.groundZ')}><input readOnly value={relief?.elevation(wp)?.toFixed(1) ?? '—'}/></Field>}
+      {!xyz && <Field label={t('editor.z', { source: heightSource })}>
         <input type="number" step="any" value={wp.height ?? ''} placeholder={relief?.elevation(wp)?.toFixed(1) ?? t('editor.unknownHeight')}
           onChange={e => patch({ height: Number.isFinite(e.target.valueAsNumber) ? e.target.valueAsNumber : null }, 'height')}/>
-      </Field>
+      </Field>}
     </div>
     <div className="point-travel">
       <Field label={t('editor.kind')}>
-        <select value={wp.kind} onChange={e => patch({ station: null, kind: e.target.value as PointKind })}>
-          {['stop', 'pass', 'interact', 'takeoff', 'land'].map(kind =>
-            <option key={kind} value={kind}>{t('kind.' + kind)}</option>)}
+        <select value={wp.kind} onChange={e => patch(changePointKind(e.target.value as PointKind))}>
+          {(xyz ? ed.index === 0 ? ['takeoff'] : ['stop', 'pass'] : ['stop', 'pass', 'interact', 'takeoff', 'land']).map(kind =>
+            <option key={kind} value={kind}>{t(xyz && !shiny && kind === 'stop' ? 'editor.pausePoint' : shiny && kind === 'stop' ? 'editor.combat' : 'kind.' + kind)}</option>)}
         </select>
       </Field>
-      <Field label={t('editor.radius')}><Numeric value={wp.radius} {...waypointLimits.radius}
-        onChange={radius => patch({ radius }, 'radius')}/></Field>
-      <Field label={t('editor.travel')}>
+      <Field label={t('editor.radius')}>
+        <Numeric value={wp.radius} {...waypointLimits.radius} onChange={radius => patch({ radius }, 'radius')}/>
+      </Field>
+      {!xyz && <><Field label={t('editor.travel')}>
         <select value={wp.travel} onChange={e => patch({ station: null, travel: e.target.value as Waypoint['travel'] })}>
           <option value="ground">{t('travel.ground')}</option>
           <option value="air">{t('travel.air')}</option>
         </select>
       </Field>
       <Field label={t('editor.layer')}><Numeric value={wp.layer} {...waypointLimits.layer}
-        onChange={layer => patch({ layer }, 'layer')}/></Field>
+        onChange={layer => patch({ layer }, 'layer')}/></Field></>}
+      {xyz && !shiny && airStop(wp, ed.index) && <Field label={t('editor.dwell')}><Numeric value={wp.dwellSeconds ?? 0} min={0} max={600}
+        onChange={dwellSeconds => patch({ dwellSeconds }, 'dwell')}/></Field>}
     </div>
     {wp.kind === 'interact' && <Field label={t('editor.interaction')} help={t('editor.interactionHint')}>
       <input value={wp.interaction} onChange={e => patch({ interaction: e.target.value }, 'interaction')}/>
     </Field>}
-    {ed.route?.flight ? <FlightFields ed={ed} wp={wp}/>
+    {xyz && ed.index === 0 && <Switch label={t('editor.climbTarget')} checked={!!wp.vertical}
+      onChange={enabled => {
+        const { aboveGround, tolerance } = ed.route?.defaults ?? flightDefaults
+        patch({ vertical: enabled ? { aboveGround, tolerance } : null })
+      }}/>}
+    {xyz ? (ed.index > 0 || wp.vertical) && <VerticalFields ed={ed} wp={wp}/>
       : (wp.travel === 'air' || wp.kind === 'takeoff' || wp.kind === 'land') && <small>{t('editor.airHelp')}</small>}
+    {xyz && !shiny && ed.index > 0 && <Switch label={t('editor.stationaryAltitude')} checked={!!wp.stationaryAltitude}
+      onChange={enabled => patch({ stationaryAltitude: enabled || undefined })}/>}
+    {xyz && airStop(wp, ed.index) && <>
+      <Switch label={t('editor.calibrateGround')} checked={!!wp.calibrateGround}
+        onChange={enabled => patch({ calibrateGround: enabled || undefined })}/>
+      {wp.calibrateGround && <small>{t('editor.calibrateGroundHint')}</small>}
+    </>}
     {canCamp && <StationFields ed={ed} wp={wp}/>}
-    <div className="point-transfer">
+    {(!xyz || !ed.index) && <div className="point-transfer">
       <span className="line fill copy" title={wp.teleport ? pointLabel(wp.teleport, relief) : t('editor.tpHint')}>
         {wp.teleport ? (wp.bossName || t('editor.teleportLabel')) + ' · ' + pointLabel(wp.teleport, relief) : t('editor.teleportLabel')}
       </span>
@@ -208,11 +283,11 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         <Signpost size={14}/>{t('editor.setTp')}
       </button>
       {wp.teleport && <IconButton icon={Trash2} label={t('editor.removeTp')} onClick={() => patch({ teleport: null, bossName: null })}/>}
-    </div>
+    </div>}
   </fieldset>
 }
 function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
-  const relief = useRelief()
+  const relief = useRouteRelief(ed.route)
   const route = ed.route!
   const [expandedIndex, setExpandedIndex] = useState<number | null>(() => ed.index >= 0 ? ed.index : null)
   const itemRefs = useRef<(HTMLLIElement | null)[]>([])
@@ -253,7 +328,7 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
     {route.points.map((wp, i) => {
       const active = ed.index === i
       const expanded = active && expandedIndex === i
-      const valid = validWaypoint(wp)
+      const valid = validWaypoint(wp) && (!route.spatialVersion || validVertical(wp, i))
       const coords = Number.isFinite(wp.x) && Number.isFinite(wp.y) ? pointLabel(wp, relief) : t('common.empty')
       return <li
         key={i}
@@ -265,12 +340,12 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
             title={[t(expanded ? 'editor.collapsePoint' : 'editor.expandPoint'), wp.interaction, coords].filter(Boolean).join(' · ')}
             onClick={() => toggle(i)}>
             <span className="waypoint-index">{i + 1}</span>
-            <span className="waypoint-kind line">{wp.station ? t('farm.base') : wp.interaction || t('kind.' + wp.kind)}</span>
+            <span className="waypoint-kind line">{wp.station ? t('farm.base') : wp.interaction || t(route.purpose === 'farm_shiny' && wp.kind === 'stop' ? 'editor.combat' : 'kind.' + wp.kind)}</span>
             <span className="waypoint-coords line">{coords}</span>
             {wp.teleport && <Signpost size={14} className="waypoint-tp" aria-label={t('map.teleport')}/>}
             {!valid && <AlertCircle size={15} className="danger" aria-label={t('editor.invalidPoint', { n: i + 1 })}/>}
             <span className={'waypoint-mode ' + wp.travel}>
-              {wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
+              {wp.calibrateGround ? t('editor.calibrateGround') : wp.station ? t('farm.mode.' + (wp.station.mode ?? 'auto'))
                 : wp.interaction && (wp.kind === 'takeoff' || wp.kind === 'land' || wp.kind === 'interact')
                   ? t('kind.' + wp.kind) : t('travel.' + wp.travel)}
             </span>
@@ -278,9 +353,9 @@ function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
           </button>
           {expanded && <div className="actions">
             <IconButton icon={Crosshair} label={t('editor.selection')} disabled={!!ed.sketch} onClick={() => ed.select(i)}/>
-            <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || !!ed.sketch} onClick={() => ed.shift(i - 1)}/>
-            <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || !!ed.sketch} onClick={() => ed.shift(i + 1)}/>
-            <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={!!ed.sketch} onClick={ed.removePoint}/>
+            <IconButton icon={ArrowUp} label={t('common.up')} disabled={!i || (!!route.spatialVersion && i === 1) || !!ed.sketch} onClick={() => ed.shift(i - 1)}/>
+            <IconButton icon={ArrowDown} label={t('common.down')} disabled={i === last || (!!route.spatialVersion && !i) || !!ed.sketch} onClick={() => ed.shift(i + 1)}/>
+            <IconButton icon={Trash2} label={t('common.delete')} className="danger" disabled={!!ed.sketch || (!!route.spatialVersion && !i && last > 0)} onClick={ed.removePoint}/>
           </div>}
         </div>
         {expanded && <PointFields key={route.points.length} ed={ed} wp={wp}/>}
@@ -313,18 +388,19 @@ function Shapes({ ed }: { ed: Editor }) {
 export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
   const { home, go, edit } = useWorkspace()
   const [revealTick, setRevealTick] = useState(0)
-  const { route, current, busy, saved, copyOnly, inUse, conflict, changed } = ed
+  const { route, current, busy, saved, copyOnly, inUse, conflict, changed, canSave } = ed
   const isLocal = saved?.source === 'local'
-  const canSave = !busy && !ed.sketch && ed.invalidPoint < 0 && route && route.name.trim() && route.points.length > 0
   return <aside className="inspector editor">
     <div className="editor-head">
       <label htmlFor="editor-route">{t('editor.routes')}</label>
       <select id="editor-route" disabled={busy || !home} value={saved?.id || ''} aria-label={t('editor.choose')}
         onChange={e => ed.selectRoute(e.target.value)}>
         <option value="" disabled>{t('editor.new')}</option>
-        {routesFor(home?.routes, 'patrol', home?.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
+        {(['patrol', 'farm_shiny'] as const).map(purpose => <optgroup key={purpose} label={t('task.' + purpose)}>
+        {routesFor(home?.routes, purpose, home?.atlas.id).map(summary => <option key={summary.id} value={summary.id}>
           {summary.name} · {t('task.' + summary.source)}
         </option>)}
+        </optgroup>)}
       </select>
       <div className="actions">
         <ImportRoute compact onImported={edit}/>
@@ -332,15 +408,30 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
       </div>
     </div>
     {route && home ? <>
-      <div className="panel-scroll">
+      <div className="editor-setup">
         <fieldset disabled={busy}>
           <section className="panel-section stack">
             <div className="editor-name">
               <Field label={t('editor.name')}>
                 <input maxLength={100} value={route.name} onChange={e => ed.commit({ ...route, name: e.target.value }, ed.index, 'name')}/>
               </Field>
-              <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })}/>
+              {!route.spatialVersion && <Switch label={t('editor.closed')} checked={route.loop} onChange={loop => ed.commit({ ...route, loop })}/>}
             </div>
+            {!route.id && !route.points.length && <Field label={t('editor.routeType')}>
+              <select value={route.spatialVersion ? route.purpose : 'ground'} onChange={e => {
+                ed.setPointKind(undefined)
+                ed.switchTool('point')
+                ed.commit(e.target.value === 'ground'
+                  ? { ...route, flight: false, purpose: 'patrol', spatialVersion: null, defaults: undefined, previewOnly: false }
+                  : flightDraft(route, e.target.value === 'farm_shiny' ? 'farm_shiny' : 'patrol'))
+              }}>
+                <option value="ground">{t('editor.groundRoute')}</option>
+                <option value="patrol">{t('editor.xyzPatrol')}</option>
+                <option value="farm_shiny">{t('editor.xyzShiny')}</option>
+              </select>
+            </Field>}
+            {route.spatialVersion && <small>{t('editor.xyzPreview')} {t(route.purpose === 'farm_shiny' ? 'editor.shinyGuide' : 'editor.patrolGuide')}</small>}
+            <AddPoints key={route.id + route.mapId} ed={ed}/>
             <div className="caption editor-summary">
               <small>{t('editor.pointCount', { n: route.points.length })} · {t('map.version', { version: route.mapVersion })}</small>
               <PlanInfo preview={preview}/>
@@ -354,10 +445,14 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
                 onClick={() => ed.commit({ ...route, mapVersion: home.atlas.version })}>{t('map.restore')}</button>
             </div>}
           </section>
+        </fieldset>
+      </div>
+      <div className="panel-scroll">
+        <fieldset disabled={busy}>
           <section className="panel-section stack">
-            <Segments items={tabs} value={ed.section} label={t('editor.section')}
-              onChange={next => { if (!ed.sketch) ed.setSection(next) }} />
-            {ed.section === 'features' ? <Shapes ed={ed} /> : route.points.length > 0 ?
+            {!route.spatialVersion && <Segments items={tabs} value={ed.section} label={t('editor.section')}
+              onChange={next => { if (!ed.sketch) ed.setSection(next) }} />}
+            {!route.spatialVersion && ed.section === 'features' ? <Shapes ed={ed} /> : route.points.length > 0 ?
               <WaypointList key={route.id} ed={ed} revealTick={revealTick} /> :
               <Blank icon={MapPin} title={t('editor.empty')} text={t('editor.emptyInfo')} />}
           </section>
@@ -397,5 +492,3 @@ export function EditorDialog({ ed }: { ed: Editor }) {
     <p>{t(ed.askDelete ? 'editor.deleteHelp' : 'editor.discardHelp', { name: ed.saved?.name ?? '' })}</p>
   </Dialog>
 }
-
-import { routesFor } from '../routes'

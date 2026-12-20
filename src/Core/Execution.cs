@@ -28,7 +28,8 @@ public interface IActivity : IDisposable
     string MapId => "";
     int RetryLimit => 0;
     int Count { get; }
-    void Reset();
+    // Called on the control thread after a pause or fault, with the original input cutoff.
+    void Reset(long releasedAt);
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
@@ -37,7 +38,8 @@ public sealed record ProgressView(
     int GoalIndex = 0, WorldPoint? Target = null, WorldPoint? Pose = null,
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
-    long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0);
+    long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
+    SpatialFix? Spatial = null);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
@@ -127,9 +129,15 @@ public sealed class RunContext
         if (_current.Status != key) Update(_current with { Status = key });
     }
 
-    public void Measure(WorldPoint position, double score, ProgressView? observation = null)
+    public void Measure(SpatialFix spatial, double score) => PublishMeasurement(spatial.Position, score, null, spatial);
+
+    public void Measure(WorldPoint position, double score, ProgressView? observation = null) =>
+        PublishMeasurement(position, score, observation, null);
+
+    private void PublishMeasurement(WorldPoint position, double score, ProgressView? observation, SpatialFix? spatial)
     {
-        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, PoseCapture = CaptureId, Confidence = score });
+        Update((observation ?? Live) with { Pose = position, PoseMs = CapturedMs, PoseCapture = CaptureId,
+            Confidence = score, Spatial = spatial });
         _lastFixFrame = FrameSequence;
         AddSample(position, false);
     }
@@ -188,6 +196,7 @@ public sealed partial class Engine : IAsyncDisposable
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _pulse;
     private long _lease;
+    private long _releasedAt;
     private RunState _state;
     private RunContext? _run;
     private Job[] _jobs = [];
@@ -348,7 +357,11 @@ public sealed partial class Engine : IAsyncDisposable
 
     private void ReleaseLocked()
     {
-        if (_lease != 0) _revoke(_lease);
+        if (_lease != 0)
+        {
+            _releasedAt = Environment.TickCount64;
+            _revoke(_lease);
+        }
         _lease = 0;
         if (_pulse != null)
         {
@@ -553,10 +566,12 @@ public sealed partial class Engine : IAsyncDisposable
     {
         int consecutiveErrors = 0;
         bool reset = false, claimed = false;
+        long? faultAt = null;
         while (true)
         {
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
             CancellationToken pulse;
+            long releasedAt;
             lock (_gate)
             {
                 lifetime.ThrowIfCancellationRequested();
@@ -570,12 +585,14 @@ public sealed partial class Engine : IAsyncDisposable
                     run.Bind(_lease);
                 }
                 pulse = _pulse.Token;
+                releasedAt = faultAt ?? _releasedAt;
             }
             try
             {
                 if (reset)
                 {
-                    activity.Reset();
+                    activity.Reset(releasedAt);
+                    faultAt = null;
                     reset = false;
                 }
                 int wait;
@@ -600,6 +617,7 @@ public sealed partial class Engine : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                faultAt = run.NowMs;
                 run.Release();
                 if (++consecutiveErrors >= 3)
                 {

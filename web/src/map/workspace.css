@@ -18,7 +18,18 @@
 .editor-head select, .editor-name .field { flex: 1; }
 .editor-head .actions, .waypoint-row .actions { gap: 0; flex: none; }
 .editor fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
-.editor .panel-scroll { overflow-anchor: none; }
+.editor .panel-scroll { flex: 1; overflow-anchor: none; }
+.editor-setup { flex: none; max-height: 48%; overflow: auto; border-bottom: 1px solid var(--stroke); }
+.editor .manual-height { grid-column: 1 / -1; font-size: 12px; }
+.manual-height summary { cursor: pointer; color: var(--green-text); }
+.manual-height .field { display: inline-flex; width: 60%; margin: 6px 8px 0 0; vertical-align: bottom; }
+.map-workspace.with-profile { grid-template-rows: minmax(0, 1fr) auto; }
+.with-profile > .editor { grid-column: 2; grid-row: 1 / -1; }
+.profile-dock {
+  grid-column: 1; grid-row: 2; min-width: 0; max-height: 36vh; overflow: auto;
+  background: var(--panel); border-top: 1px solid var(--stroke); padding: 6px 12px;
+}
+.profile-dock > .link { font-size: 12px; }
 .editor .panel-section { padding-block: 8px; gap: 7px; }
 .editor .field { font-size: 12px; gap: 3px; line-height: 16px; }
 .editor .switch-field { gap: 6px; font-size: 12px; }
@@ -74,6 +85,10 @@
 .editor .waypoint-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding: 8px 10px 5px; }
 .point-position, .point-travel, .point-flight, .station-values { display: grid; gap: 7px; grid-template-columns: repeat(3, minmax(0,1fr)); }
 .point-travel { grid-template-columns: 1fr 1.1fr 1fr .75fr; }
+.editor .point-travel:has(> :last-child:nth-child(-n+3)) { grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); }
+.editor .add-points { gap: 6px; }
+.add-points summary { color: var(--green-text); cursor: pointer; font-size: 12px; padding: 3px 0; }
+.add-points details[open] > div { margin-top: 6px; }
 .point-position input::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .station-values:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0,1fr)); }
 .station-notes { display: flex; gap: 4px 14px; flex-wrap: wrap; }

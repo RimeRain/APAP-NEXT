@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
+import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { routesFor } from '../routes'
 import { desktop, request, useActive, useRunId } from '../bridge'
 import type { Discovery, HistoryRow, Home, Job, PageResult, Summary } from '../model'
@@ -102,7 +102,7 @@ export function usePatrol(home?: Home) {
   }, [home, loaded])
   const [previewId, preview] = useState('')
   const [rounds, setRounds] = useState(1)
-  const [resume, setResume] = useState(false)
+  const [wantResume, setResume] = useState(false)
   const [query, search] = useState('')
   const saveFailed = useRef(false)
   useEffect(() => {
@@ -120,8 +120,13 @@ export function usePatrol(home?: Home) {
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   const checked = useMemo(() => prefs.checked.map(id => byId.get(id))
     .filter((r): r is Summary => !!r && !r.previewOnly), [prefs.checked, byId])
+  const resume = wantResume && checked.some(row => !row.spatialVersion)
   function jobs(selection = checked): Job[] {
-    return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
+    return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume: wantResume && !route.spatialVersion, category: 'daily' }))
+  }
+  function clear() {
+    set(p => ({ ...p, ...clearSelection(routes, p.checked, p.hidden, previewId) }))
+    preview('')
   }
   function toggle(ids: string[], add: boolean) {
     preview('')
@@ -141,7 +146,8 @@ export function usePatrol(home?: Home) {
     const ids = sortedRoutes(routesFor(routes, 'patrol', map)).map(row => row.id)
     set(p => ({ ...p, ...reorderRoutes(routes, p.checked, map, ids) }))
   }
-  return { routes, checked, previewId, preview, jobs, toggle, hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
+  return { routes, checked, previewId, preview, jobs, toggle, clear, canClear: !!prefs.checked.length || !!previewId,
+    hidden: prefs.hidden, visibility, move, resetOrder, rounds, setRounds, resume, setResume, query, search }
 }
 export type Patrol = ReturnType<typeof usePatrol>
 export type Today = ReturnType<typeof useToday>

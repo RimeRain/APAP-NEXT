@@ -4,11 +4,11 @@ import type { Atlas, Point, Route, Waypoint } from '../model'
 import { t } from '../text'
 import { notify, useAction, validNumber } from '../ui'
 import { useWorkspace } from '../workspace'
+import { insideAtlas, newWaypoint, validDefaults, validVertical, validDraft } from '../routes'
 
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
   layer: { min: -128, max: 128, step: 1 },
-  altitudeSeconds: { min: -30, max: 30 },
 }
 export const campLimits = {
   bossCampKills: {min:1, max:20, step:1},
@@ -19,7 +19,7 @@ export function validWaypoint(point: Waypoint) {
   const s = point.station
   return Number.isFinite(point.x) && Number.isFinite(point.y)
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
-    && validNumber(point.altitudeSeconds ?? 0, waypointLimits.altitudeSeconds)
+    && validNumber(point.dwellSeconds ?? 0, { min: 0, max: 600 })
     && (!s || (validNumber(s.bossCampKills ?? 5, campLimits.bossCampKills)
       && validNumber(s.bossDailyLimit ?? 5, campLimits.bossDailyLimit)
       && validNumber(s.bossRespawnS ?? 60, campLimits.bossRespawnS)))
@@ -54,10 +54,11 @@ function at<T>(items: T[], index: number, replacement: T): T[] {
 }
 
 export function useEditor(editing: boolean) {
-  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged } = useWorkspace()
+  const { home, refreshRoutes, editRequest, selected, clearEdit, setDraftChanged, selectMap } = useWorkspace()
   const [draft, setDraft] = useState<Draft>()
   const [sketch, setSketch] = useState<Sketch>()
   const [tool, setTool] = useState<Tool>('point')
+  const [pointKind, setPointKind] = useState<'pass' | 'stop'>()
   const [section, setSection] = useState<Section>('list')
   const [onlyCurrentLayer, filterLayer] = useState(false)
   const [focus, setFocus] = useState<{ point: Point }>()
@@ -69,7 +70,9 @@ export function useEditor(editing: boolean) {
   const route = draft?.now.route
   const index = draft?.now.index ?? -1
   const current = route?.points[index]
-  const invalidPoint = route?.points.findIndex(point => !validWaypoint(point)) ?? -1
+  const invalidPoint = route?.points.findIndex((point, i) => !validWaypoint(point) ||
+    (home && !insideAtlas(point, home.atlas)) || (route.spatialVersion === 1 && !validVertical(point, i))) ?? -1
+  const nextKind = pointKind ?? (route?.purpose === 'farm_shiny' ? 'stop' : 'pass')
   const saved = home?.routes.find(row => row.id === route?.id)
   const changed = draft?.base !== route || !!sketch
   const inUse = useRouteInUse(route?.id)
@@ -80,6 +83,7 @@ export function useEditor(editing: boolean) {
   useEffect(() => { if (inUse || !editing) confirmDelete(false) }, [inUse, editing])
   function reset(route: Route) {
     setDraft(init(route))
+    setPointKind(undefined)
     setConflict(false)
     filterLayer(false)
     setSection('list')
@@ -91,8 +95,16 @@ export function useEditor(editing: boolean) {
   async function open(id: string) {
     if (!home) return
     confirmSwitch(undefined)
-    if (id) reset(await request('route', { id }))
-    else reset(blank(home.atlas))
+    if (!id) return reset(blank(home.atlas))
+    const target = home.routes.find(row => row.id === id)
+    if (target && target.mapId !== home.atlas.id) return selectMap(target.mapId, id)
+    const next = await request('route', { id })
+    if (next.flight && !next.spatialVersion) {
+      if (!draft) reset(blank(home.atlas))
+      throw new Error(target?.previewReason ?? 'route.previewOnly')
+    }
+    if (next.mapId !== home.atlas.id) throw new Error('atlas.invalid')
+    reset(next)
   }
   function selectRoute(id: string) {
     if (changed) confirmSwitch(id)
@@ -174,22 +186,37 @@ export function useEditor(editing: boolean) {
   }
   function patch(values: Partial<Waypoint>, group?: string, atIndex = index) {
     if (!route?.points[atIndex]) return
+    if (values.teleport && route.spatialVersion === 1 && atIndex !== 0) return
     const point = { ...route.points[atIndex], ...values }
     commit({ ...route, points: at(route.points, atIndex, point) },
       atIndex, group ? atIndex + ':' + group : undefined)
   }
   function removePoint() {
-    if (!route || !current) return
+    if (!route || !current || (route.spatialVersion && !index && route.points.length > 1)) return
     const points = route.points.filter((_, i) => i !== index)
     commit({ ...route, points }, Math.min(index, points.length - 1))
     setTool(points.length ? 'pan' : 'point')
   }
   function shift(to: number) {
-    if (!route?.points[to] || !current) return
+    if (!route?.points[to] || !current || (route.spatialVersion && (!to || !index))) return
     const points = route.points.slice()
     points.splice(index, 1)
     points.splice(to, 0, current)
     commit({ ...route, points }, to)
+  }
+  function insertAt(p: Point, target: number, kind: 'pass' | 'stop' = 'pass', focus = false) {
+    if (!route || !home || busy || sketch || target < 0 || target > route.points.length ||
+        (route.spatialVersion && target === 0 && route.points.length > 0)) return
+    if (!insideAtlas(p, home.atlas)) return notify(t('map.outside'))
+    if (!validDefaults(route.defaults)) return notify(t('route.verticalTarget'))
+    if (route.points.length >= 4096) return notify(t('route.pointCount'))
+    const points = route.points.slice()
+    const layer = route.spatialVersion ? points[0]?.layer : current?.layer
+    points.splice(target, 0, newWaypoint(route, p, target, layer ?? 0, kind))
+    commit({ ...route, points }, target)
+    if (tool === 'teleport') setTool('pan')
+    setSection('list')
+    if (focus) setFocus({ point: p })
   }
   function place(p: Point) {
     if (!route) return
@@ -199,13 +226,7 @@ export function useEditor(editing: boolean) {
       patch({ teleport: p, bossName: null })
       setTool('pan')
     } else if (tool === 'point' || tool === 'insert') {
-      const points = route.points.slice()
-      const target = tool === 'insert' ? index + 1 : points.length
-      points.splice(target, 0, {
-        ...p, kind: 'stop', radius: 3, layer: current?.layer ?? 0, travel: route.flight ? 'air' : 'ground', interaction: '',
-      })
-      commit({ ...route, points }, target)
-      setSection('list')
+      insertAt(p, tool === 'insert' ? index + 1 : route.points.length, nextKind)
     }
   }
   function moveVertex(index: number, point: Point) {
@@ -219,8 +240,9 @@ export function useEditor(editing: boolean) {
     }
     throw error
   }
+  const canSave = !busy && !sketch && invalidPoint < 0 && !!route && validDraft(route, home?.atlas.id)
   function save(asCopy: boolean) {
-    if (!route || sketch || invalidPoint >= 0) return
+    if (!route || !canSave) return
     void run(async () => {
       const result = await request('saveRoute', { route, asCopy: asCopy || copyOnly }).catch(preserveDraft)
       reset(result)
@@ -249,10 +271,10 @@ export function useEditor(editing: boolean) {
     route, index, current, saved, busy, copyOnly, inUse, conflict, changed, invalidPoint,
     filterLayer, visibleLayer: onlyCurrentLayer && invalidPoint < 0 ? current?.layer : undefined,
     selectRoute, switchTo, confirmSwitch, discard: () => switchTo !== undefined && run(() => open(switchTo)),
-    askDelete, confirmDelete, deleteRoute, exportRoute, save, section, setSection,
+    askDelete, confirmDelete, deleteRoute, exportRoute, canSave, save, section, setSection,
     drawZone, switchTool, tool, sketch, minVertices, moveVertex, removeShape, finishSketch,
     undo, redo, canUndo: sketch ? !!sketch.points.length : !!draft?.past.length, canRedo: !sketch && !!draft?.future.length,
-    focus, commit, select, patch, shift, place, removePoint,
+    focus, commit, select, patch, shift, place, removePoint, insertAt, nextKind, setPointKind,
   }
 }
 export type Editor = ReturnType<typeof useEditor>

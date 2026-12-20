@@ -196,6 +196,9 @@ export function MapCanvas({ records, atlas, visible, reviewing, reviewMap, hover
         mark(false)
         if (!ed?.sketch) ed?.switchTool('pan')
       }
+      if (event.key === 'Delete' && !event.repeat && ed && !ed.busy && !ed.sketch && !document.querySelector('[role=dialog], dialog[open]')) {
+        ed.removePoint()
+      }
       if (event.ctrlKey && ed && !ed.busy) {
         const key = event.key.toLowerCase()
         if (key === 'z' || key === 'y') {

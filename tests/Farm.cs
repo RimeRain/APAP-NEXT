@@ -8,21 +8,45 @@ internal static partial class Program
 {
     private static void FarmMath()
     {
-        var cruise = new LandingScan(0, 3000);
-        Check(!cruise.TakeBrake(3079) && cruise.NextKey(3079) == null && cruise.TakeBrake(3100) &&
-            cruise.NextKey(3150) == null && cruise.NextKey(3300) == "1" && !cruise.TakeBrake(3400),
+        Check(LandingScan.Approaching(default, new(9, 0), new(12, 0), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(12, 0), 0, 6.5), "release lead includes frame age");
+        Check(!LandingScan.Approaching(default, new(9, 0), new(-20, 0), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(0, 20), 100, 6.5) &&
+            !LandingScan.Approaching(default, new(9, 0), new(20, 0), 301, 6.5) &&
+            !LandingScan.Approaching(default, new(11, 0), new(30, 0), 200, 6.5), "ignore receding, lateral, stale and excessive lead");
+        var stop = new LandingScan(0, 1000, 3);
+        stop.TakeBrake(1100);
+        stop.ObserveStop(default, 1150);
+        stop.ObserveStop(default, 1350);
+        stop.ObserveStop(new(1, 0), 1550);
+        stop.ObserveStop(new(1, 0), 1550);
+        Check(!stop.Settled && stop.TimedOut(3355), "pre-tap, drift and duplicate fixes cannot prove a stop");
+        stop.ObserveStop(new(1.3, 0), 1750);
+        Check(stop.Settled && !stop.TimedOut(3355), "bounded jitter across fresh fixes confirms braking");
+        stop.Resume(4000);
+        stop.ObserveStop(new(1.3, 0), 4050);
+        Check(!stop.Settled && !stop.TakeBrake(4100), "resume needs fresh evidence without a second tap");
+        var cruise = new LandingScan(0, 3000, 4);
+        Check(!cruise.TakeBrake(3079) && cruise.NextSlot(3079) == null && cruise.TakeBrake(3100) &&
+            cruise.NextSlot(3150) == null && cruise.NextSlot(3300) == 0 && !cruise.TakeBrake(3400),
             "brake once after releasing forward and finish the tap before the first switch");
-        var landing = new LandingScan(100, 200);
+        var pair = new LandingScan(0, 0, 2);
+        Check(pair.TakeBrake(100) && pair.NextSlot(1500) == 0 && pair.NextSlot(3000) == 1 &&
+            pair.NextSlot(4500) == 0 && pair.Complete(6000), "two slots return to the first without repeating the second");
+        var landing = new LandingScan(100, 200, 3);
         Check(landing.TakeBrake(300), "brake even while the cruise switch is cooling down");
-        Check(landing.NextKey(1599) == null && landing.NextKey(1600) == "1",
+        Check(landing.NextSlot(1599) == null && landing.NextSlot(1600) == 0,
             "landing respects the last cruise switch");
-        Check(landing.NextKey(3099) == null && landing.NextKey(5000) == "2" && landing.NextKey(5001) == null,
+        Check(landing.NextSlot(3099) == null && landing.NextSlot(5000) == 1 && landing.NextSlot(5001) == null,
             "late frames never bunch landing switches");
         landing.Resume(9000);
-        Check(landing.NextKey(10499) == null && landing.NextKey(10500) == "3" && landing.NextKey(12000) == "1",
+        Check(landing.NextSlot(10499) == null && landing.NextSlot(10500) == 2 && landing.NextSlot(12000) == 0,
             "resume keeps the slot sequence and restores an observation interval");
-        Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextKey(15000) == null,
+        Check(!landing.Complete(13499) && landing.Complete(13500) && landing.NextSlot(15000) == null,
             "observe the last slot before dismounting and never cycle twice");
+        Check(!FarmGuard.LaunchFix(1100, 999, 1000) && FarmGuard.LaunchFix(1500, 1000, 1000) &&
+            !FarmGuard.LaunchFix(1501, 1000, 1000) && !FarmGuard.LaunchFix(1000, 1001, 1000),
+            "launch requires a recent position from this mount attempt, never the previous leg");
         var settle = new LandingSettle();
         Check(!settle.Ready(0, true) && !settle.Ready(100, false) && !settle.Ready(2599, false) &&
             settle.Ready(2600, false), "Opening waits 2.5 seconds from the first unmounted observation");
@@ -235,29 +259,18 @@ internal static partial class Program
             RecoveryLadder.SkipsWaypoint(false, StuckSeverity.Severe, 0) && !RecoveryLadder.SkipsWaypoint(false, StuckSeverity.Moderate, 5),
             "four blocked flights or one severe ground blockage skip the point");
 
-        FarmWaypoint[] points = [new(new(0, 0), false), new(new(30, 0), false), new(new(60, 0), true), new(new(90, 0), false), new(new(95, 0), true)];
+        var points = new Route("line", "line", "map", "1", 1,
+            [new(0, 0, WaypointKind.Pass), new(30, 0, WaypointKind.Pass), new(60, 0), new(90, 0, WaypointKind.Pass), new(95, 0)],
+            Flight: true, Purpose: RoutePurpose.FarmShiny, SpatialVersion: 1);
         Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 48) == 2, "nearest combat point inside the early engage radius");
         Check(FarmPath.NearestCombatZone(points, 1, new(20, 0), 35) == -1, "a combat point beyond the radius is not engaged early");
         Check(FarmPath.NearestCombatZone(points, 4, new(95, 0), 48) == 4, "the combat point being approached counts");
-        FarmWaypoint[] longer = [.. points, new(new(120, 0), false), new(new(130, 0), true)];
+        var longer = points with { Points = [.. points.Points, new(120, 0, WaypointKind.Pass), new(130, 0)] };
         Check(FarmPath.NearestCombatZone(longer, 6, new(60, 0), 48) == 4, "a combat point more than three behind is not engaged");
         Check(FarmPath.ChainEnd(points, 0) == 2 && FarmPath.ChainEnd(points, 2) == 2 && FarmPath.ChainEnd(points, 3) == 4, "flight chain ends at a combat point");
-        Check(FarmPath.ShouldAdvanceTransit(new(30, 0), points[1], points[2], true) && FarmPath.ShouldAdvanceTransit(new(30, 9), points[1], points[2], true),
-            "a transit point passes inside ten and a half metres in the air");
-        Check(!FarmPath.ShouldAdvanceTransit(new(30, 9), points[1], points[2], false), "on the ground the transit tolerance is tighter");
-        Check(FarmPath.ShouldAdvanceTransit(new(40, 4), points[1], points[2], true) && !FarmPath.ShouldAdvanceTransit(new(18, 3), points[1], points[2], true),
-            "beyond the tolerance, a transit point only passes once its foot is behind");
-        var cleared = new HashSet<int>();
-        Check(FarmPath.AdvancePassed(points, 1, new(92, 0), cleared) == 2, "an uncleared combat point ends the look ahead");
-        Check(FarmPath.AdvancePassed(points, 1, new(31, 0), cleared) == 2, "a transit point within reach moves on to the next");
-        cleared.Add(2);
-        Check(FarmPath.AdvancePassed(points, 1, new(62, 0), cleared) == 3, "a cleared combat point within reach is passed");
         Close(FarmPath.EffectiveTimeout(25, 100), 16 + 100 / 6.5, "timeout grows with distance");
         Close(FarmPath.EffectiveTimeout(40, 0), 40, "a longer point limit is kept");
         Close(FarmPath.EffectiveTimeout(25, 1000), 65, "timeout is capped");
-        Check(FarmPath.ArrivalRadius(points[2], true, false, settings) == 10 && FarmPath.ArrivalRadius(points[1], true, false, settings) == 6.5 &&
-            FarmPath.ArrivalRadius(points[2], false, true, settings) == 4.5 && FarmPath.ArrivalRadius(points[2], false, false, settings) == 6.5,
-            "arrival radius by air, ground and landing");
         var led = FarmPath.Lead(new(100, 100), 10, 0, 150, 30);
         Close(led.X, 101.5, "a position is led forward by the measured velocity");
         led = FarmPath.Lead(new(100, 100), 10, 0, 900, 30);
@@ -292,35 +305,5 @@ internal static partial class Program
             "three of four frames confirm");
         confirm.Reset();
         Check(!confirm.Push(true) && !confirm.Push(true), "reset empties the window");
-
-        // Heights are never measured: the engine climbs by the difference between recorded heights.
-        FarmWaypoint[] heights =
-        [
-            new(new(0, 0), true, HeightM: 166.2), new(new(0, 30), true, HeightM: 166.4), new(new(0, 60), true, HeightM: 171.8),
-            new(new(0, 90), true, HeightM: 159.8), new(new(0, 120), false, HeightM: 156.9), new(new(0, 150), false, HeightM: 155.5),
-            new(new(0, 180), true, HeightM: 154.3),
-        ];
-        var profile = FarmPath.FlightProfile(heights, 0, null);
-        Check(profile.PeakM == 166.2 && profile.DistanceM == 0 && profile.End == 0, "a stretch starts at a combat point ends there");
-        profile = FarmPath.FlightProfile(heights, 4, new(0, 100));
-        Check(profile.PeakM == 156.9 && profile.DistanceM == 20 && profile.End == 6, "transit points reach to the next combat point");
-        profile = FarmPath.FlightProfile(heights, 3, new(0, 85));
-        Check(profile.PeakM == 159.8 && profile.DistanceM == 5, "distance is measured to the highest point");
-        Check(FarmPath.FlightProfile(points, 1, new(0, 0)).PeakM is null, "a line without heights has no profile");
-
-        var big = FarmPath.PlanClimb(settings, 119, 163, null, 30);
-        Close(big.HoldS, 51 / 7.0, "a steep step is held for the rise plus seven metres");
-        Check(big.Dash && big.CruiseS == 0, "a long climb uses a dash and nothing while flying");
-        var small = FarmPath.PlanClimb(settings, 166.4, 171.8, null, 30);
-        Check(small is { HoldS: 0.6, Dash: false } && Math.Abs(small.CruiseS - 8.25 / 4.8) < 1e-9, "a small rise hops, then climbs while flying");
-        Check(FarmPath.PlanClimb(settings, 165.4, 166.2, null, 0) is { HoldS: 0.65, CruiseS: 0.0 }, "level ground only lifts off");
-        Check(FarmPath.PlanClimb(settings, 100, 100, null, 80) is { CruiseS: 0.55 }, "a long level stretch gets a short climb");
-        Check(FarmPath.PlanClimb(settings, null, null, 0.75, 10) is { HoldS: 0.75, CruiseS: 0.0 }, "a minimum hop applies without heights");
-        Check(FarmPath.PlanClimb(settings, 120, 100, null, 80) is { CruiseS: 0.0 }, "nothing is climbed towards a lower point");
-        Check(FarmPath.PlanClimb(settings, 119, 163, null, 200).CruiseS == 5.5, "a high point far away is climbed while flying, capped");
-        Close(FarmPath.Descent(7.9), 0, "short drops are left to the landing");
-        Close(FarmPath.Descent(8), 0.45, "descent has a minimum");
-        Close(FarmPath.Descent(20.1), 14.1 / 14, "descent grows with the drop");
-        Close(FarmPath.Descent(43), 1.25, "descent is capped");
     }
 }

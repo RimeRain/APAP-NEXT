@@ -16,7 +16,7 @@ public sealed class Rewards(GameSession game, string category) : IActivity
     public string Label => _page;
     public int Count => 1;
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         game.Reset();
         _claimedAt = _openedAt = 0;

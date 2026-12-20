@@ -12,7 +12,7 @@ public sealed class Patrol : IActivity
     private readonly GameSession _game;
     private readonly Route _route;
     private readonly GroundTravel _travel;
-    private readonly string _stamp;
+    private readonly string? _stamp;
     private readonly bool _levelFlight;
     private int _next;
     private int _skipped;
@@ -32,6 +32,7 @@ public sealed class Patrol : IActivity
         _levelFlight = levelFlight;
         _route = route;
         _travel = new GroundTravel(game, atlas, route);
+        if (route.SpatialVersion != null) return;
         _stamp = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { route, atlas.Id, atlas.Version, atlas.Revision }, JsonFile.Options)));
         if (resume && journal.ReadProgress(_stamp) is { Next: >= 0 } saved && saved.Next < Count)
@@ -42,10 +43,10 @@ public sealed class Patrol : IActivity
         }
     }
 
-    public void Reset()
+    public void Reset(long releasedAt)
     {
         _game.Reset();
-        _travel.Reobserve();
+        _travel.Reobserve(releasedAt);
         _continuous = false;
     }
 
@@ -93,7 +94,7 @@ public sealed class Patrol : IActivity
         _targetSet = false;
         run.Log.Add(confirmed ? "patrol.reached" : "patrol.skipped", _next.ToString());
         run.Update(run.Live with { GoalIndex = _next, Target = null, Prediction = null, Rejoin = null });
-        run.Journal.SaveProgress(run.Id, _stamp, new(_next, _skipped, _hint));
+        if (_stamp != null) run.Journal.SaveProgress(run.Id, _stamp, new(_next, _skipped, _hint));
         if (_next < Count) return StepResult.Continue;
         run.Submit(Spec, OutputField.Skipped, _skipped);
         if (_skipped > 0) run.Warn("patrol.skipped");

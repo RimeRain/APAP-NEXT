@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validVertical } from '../src/routes.ts'
 
+test('legacy flight additions remain stops without XYZ targets, including shiny combat stops', () => {
+  for (const purpose of ['patrol', 'farm_shiny']) {
+    const point = newWaypoint({ flight: true, purpose }, { x: 20, y: 10 }, 1, 0)
+    assert.equal(point.kind, 'stop')
+    assert.equal(point.travel, 'air')
+    assert.equal(point.vertical, undefined)
+  }
+})
+
 test('XYZ patrol and shiny drafts share points while task lists remain separate', () => {
   const drafts = ['patrol', 'farm_shiny'].map(purpose => flightDraft({ points: [], loop: true }, purpose))
   for (const draft of drafts) {

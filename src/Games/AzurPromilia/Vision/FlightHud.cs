@@ -38,10 +38,11 @@ internal sealed class FlightHud(ReadText read, string locale, FlightSpeed? speed
         if (_pending is { IsCompleted: true } result)
         {
             _pending = null;
-            if (result.IsCompletedSuccessfully && _capture == frame.CaptureId && _at >= _blockedUntil && now - _at < 2500 &&
+            if (result.IsCompletedSuccessfully && _capture == frame.CaptureId && _at > _discardThrough &&
+                _at >= _blockedUntil && now - _at is >= 0 and < 2500 &&
                 result.Result is > 0 and var panel)
             {
-                if (_at > _discardThrough) _panel = (panel, _at);
+                _panel = (panel, _at);
                 if (speed != null && speed.Observe(_at, panel, DateTimeOffset.UtcNow))
                     run.Log.Add("nav.flightSpeed", $"panel={panel} base={speed.Estimate?.Base} stacking={speed.Estimate?.Stacking}");
             }

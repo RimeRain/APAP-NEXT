@@ -25,7 +25,7 @@ export function newWaypoint(route: Route, point: Point, index: number, layer: nu
     return { x: point.x, y: point.y, kind, radius, layer, travel: 'air', interaction: '',
       vertical: { aboveGround, tolerance } }
   }
-  return { x: point.x, y: point.y, kind: origin ? 'takeoff' : route.flight ? 'pass' : 'stop',
+  return { x: point.x, y: point.y, kind: origin ? 'takeoff' : 'stop',
     radius: 3, layer, travel: route.flight && !origin ? 'air' : 'ground', interaction: '' }
 }
 

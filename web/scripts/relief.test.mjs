@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { heightAt, projectRelief } from '../src/map/relief.ts'
+import { heightAt, projectRelief, reliefKey, routeRelief } from '../src/map/relief.ts'
 
 test('terrain interpolation uses the displayed north-up atlas, with measured height taking precedence', () => {
-  const atlas = { id: 'felis', width: 8192, height: 8192, metersPerPixel: 0.25 }
+  const atlas = { id: 'felis', version: '1', width: 8192, height: 8192, metersPerPixel: 0.25 }
   const data = { mapId: atlas.id, width: 8192, height: 8192, cols: 2, rows: 2,
     decimeters: Buffer.from([0,0,100,0,200,0,44,1]).toString('base64'), teleports: [{x: 8,y: 40,altitude: 9}] }
   const field = projectRelief(atlas, data)
@@ -19,4 +19,22 @@ test('terrain interpolation uses the displayed north-up atlas, with measured hei
   assert.equal(field.teleports[0].x, 2)
   assert.equal(heightAt(field.teleports[0], field), 9)
   assert.equal(projectRelief({...atlas,id:'sprout-valley'}, data), undefined)
+})
+
+test('relief uses v1 by default; a different atlas version retains markers but cannot supply route heights', () => {
+  const atlas = { id: 'felis', version: '2', revision: 'a', width: 2, height: 2, metersPerPixel: 1 }
+  const data = { mapId: atlas.id, width: 2, height: 2, cols: 2, rows: 2, decimeters: Buffer.alloc(8).toString('base64'),
+    teleports: [{ x: 1, y: 1, altitude: 8 }], tiers: { wolf: 'elite' } }
+  const route = { mapId: atlas.id, mapVersion: '2' }
+  const old = projectRelief(atlas, data)
+  assert.equal(old.elevation({ x: 1, y: 1 }), undefined)
+  assert.equal(old.teleports[0].z, 8)
+  assert.equal(old.tiers.wolf, 'elite')
+  assert.equal(routeRelief(route, old), undefined)
+  const current = projectRelief(atlas, { ...data, mapVersion: '2' })
+  assert.equal(routeRelief(route, current).elevation({ x: 1, y: 1 }), 0)
+  assert.equal(routeRelief({ ...route, mapVersion: '1' }, current), undefined)
+  assert.equal(routeRelief({ ...route, mapId: 'other' }, current), undefined)
+  assert.notEqual(reliefKey(atlas), reliefKey({ ...atlas, version: '1' }))
+  assert.notEqual(reliefKey(atlas), reliefKey({ ...atlas, revision: 'b' }))
 })

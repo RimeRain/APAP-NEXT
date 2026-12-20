@@ -180,6 +180,7 @@ export function useEditor(editing: boolean) {
   }
   function patch(values: Partial<Waypoint>, group?: string, atIndex = index) {
     if (!route?.points[atIndex]) return
+    if (values.teleport && route.spatialVersion === 1 && atIndex !== 0) return
     const point = { ...route.points[atIndex], ...values }
     commit({ ...route, points: at(route.points, atIndex, point) },
       atIndex, group ? atIndex + ':' + group : undefined)
@@ -207,6 +208,7 @@ export function useEditor(editing: boolean) {
     const layer = route.spatialVersion ? points[0]?.layer : current?.layer
     points.splice(target, 0, newWaypoint(route, p, target, layer ?? 0, kind))
     commit({ ...route, points }, target)
+    if (tool === 'teleport') setTool('pan')
     setSection('list')
     if (focus) setFocus({ point: p })
   }

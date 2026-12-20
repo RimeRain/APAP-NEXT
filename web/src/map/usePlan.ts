@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { request } from '../bridge'
 import type { Plan, Route, Summary } from '../model'
 import { message } from '../text'
@@ -34,12 +34,22 @@ export function savedPreview(row: Summary, revision?: string) {
   return result
 }
 
-// 预览只接受执行端规划结果，不在前端连接跨障碍航点。
 export function usePlan(route: Route | undefined, revision?: string, row?: Summary) {
   const [result, setResult] = useState<{ route: Route; plan?: Plan; error?: string; revision?: string }>()
   const [attempt, retry] = useState(0)
+  // 空间草稿只统计画布上的平面直连距离，不生成可执行路段。保存仍由后端校验。
+  const points = !row && route?.spatialVersion === 1 ? route.points : undefined
+  const local = useMemo<Plan | undefined>(() => {
+    if (!points?.length) return
+    let distance = 0
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      distance += Math.hypot(b.x - a.x, b.y - a.y)
+    }
+    return { distance, legs: [] }
+  }, [points])
   useEffect(() => {
-    if (!route?.points.length) return
+    if (points || !route?.points.length) return
     let live = true
     const timer = setTimeout(() => {
       const preview = row ? savedPreview(row, revision) : request('preview', { route })
@@ -50,8 +60,9 @@ export function usePlan(route: Route | undefined, revision?: string, row?: Summa
       })
     }, row ? 0 : 150)
     return () => { live = false; clearTimeout(timer) }
-  }, [route, attempt, revision, row])
-  const current = route && result?.route === route && result.revision === revision ? result : undefined
+  }, [route, attempt, revision, row, points])
+  const current = points ? { plan: local, error: undefined }
+    : route && result?.route === route && result.revision === revision ? result : undefined
   return {
     loading: !current && !!route?.points.length, plan: current?.plan, error: current?.error,
     replan: () => { if (row) plans.delete(row); setResult(undefined); retry(n => n + 1) },

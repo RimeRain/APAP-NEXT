@@ -1,4 +1,4 @@
-import type { Point, Route, Waypoint } from '../model'
+import type { Point, Route, VerticalTarget, Waypoint } from '../model'
 import type { newWaypoint } from '../routes'
 
 type Sample = Point & { distance: number; ground?: number; flight?: number }
@@ -6,7 +6,7 @@ type Profile = { samples: Sample[]; nodes: number[] }
 
 // Reserve endpoints for every leg. Never present a truncated prefix as a complete route.
 export function sampleProfile(points: Waypoint[], elevation: ((p: Point) => number | undefined) | undefined,
-  target: (p: Waypoint) => number | undefined): Profile | undefined {
+  target: (p: Waypoint, ground?: number) => number | undefined): Profile | undefined {
   if (points.length < 2 || points.length > 2049) return
   const cap = Math.min(256, Math.floor(4096 / (points.length - 1)))
   const samples: Sample[] = [], nodes: number[] = []
@@ -14,7 +14,8 @@ export function sampleProfile(points: Waypoint[], elevation: ((p: Point) => numb
     const prev = samples.at(-1)
     const distance = (prev?.distance ?? 0) + (prev ? Math.hypot(p.x - prev.x, p.y - prev.y) : 0)
     if (!Number.isFinite(distance)) return
-    const z = p.vertical ? target(p) : undefined
+    const ground = elevation?.(p)
+    const z = p.vertical ? target(p, ground) : undefined
     const flight = Number.isFinite(z) ? z : undefined
     if (prev) {
       const length = distance - prev.distance
@@ -27,13 +28,63 @@ export function sampleProfile(points: Waypoint[], elevation: ((p: Point) => numb
       }
     }
     nodes[i] = samples.length
-    samples.push({ x: p.x, y: p.y, distance, ground: elevation?.(p), flight })
+    samples.push({ x: p.x, y: p.y, distance, ground, flight })
   }
   return { samples, nodes }
 }
 
 export function clearanceAt(s: Sample) {
   return s.flight == null || s.ground == null ? undefined : s.flight - s.ground
+}
+
+// A single path for all waypoint dots keeps selection changes independent of route size.
+export function profilePlot({ samples, nodes }: Profile) {
+  const distance = samples.at(-1)!.distance
+  let low = Infinity, high = -Infinity, minimum = Infinity
+  const gaps = samples.map(s => {
+    low = Math.min(low, s.flight ?? Infinity, s.ground ?? Infinity)
+    high = Math.max(high, s.flight ?? -Infinity, s.ground ?? -Infinity)
+    const gap = clearanceAt(s)
+    minimum = Math.min(minimum, gap ?? Infinity)
+    return gap
+  })
+  const xs = samples.map((s, i) => 1000 * (distance ? s.distance / distance : i / (samples.length - 1)))
+  const y = (z: number) => high === low ? 46 : 84 - 76 * (z - low) / (high - low)
+  function line(key: 'flight' | 'ground') {
+    return samples.map((s, i) => s[key] == null ? '' :
+      `${samples[i - 1]?.[key] == null ? 'M' : 'L'}${xs[i].toFixed(2)},${y(s[key]).toFixed(2)}`).join('')
+  }
+  function bands(mark: (gap: number | undefined) => boolean) {
+    let path = '', start = -1
+    for (let i = 1; i < gaps.length; i++) {
+      const active = mark(gaps[i - 1]) || mark(gaps[i])
+      if (active && start < 0) start = i - 1
+      if (start >= 0 && (!active || i === gaps.length - 1)) {
+        path += `M${xs[start]},95H${xs[active ? i : i - 1]}`
+        start = -1
+      }
+    }
+    return path
+  }
+  const dots = nodes.map(n => {
+    const z = samples[n].flight
+    return z == null ? '' : `M${xs[n].toFixed(2)},${y(z).toFixed(2)}h0`
+  })
+  function nearest(x: number) {
+    let left = 0, right = nodes.length - 1
+    while (left < right) {
+      const mid = (left + right) >>> 1
+      if (xs[nodes[mid]] < x) left = mid + 1
+      else right = mid
+    }
+    return left && x - xs[nodes[left - 1]] <= xs[nodes[left]] - x ? left - 1 : left
+  }
+  return { distance, minimum, xs, dots, nearest, ground: line('ground'), flight: line('flight'), markers: dots.join(''),
+    missing: bands(gap => gap == null), risk: (clearance: number) => bands(gap => gap != null && gap < clearance - 1e-8) }
+}
+
+function liftedTarget(z: number, clearance: number, tolerance: number): VerticalTarget {
+  return z >= -2000 && z <= 5000 ? { z, tolerance } : { aboveGround: clearance, tolerance }
 }
 
 export function liftProfile(route: Route, { samples, nodes }: Profile, clearance: number,
@@ -46,9 +97,8 @@ export function liftProfile(route: Route, { samples, nodes }: Profile, clearance
     if (!i || p.kind !== 'pass' || p.travel !== 'air' || p.station || !v || s.ground == null || s.flight == null
       || s.flight >= s.ground + clearance) return p
     const z = s.ground + clearance
-    if ((v.z != null ? z : clearance) > 5000) return p
     heights[i] = z
-    return { ...p, vertical: v.z != null ? { ...v, z } : { ...v, aboveGround: clearance } }
+    return { ...p, vertical: v.z != null ? liftedTarget(z, clearance, v.tolerance) : { ...v, aboveGround: clearance } }
   })
 
   for (const [i, point] of adjusted.entries()) {
@@ -69,9 +119,8 @@ export function liftProfile(route: Route, { samples, nodes }: Profile, clearance
         chain.push({ sample: s, z })
       }
       for (const { sample, z } of chain.slice(1, -1)) {
-        if (z < -2000 || z > 5000) continue
         const pass = create(route, sample, i, point.layer, 'pass')
-        result.push({ ...pass, vertical: { z, tolerance: pass.vertical!.tolerance } })
+        result.push({ ...pass, vertical: liftedTarget(z, clearance, pass.vertical!.tolerance) })
       }
     }
     indices.push(result.length)

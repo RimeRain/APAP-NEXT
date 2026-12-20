@@ -34,7 +34,18 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
     private SpatialFields _computed;
     private bool _restart = true;
 
-    public SpatialFields Requested { get; set; }
+    public SpatialFields Requested
+    {
+        get;
+        set
+        {
+            // Basic fixes bypass Read, so even a short stop must break continuity here.
+            var stopped = field & ~value;
+            if ((stopped & SpatialFields.Motion) != 0) _motion?.Reset();
+            if ((stopped & SpatialFields.Altitude) != 0) _restart = true;
+            field = value;
+        }
+    }
 
     public Altimetry? Altimeter { get; private set; }
 
@@ -75,6 +86,8 @@ public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
             _capture = capture;
             _sequence = sequence;
         }
+        else if ((fields & SpatialFields.Panel) != 0 && _last.PanelSpeed == null && measurement.PanelSpeed != null)
+            _last = _last with { PanelSpeed = measurement.PanelSpeed, PanelCapturedMs = measurement.PanelCapturedMs };
         var needed = fields & ~_computed;
         if ((needed & SpatialFields.Motion) != 0)
         {

@@ -138,7 +138,6 @@ public sealed partial class FarmEngine : IDisposable
         _points = [.. points];
         _lastHeight = _points[1].HeightM;
         _position = new Positioning(game);
-        game.Spatial.Requested |= SpatialFields.Panel;
         // Every line opens with its teleport, wherever the player stands: the teleport is what puts the line at
         // its start, and the previous line often ends right beside it. The start is where the teleport lands,
         // which a boss node puts 41 to 69 m from its pin.
@@ -227,8 +226,6 @@ public sealed partial class FarmEngine : IDisposable
             if (_combo || _bar != null) _unsafeUntil = now + 2500;
         }
         if (scene.InCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
-        if (_mode == Mode.Travel && scene.Flying && _landingScan == null)
-            _game.Hud.Observe(frame, scene, run, token, _keys.Forward && !_keys.Climb);
         var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null);
         if (watch)
         {

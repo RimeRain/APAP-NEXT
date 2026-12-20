@@ -1,4 +1,5 @@
-import { useRelief } from './TerrainMap'
+import { useRouteRelief } from './TerrainMap'
+import { verticalHeight } from './relief'
 import { useSnapshot } from '../bridge'
 import { flightTime } from './flightTime'
 import { useEffect, useRef, useState } from 'react'
@@ -15,7 +16,6 @@ import { useWorkspace } from '../workspace'
 import { campLimits, validWaypoint, waypointLimits, type Editor, type Shape, type Tool } from './useEditor'
 import type { Preview } from './usePlan'
 import { flightDefaults, flightDraft, insideAtlas, routesFor, validDefaults, validVertical } from '../routes'
-import { FlightProfile } from './FlightProfile'
 
 const tools: [Tool, Icon][] = [
   ['pan', MousePointer2], ['point', MapPin], ['insert', CornerDownRight], ['teleport', Signpost],
@@ -167,7 +167,7 @@ function FlightFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
 
 function AddPoints({ ed }: { ed: Editor }) {
   const { home } = useWorkspace()
-  const relief = useRelief()
+  const relief = useRouteRelief(ed.route)
   const [x, setX] = useState('')
   const [y, setY] = useState('')
   const route = ed.route!
@@ -180,7 +180,10 @@ function AddPoints({ ed }: { ed: Editor }) {
   return <fieldset disabled={!!ed.sketch} className="stack add-points">
     {route.spatialVersion && <>
       <Field label={t('editor.nextPoint')}>
-        <select value={ed.nextKind} onChange={e => { ed.setPointKind(e.target.value === 'pass' ? 'pass' : 'stop'); ed.switchTool('point') }}>
+        <select value={ed.nextKind} onChange={e => {
+          ed.setPointKind(e.target.value === 'pass' ? 'pass' : 'stop')
+          if (ed.tool !== 'insert') ed.switchTool('point')
+        }}>
           <option value="pass">{t('kind.pass')}</option>
           <option value="stop">{t(route.purpose === 'farm_shiny' ? 'editor.combat' : 'editor.pausePoint')}</option>
         </select>
@@ -211,16 +214,24 @@ function AddPoints({ ed }: { ed: Editor }) {
 }
 
 function VerticalFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
-  const ground = useRelief()?.elevation(wp)
+  const ground = useRouteRelief(ed.route)?.elevation(wp)
+  const [manual, setManual] = useState('')
   const target = wp.vertical
   const relative = target?.aboveGround != null
   const tolerance = target?.tolerance ?? 3
-  const z = target?.z ?? (ground != null && target?.aboveGround != null ? ground + target.aboveGround : undefined)
+  const z = verticalHeight(wp, ground)
   const agl = ground != null && z != null ? z - ground : undefined
+  const converted = relative ? z : agl
+  const minimum = relative ? -2000 : 0
+  const convertible = converted != null && converted >= minimum && converted <= 5000
+  function changeReference(value: number) {
+    setManual('')
+    ed.patch({ vertical: relative ? { z: value, tolerance } : { aboveGround: value, tolerance } })
+  }
   return <div className="point-flight">
     <Field label={t('editor.reference')}>
-      <select value={relative ? 'aboveGround' : 'z'} onChange={e => ed.patch({ vertical: e.target.value === 'z'
-        ? { z: z ?? NaN, tolerance } : { aboveGround: agl ?? NaN, tolerance } })}>
+      <select value={relative ? 'aboveGround' : 'z'} disabled={!convertible}
+        onChange={() => { if (convertible) changeReference(converted) }}>
         <option value="z">{t('editor.absolute')}</option>
         <option value="aboveGround">{t('editor.relative')}</option>
       </select>
@@ -234,12 +245,19 @@ function VerticalFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         ? { aboveGround: target?.aboveGround ?? NaN, tolerance: v } : { z: target?.z ?? NaN, tolerance: v } }, 'tolerance')}/>
     </Field>
     <small>{t('editor.heights', { z: z != null && Number.isFinite(z) ? z.toFixed(1) : '—', agl: agl != null && Number.isFinite(agl) ? agl.toFixed(1) : '—' })}</small>
-    {ground == null && <small>{t('editor.unknownHeight')}</small>}
+    {!convertible && <details className="manual-height">
+      <summary>{t('editor.manualHeight')}</summary>
+      <Field label={t(relative ? 'editor.absolute' : 'editor.relative')}>
+        <input type="number" step="any" min={minimum} max={5000} value={manual} onChange={e => setManual(e.target.value)}/>
+      </Field>
+      <button type="button" className="button compact" disabled={!manual || !(Number(manual) >= minimum && Number(manual) <= 5000)}
+        onClick={() => changeReference(Number(manual))}>{t('common.apply')}</button>
+    </details>}
   </div>
 }
 
 function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
-  const relief = useRelief()
+  const relief = useRouteRelief(ed.route)
   const { patch } = ed
   const xyz = ed.route?.spatialVersion === 1
   const shiny = ed.route?.purpose === 'farm_shiny'
@@ -303,7 +321,7 @@ function PointFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
   </fieldset>
 }
 function WaypointList({ ed, revealTick }: { ed: Editor; revealTick: number }) {
-  const relief = useRelief()
+  const relief = useRouteRelief(ed.route)
   const route = ed.route!
   const [expandedIndex, setExpandedIndex] = useState<number | null>(() => ed.index >= 0 ? ed.index : null)
   const itemRefs = useRef<(HTMLLIElement | null)[]>([])
@@ -425,7 +443,7 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
       </div>
     </div>
     {route && home ? <>
-      <div className="panel-scroll">
+      <div className="editor-setup">
         <fieldset disabled={busy}>
           <section className="panel-section stack">
             <div className="editor-name">
@@ -449,7 +467,6 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
             </Field>}
             {route.spatialVersion && <small>{t('editor.xyzPreview')} {t(route.purpose === 'farm_shiny' ? 'editor.shinyGuide' : 'editor.patrolGuide')}</small>}
             <AddPoints key={route.id + route.mapId} ed={ed}/>
-            {route.spatialVersion && route.points.length > 1 && <FlightProfile ed={ed}/>}
             <div className="caption editor-summary">
               <small>{t('editor.pointCount', { n: route.points.length })} · {t('map.version', { version: route.mapVersion })}</small>
               <PlanInfo preview={preview}/>
@@ -463,6 +480,10 @@ export function EditorPanel({ ed, preview }: { ed: Editor; preview: Preview }) {
                 onClick={() => ed.commit({ ...route, mapVersion: home.atlas.version })}>{t('map.restore')}</button>
             </div>}
           </section>
+        </fieldset>
+      </div>
+      <div className="panel-scroll">
+        <fieldset disabled={busy}>
           <section className="panel-section stack">
             {!route.spatialVersion && <Segments items={tabs} value={ed.section} label={t('editor.section')}
               onChange={next => { if (!ed.sketch) ed.setSection(next) }} />}

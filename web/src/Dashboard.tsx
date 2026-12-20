@@ -10,6 +10,7 @@ import { useWorkspace } from './workspace'
 import { displayPoint } from './kibo'
 import { routesFor } from './routes'
 import { DiscoveryIcon, markerType } from './map/DiscoveryIcon'
+import Readiness from './Readiness'
 import './dashboard.css'
 
 function Metric({ glyph: Glyph, title, value, info, click, tone }: {
@@ -68,6 +69,7 @@ export default function Dashboard() {
           </button>
           <button className="link" onClick={() => configure('device')}><Settings2 size={15}/>{t('home.configure')}</button>
         </div>
+        <Readiness />
       </section>
 
       <div className="overview-stats">

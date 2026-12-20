@@ -235,6 +235,13 @@ public sealed class GroundTravel
             if (_position.InMap) _wasControlling = false;
             if (_position.InMap || (_position.Failures >= 2 && !_rotation.FlightGrace(run.NowMs)))
             {
+                // Invalidate before any blind nudge, even if XY returns within one second.
+                // Keep the planned Z and outstanding timed budget until a new launch/teleport.
+                if (_height is { Calibrated: true })
+                {
+                    ResetHeight();
+                    LogHeight(run, "positionLost");
+                }
                 if (_reviewing) _game.Scanner?.Reset();
                 _reviewing = false;
                 // Only interrupt vertical hold when keys are actually released on map entry or sustained signal loss;

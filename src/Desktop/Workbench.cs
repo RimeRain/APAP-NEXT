@@ -504,7 +504,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
                     var route = stored.Checked(atlas.Atlas);
-                    if (route.PreviewReason(settings.EnableSpatialFlight, () => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
+                    if (route.PreviewReason(() => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
                         throw new DataError(reason);
                     // The single gate that binds a task to a line: each task runs lines of its own purpose only.
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");

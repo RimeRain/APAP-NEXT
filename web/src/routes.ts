@@ -8,13 +8,10 @@ export type Purpose = Summary['purpose']
 export function routesFor(routes: Summary[] | undefined, purpose: Purpose | 'farm', mapId?: string) {
   const expected = purpose === 'farm' ? 'patrol' : purpose
   return (routes ?? []).filter(row => (row.purpose ?? 'patrol') === expected && (!mapId || row.mapId === mapId)
-    && (purpose !== 'farm' || !row.spatialVersion))
+    && (purpose !== 'farm' || !row.flight && !row.spatialVersion))
 }
 
 export const flightDefaults = { aboveGround: 30, radius: 5, tolerance: 4 }
-export function fixedRadius(route: Route | undefined, index: number) {
-  return route?.purpose === 'farm_shiny' && !route.spatialVersion && index > 0 ? 6.5 : undefined
-}
 export function validDefaults(d: Route['defaults']) {
   return !d || (d.aboveGround >= 0 && d.aboveGround <= 5000 && d.radius >= .5 && d.radius <= 60 &&
     Number.isFinite(d.tolerance) && d.tolerance > 0)
@@ -28,14 +25,13 @@ export function insideAtlas(p: Point, atlas: Atlas) {
 }
 export function newWaypoint(route: Route, point: Point, index: number, layer: number,
   kind: 'stop' | 'pass' = route.purpose === 'farm_shiny' ? 'stop' : 'pass'): Waypoint {
-  const origin = route.flight && index === 0
-  if (route.spatialVersion && !origin) {
+  if (route.spatialVersion && index > 0) {
     const { aboveGround, radius, tolerance } = route.defaults ?? flightDefaults
     return { x: point.x, y: point.y, kind, radius, layer, travel: 'air', interaction: '',
       vertical: { aboveGround, tolerance } }
   }
-  return { x: point.x, y: point.y, kind: origin ? 'takeoff' : 'stop',
-    radius: 3, layer, travel: route.flight && !origin ? 'air' : 'ground', interaction: '' }
+  return { x: point.x, y: point.y, kind: route.spatialVersion ? 'takeoff' : 'stop',
+    radius: 3, layer, travel: 'ground', interaction: '' }
 }
 
 export function flightDraft(route: Route, purpose: RoutePurpose): Route {

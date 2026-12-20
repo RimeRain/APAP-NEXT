@@ -47,16 +47,7 @@ internal sealed class FarmLine : IActivity
             _held = true;
             return;
         }
-        var points = new FarmWaypoint[route.Points.Length];
-        for (int i = 0; i < points.Length; i++)
-        {
-            var point = route.Points[i];
-            // The start is not flown to. A stop is a combat point, a pass is flown over. Recorded heights
-            // tell the engine how long to climb before setting off and when to lose height before a landing.
-            points[i] = new(point.Position, route.CombatStop(point), HeightM: point.Altitude,
-                ToleranceM: route.ArrivalRadius(i), Spatial: route.SpatialVersion == 1 ? point : null);
-        }
-        var engine = _engine = new FarmEngine(game, game.Settings, points, route.Points[0].Teleport, route.Points[0])
+        var engine = _engine = new FarmEngine(game, route)
         { GoalOffset = goalOffset };
         engine.SpecialFound += (frame, hit, at) =>
         {

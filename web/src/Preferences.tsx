@@ -237,26 +237,22 @@ function PatrolOptions({ settings, update }: SectionProps) {
   const issue = partyIssue(settings)
   return <section className="panel panel-section stack">
     <Caption>{t('settings.patrol')}</Caption>
-    <Switch label={t('settings.enableSpatialFlight')} checked={!!settings.enableSpatialFlight}
-      onChange={enableSpatialFlight => update({ enableSpatialFlight })} />
     <small>{t('settings.spatialFlightHelp')}</small>
-    {settings.enableSpatialFlight && <Segments label={t('settings.flightMode')}
+    <Segments label={t('settings.flightMode')}
       items={[{ key: 'fast', title: t('settings.fastFlight') }, { key: 'precise', title: t('settings.preciseFlight') }]}
-      value={settings.preciseFlight ? 'precise' : 'fast'} onChange={mode => update({ preciseFlight: mode === 'precise' })} />}
-    <Switch label={t('settings.observeAltitude')} checked={settings.observeAltitude ?? false}
-      onChange={observeAltitude => update({ observeAltitude })} />
-    {settings.observeAltitude && <div className="two">
-    <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
-      <input type="number" step="any" {...riseLimits} value={settings.takeoffRise ?? ''}
-        aria-invalid={settings.takeoffRise != null && !validNumber(settings.takeoffRise, riseLimits)}
-        onChange={({ target }) => update({ takeoffRise: target.value === '' ? null : target.valueAsNumber })} />
-    </Field>
-    <Field label={t('settings.airTeleportRise')} help={t('settings.airTeleportRiseHelp')}>
-      <input type="number" step="any" {...riseLimits} value={settings.airTeleportRise ?? ''}
-        aria-invalid={settings.airTeleportRise != null && !validNumber(settings.airTeleportRise, riseLimits)}
-        onChange={({ target }) => update({ airTeleportRise: target.value === '' ? null : target.valueAsNumber })} />
-    </Field>
-    </div>}
+      value={settings.preciseFlight ? 'precise' : 'fast'} onChange={mode => update({ preciseFlight: mode === 'precise' })} />
+    <div className="two">
+      <Field label={t('settings.takeoffRise')} help={t('settings.takeoffRiseHelp')}>
+        <input type="number" step="any" {...riseLimits} value={settings.takeoffRise ?? ''}
+          aria-invalid={settings.takeoffRise != null && !validNumber(settings.takeoffRise, riseLimits)}
+          onChange={({ target }) => update({ takeoffRise: target.value === '' ? null : target.valueAsNumber })} />
+      </Field>
+      <Field label={t('settings.airTeleportRise')} help={t('settings.airTeleportRiseHelp')}>
+        <input type="number" step="any" {...riseLimits} value={settings.airTeleportRise ?? ''}
+          aria-invalid={settings.airTeleportRise != null && !validNumber(settings.airTeleportRise, riseLimits)}
+          onChange={({ target }) => update({ airTeleportRise: target.value === '' ? null : target.valueAsNumber })} />
+      </Field>
+    </div>
     <div className="two">
       <Field label={t('settings.routeRetries')} help={t('settings.retriesHelp')}>
         <Numeric value={settings.routeRetries} {...limits.routeRetries} onChange={routeRetries => update({ routeRetries })} />
@@ -400,7 +396,7 @@ export default function Preferences() {
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key]))
-    || (draft.observeAltitude && [draft.takeoffRise, draft.airTeleportRise].some(v => v != null && !validNumber(v, riseLimits))))
+    || [draft.takeoffRise, draft.airTeleportRise].some(v => v != null && !validNumber(v, riseLimits)))
   const Section = { device: Device, keys: Keys, map: Calibration, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">

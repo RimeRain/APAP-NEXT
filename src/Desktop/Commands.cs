@@ -180,7 +180,7 @@ internal sealed partial class Workbench
                 case "init":
                     return new
                     {
-                        Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(_settings.EnableSpatialFlight),
+                        Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
                         Version = VersionText, DataRoot = _root,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
@@ -195,10 +195,10 @@ internal sealed partial class Workbench
                     return SaveSettings(next);
                 case "selectMap":
                     _library.SelectMap(Id());
-                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(_settings.EnableSpatialFlight) };
+                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes() };
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
-                case "routes": return _library.Routes(_settings.EnableSpatialFlight);
+                case "routes": return _library.Routes();
                 case "route": return _library.Get(Id(), editing: true);
                 case "saveRoute":
                     var route = Body<Route>(body.GetProperty("route"));

@@ -217,8 +217,8 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
           </button>)}
       </div>
       {!active && <PatrolReport/>}
-      {active ? <LiveProgress observe={!!home?.settings.observeAltitude && runningPatrol &&
-        home.routes.some(r => r.id === liveRoute && r.flight)}/> : <div className="patrol-filter">
+      {active ? <LiveProgress observe={!!home?.settings.preciseFlight && runningPatrol &&
+        home.routes.some(r => r.id === liveRoute && r.spatialVersion === 1)}/> : <div className="patrol-filter">
         <label><Search size={14} /><input value={query} aria-label={t('patrol.search')} placeholder={t('patrol.search')}
           onChange={e => search(e.target.value)} />
           {query && <IconButton icon={X} label={t('common.clear')} onClick={() => search('')}/>}</label>

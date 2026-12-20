@@ -413,7 +413,6 @@ internal static partial class Program
         DiscoveryGroups();
         FlightSpeeds();
         FlightHeights();
-        FarmSpatial();
         BossStart();
         KiboAssociations(new());
         PartyRotation();
@@ -428,9 +427,9 @@ internal static partial class Program
         var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
             { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
         var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
-        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && RoutePurpose.Accepts(sample, "farm") &&
+        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && !RoutePurpose.Accepts(sample, "farm") &&
             !RoutePurpose.Accepts(sample, "farm_shiny"),
-            "a line that states no purpose runs with the patrol and the farm task, and not with the farm batch");
+            "a flight without an explicit purpose belongs to patrol, not ground farming");
         var farmLine = sample with { Purpose = RoutePurpose.FarmShiny };
         Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
             !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),

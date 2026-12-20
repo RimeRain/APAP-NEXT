@@ -15,6 +15,10 @@ internal static partial class Program
             grid.Elevation(new(double.NaN, 0)) == null, "no ground outside grid");
         Check(TerrainGrid.Create(atlas, 2, 2, [0]) == null, "reject truncated relief");
         Check(TerrainGrid.Decode(atlas, 2, 2, "?") == null, "malformed optional relief");
+        var ridge = TerrainGrid.Create(atlas, 3, 2, [0, 0, 200, 0, 0, 0, 0, 0, 200, 0, 0, 0])!;
+        Check(ridge.Peak(new(0, 0), new(50, 0)) == 20 && ridge.Peak(new(30, 0), new(50, 0)) == 16 &&
+            ridge.Peak(new(50, 0), new(50, 0)) == 0 && ridge.Peak(new(-1, 0), new(50, 0)) == null,
+            "a relaunch samples the ridge from the actual landing, not the previous waypoint");
         var sample = new SpatialFix(atlas.Id, 0, new(0, 0), null, null, false, false,
             null, null, null, null, null, -1);
         Check(sample.HeightAboveGround == null && (sample with { Z = 2 }).HeightAboveGround == 3 &&

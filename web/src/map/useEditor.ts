@@ -9,7 +9,6 @@ import { insideAtlas, newWaypoint, validDefaults, validVertical, validDraft } fr
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
   layer: { min: -128, max: 128, step: 1 },
-  altitudeSeconds: { min: -30, max: 30 },
 }
 export const campLimits = {
   bossCampKills: {min:1, max:20, step:1},
@@ -20,7 +19,6 @@ export function validWaypoint(point: Waypoint) {
   const s = point.station
   return Number.isFinite(point.x) && Number.isFinite(point.y)
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
-    && validNumber(point.altitudeSeconds ?? 0, waypointLimits.altitudeSeconds)
     && validNumber(point.dwellSeconds ?? 0, { min: 0, max: 600 })
     && (!s || (validNumber(s.bossCampKills ?? 5, campLimits.bossCampKills)
       && validNumber(s.bossDailyLimit ?? 5, campLimits.bossDailyLimit)
@@ -101,6 +99,10 @@ export function useEditor(editing: boolean) {
     const target = home.routes.find(row => row.id === id)
     if (target && target.mapId !== home.atlas.id) return selectMap(target.mapId, id)
     const next = await request('route', { id })
+    if (next.flight && !next.spatialVersion) {
+      if (!draft) reset(blank(home.atlas))
+      throw new Error(target?.previewReason ?? 'route.previewOnly')
+    }
     if (next.mapId !== home.atlas.id) throw new Error('atlas.invalid')
     reset(next)
   }
@@ -190,13 +192,13 @@ export function useEditor(editing: boolean) {
       atIndex, group ? atIndex + ':' + group : undefined)
   }
   function removePoint() {
-    if (!route || !current || (route.flight && !index && route.points.length > 1)) return
+    if (!route || !current || (route.spatialVersion && !index && route.points.length > 1)) return
     const points = route.points.filter((_, i) => i !== index)
     commit({ ...route, points }, Math.min(index, points.length - 1))
     setTool(points.length ? 'pan' : 'point')
   }
   function shift(to: number) {
-    if (!route?.points[to] || !current || (route.flight && (!to || !index))) return
+    if (!route?.points[to] || !current || (route.spatialVersion && (!to || !index))) return
     const points = route.points.slice()
     points.splice(index, 1)
     points.splice(to, 0, current)
@@ -204,7 +206,7 @@ export function useEditor(editing: boolean) {
   }
   function insertAt(p: Point, target: number, kind: 'pass' | 'stop' = 'pass', focus = false) {
     if (!route || !home || busy || sketch || target < 0 || target > route.points.length ||
-        (route.flight && target === 0 && route.points.length > 0)) return
+        (route.spatialVersion && target === 0 && route.points.length > 0)) return
     if (!insideAtlas(p, home.atlas)) return notify(t('map.outside'))
     if (!validDefaults(route.defaults)) return notify(t('route.verticalTarget'))
     if (route.points.length >= 4096) return notify(t('route.pointCount'))

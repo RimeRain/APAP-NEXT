@@ -10,8 +10,8 @@ public sealed record Settings(
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
-    bool ObserveAltitude = false, double? TakeoffRise = FlightHeight.GroundRise,
-    double? AirTeleportRise = FlightHeight.AirArrival, bool EnableSpatialFlight = false,
+    double? TakeoffRise = FlightHeight.GroundRise,
+    double? AirTeleportRise = FlightHeight.AirArrival,
     bool PreciseFlight = false)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),

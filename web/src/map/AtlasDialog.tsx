@@ -8,7 +8,7 @@ import { useWorkspace } from '../workspace'
 const ratioLimits = { min: 0.001, max: 100 }
 
 export default function AtlasDialog() {
-  const { home, mapDialog, showMapDialog, setAtlas } = useWorkspace()
+  const { home, mapDialog, showMapDialog, setAtlas, refreshRoutes } = useWorkspace()
   const [version, setVersion] = useState(home?.atlas.version || '')
   const [meters, setMeters] = useState(home?.atlas.metersPerPixel ?? 0)
   const { busy, run } = useAction()
@@ -22,6 +22,7 @@ export default function AtlasDialog() {
       })
       if (!atlas) return
       setAtlas(atlas)
+      await refreshRoutes()
       close()
       notify(t('atlas.done'))
     })

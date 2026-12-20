@@ -111,8 +111,6 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
-  observeAltitude?: boolean
-  enableSpatialFlight?: boolean
   preciseFlight?: boolean
   takeoffRise?: number | null
   airTeleportRise?: number | null

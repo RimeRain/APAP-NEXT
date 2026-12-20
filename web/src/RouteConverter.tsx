@@ -154,7 +154,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
               </div>
               {(error || failure) && <small className="warn-ink">{failure ?? t(error!)}</small>}
               {landing && <small className="warn-ink">{t('convert.landing')}</small>}
-              {manual && (!landing || route.flight) && <small className="warn-ink">{t('convert.startHere')}</small>}
+              {manual && (!landing || route.flight) && <small className="warn-ink">{t(route.flight ? 'route.flightOrigin' : 'convert.startHere')}</small>}
               {line.notes.some(k => k !== 'convert.landing') && <details>
                 <summary>{t('convert.notes')}</summary>
                 {line.notes.filter(k => k !== 'convert.landing').map(k => <small key={k}>{t(k)}</small>)}

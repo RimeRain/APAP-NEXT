@@ -34,9 +34,9 @@ public sealed partial class FarmEngine
     {
         if (_script.Tick(now, run)) return FarmStep.Running;
         // Let the teleport HUD settle before distinguishing an air arrival from a ground launch.
-        if (_xyz && _mountPhase is (MountPhase.Check or MountPhase.AfterEscape or MountPhase.Confirm) &&
+        if (_mountPhase is (MountPhase.Check or MountPhase.AfterEscape or MountPhase.Confirm) &&
             !FreshFix(run.NowMs, _mountStartedAt + (CheckingArrival && !_flying ? (run.Live.Mounted ? 1800 : 450) : 0)))
-            return now - _mountStartedAt > _points[_index].TimeoutS * 1000
+            return now - _mountStartedAt > _settings.WaypointTimeoutS * 1000
                 ? Failed(run, "nav.locationFailed") : FarmStep.Running;
         switch (_mountPhase)
         {
@@ -87,7 +87,7 @@ public sealed partial class FarmEngine
 
     private FarmStep Launch(RunContext run, long now)
     {
-        if (_xyz && !RecordGround(run)) return Failed(run, "nav.heightUnavailable");
+        if (!RecordGround(run)) return Failed(run, "nav.heightUnavailable");
         TripleJump(run, now);
         return FarmStep.Running;
     }
@@ -153,70 +153,13 @@ public sealed partial class FarmEngine
 
     private FarmStep Mounted(RunContext run, long now)
     {
-        if (_xyz && !_flying) return MountFailed(run, "farmShiny.mountFailed");
+        if (!_flying) return MountFailed(run, "farmShiny.mountFailed");
         bool recovery = _mountNext == Next.RecoveryClimb;
         (_airborne, _notFlyingStreak, _slotTwo) = (true, 0, false);
         _flightDashAt = _scanSwitchAt = now;
         _stuck.Reset();
         ResetSteering();
-        if (_xyz) return BeginFlight(run, now, recovery);
-        // The height now is assumed to be that of the last point dealt with. The stretch ahead ends at
-        // its next combat point: the rise to its highest point decides how long to climb before setting off.
-        var (peak, along, _) = FarmPath.FlightProfile(_points, _index, _lastHere);
-        double? target = peak ?? _points[_index].HeightM;
-        double reach = along > 1 ? along : _lastHere is { } from ? from.DistanceTo(_points[_index].Position) : 0;
-        _launchHeight = _lastHeight;
-        double?[] known = [target, _launchHeight];
-        _plannedPeak = known.Any(height => height.HasValue) ? known.Max() : null;
-        var climb = FarmPath.PlanClimb(_settings, _launchHeight, target, recovery ? RecoveryLadder.MountHopS : null, reach);
-        _cruiseClimbMs = (int)Math.Round(climb.CruiseS * 1000);
-        _climbInFlight = false;
-        return StartClimb(run, now, climb);
-    }
-
-    /// <summary>Holds the climb key for the planned time. A long climb taps sprint 130 ms in, and again 6.1 s later.</summary>
-    private FarmStep StartClimb(RunContext run, long now, ClimbPlan climb)
-    {
-        int hold = (int)Math.Round(climb.HoldS * 1000);
-        (_mode, _climbStartedAt, _climbUntil) = (Mode.Climb, now, now + hold);
-        _climbDashes.Clear();
-        if (climb.Dash && hold >= 650)
-        {
-            _climbDashes.Enqueue(now + 130);
-            if (hold - 205 >= 6200) _climbDashes.Enqueue(now + 6305);
-        }
-        _keys.SetClimb(run, true);
-        run.Status("farmShiny.climb");
-        return FarmStep.Running;
-    }
-
-    private FarmStep Climb(RunContext run, long now)
-    {
-        _keys.Refresh(run);
-        while (_climbDashes.Count > 0 && now >= _climbDashes.Peek())
-        {
-            _climbDashes.Dequeue();
-            run.Send(Tap("sprint", 75));
-        }
-        if (now < _climbUntil) return FarmStep.Running;
-        _keys.SetClimb(run, false);
-        if (_mountNext == Next.RecoveryClimb)
-        {
-            _recoveryPartyAfter = now + 400;
-            _mode = Mode.Recover;
-        }
-        else if (_climbInFlight)
-        {
-            // A climb on the way does not count against the point's time limit.
-            (_mode, _climbInFlight, _lastTickAt) = (Mode.Travel, false, now);
-            _pointStartedAt += now - _climbStartedAt;
-        }
-        else
-        {
-            _mode = Mode.Travel;
-            ResetPoint(now);
-        }
-        return FarmStep.Running;
+        return BeginFlight(run, now, recovery);
     }
 
     private FarmStep MountFailed(RunContext run, string key)
@@ -225,17 +168,7 @@ public sealed partial class FarmEngine
         _keys.Forget();
         run.Log.Add(key);
         if (_picture is { } picture) MountFailure?.Invoke(picture);
-        if (_xyz) return Failed(run, key);
-        if (_mountNext == Next.RecoveryClimb)
-        {
-            _mode = Mode.Recover;
-            return FarmStep.Running;
-        }
-        // Try again two seconds later. The attempt does not count against the point's time limit.
-        _mountRetryAt = run.NowMs + 2000;
-        _pointStartedAt += run.NowMs - _mountStartedAt;
-        _mode = Mode.Travel;
-        return FarmStep.Running;
+        return Failed(run, key);
     }
 
     // ---- Landing ----
@@ -249,7 +182,7 @@ public sealed partial class FarmEngine
 
     private void StartLand(RunContext run, long now, Next next, int zone)
     {
-        if (_xyz) EndFlight(run, now);
+        EndFlight(run, now);
         (_mode, _landNext, _landZone) = (Mode.Land, next, zone);
         ResetLandingCheck();
         _keys.Stop(run);
@@ -264,7 +197,7 @@ public sealed partial class FarmEngine
             run.Status("farmShiny.landingScan");
             return;
         }
-        FirstSlot(now, 100);
+        FirstSlot(now);
         // Everything else that is still down goes up before the mount is released.
         _script.Add(new(InputKind.ReleaseAll), 50);
     }
@@ -308,7 +241,7 @@ public sealed partial class FarmEngine
         if (FreshFix(now, 0)) scan.ObserveStop(_here, _lastFixAt);
         if (scan.Settled)
         {
-            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_points[_index].Position):F2}");
+            run.Log.Add("farmShiny.landingScan", $"settled distance={_here.DistanceTo(_route.Points[_index].Position):F2}");
             return null;
         }
         if (!scan.TimedOut(now)) return FarmStep.Running;
@@ -339,7 +272,7 @@ public sealed partial class FarmEngine
             else if (now - _scanSwitchAt < 1500 || ++_notFlyingStreak < 4) return FarmStep.Running;
             _landingScan = null;
             run.Status("farmShiny.landing");
-            if (!_flying && _slotTwo) FirstSlot(now, 100);
+            if (!_flying && _slotTwo) FirstSlot(now);
             _script.Add(new(InputKind.ReleaseAll), 50);
         }
         if (_script.Tick(now, run)) return FarmStep.Running;
@@ -353,9 +286,9 @@ public sealed partial class FarmEngine
             if (_landNext == Next.FightHere)
             {
                 _landed = true;
-                StartFight(run, now, _points[_index].Position, null, false, _settle.Since);
+                StartFight(run, now, _route.Points[_index].Position, null, false, _settle.Since);
             }
-            else StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here, null, true, _settle.Since);
+            else StartFight(run, now, _landZone >= 0 ? _route.Points[_landZone].Position : _here, null, true, _settle.Since);
             return FarmStep.Running;
         }
         if (now - _landingCheckAt >= 6000)
@@ -376,12 +309,12 @@ public sealed partial class FarmEngine
     }
 
     /// <summary>Returns to the first party slot before landing, waiting out the limit between slot switches.</summary>
-    private void FirstSlot(long now, int settleMs)
+    private void FirstSlot(long now)
     {
         int limit = _slotTwo ? (int)Math.Max(0, 1200 - (now - _scanSwitchAt)) : 0;
         if (_recoveryPartyAfter > now) limit = Math.Max(limit, (int)(_recoveryPartyAfter - now));
         if (limit > 0) _script.Wait(limit);
-        _script.Add(Slot(0), settleMs);
+        _script.Add(Slot(0), 100);
         _slotTwo = false;
         _scanSwitchAt = now + limit;
     }
@@ -396,7 +329,6 @@ public sealed partial class FarmEngine
             InterruptHeight(now);
             run.Release();
             _keys.Forget();
-            _cruiseClimbMs = 0;
             _flightDashAt = now;
             int attempt = _stuck.ConsecutiveRecoveries;
             run.Status(!holdingForward ? "farmShiny.stuckTurn" : attempt <= 2 ? "farmShiny.stuckFlight" : "farmShiny.stuckFlightSide");

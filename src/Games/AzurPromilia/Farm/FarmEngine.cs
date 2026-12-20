@@ -16,7 +16,7 @@ internal enum Next { Line, FightOnTheWay, FightHere, RecoveryClimb }
 /// </summary>
 public sealed partial class FarmEngine : IDisposable
 {
-    private enum Mode { Origin, Travel, Mount, Land, Recover, Fight, Climb }
+    private enum Mode { Origin, Travel, Mount, Land, Recover, Fight }
     private enum MountPhase { Check, Verify, Settled, AfterEscape, Confirm, LongHold, LongProbe }
 
     private readonly GameSession _game;
@@ -39,7 +39,7 @@ public sealed partial class FarmEngine : IDisposable
     private long _turnLastAt;
     private readonly AngleSmoother _smoother = new();
     private readonly StuckDetector _stuck = new();
-    private readonly FarmWaypoint[] _points;
+    private readonly Route _route;
     private readonly HashSet<int> _cleared = [];
 
     private bool _hasVelocity;
@@ -82,16 +82,8 @@ public sealed partial class FarmEngine : IDisposable
     private bool _airborne, _landed;
     private int _notFlyingStreak, _aggroStreak, _earlyStreak, _lostStreak;
     private long _lostSince;
-    private long _lostGraceMs, _mountRetryAt, _combatCooldownUntil, _flightDashAt, _scanSwitchAt;
+    private long _lostGraceMs, _combatCooldownUntil, _flightDashAt, _scanSwitchAt;
     private bool _slotTwo;
-    private int _cruiseClimbMs;
-    // Height is never measured. It is taken from the last point dealt with and compared with the
-    // heights recorded ahead, which decides how long to climb before setting off.
-    private double? _lastHeight, _launchHeight, _plannedPeak;
-    private bool _descended;
-    private readonly Queue<long> _climbDashes = new();
-    private long _climbUntil, _climbStartedAt;
-    private bool _climbInFlight;
 
     private WorldPoint? _previous;
     private double? _trusted;
@@ -120,31 +112,28 @@ public sealed partial class FarmEngine : IDisposable
     private bool _remount;
     private long _recoveryStartedAt;
 
-    /// <param name="start">Where the teleport in front of the line lands. The engine waits there for a measured position.</param>
-    /// <param name="departure">The route's first point. Its teleport entrance and name are used to get there.</param>
     /// <exception cref="DataError">A line needs its start and at least one point to fly to.</exception>
-    public FarmEngine(GameSession game, Settings bindings, IReadOnlyList<FarmWaypoint> points, WorldPoint? start,
-        Waypoint? departure = null)
+    public FarmEngine(GameSession game, Route route)
     {
-        if (points.Count < 2) throw new DataError("farmShiny.lineTooShort");
+        if (route.Points.Length < 2) throw new DataError("farmShiny.lineTooShort");
         _game = game;
         _vision = new FarmVision(game.Settings.GameLocale);
-        _bindings = bindings;
-        _party = bindings.PartyKeys.Split(',');
+        _bindings = game.Settings;
+        _party = _bindings.PartyKeys.Split(',');
         _settings = new FarmSettings();
-        _keys = new FarmKeys(bindings.Bindings);
+        _keys = new FarmKeys(_bindings.Bindings);
         _steering = new FarmSteering(_settings);
         // The estimate is the one the host keeps for this game and input channel. Every line, and the patrol
         // before it, learn into the same one, and the next launch starts from it.
         _calibration = game.Calibration;
-        _points = [.. points];
-        if (_points[0].Spatial != null) ConfigureFlight();
-        _lastHeight = _points[1].HeightM;
+        _route = route;
+        ConfigureFlight();
         _position = new Positioning(game);
         // Every line opens with its teleport, wherever the player stands: the teleport is what puts the line at
         // its start, and the previous line often ends right beside it. The start is where the teleport lands,
         // which a boss node puts 41 to 69 m from its pin.
-        _position.Reset(start, departure: departure, requireTeleport: true, landingToleranceM: _points[0].ToleranceM);
+        var departure = route.Points[0];
+        _position.Reset(departure.Teleport, departure: departure, requireTeleport: true, landingToleranceM: departure.Radius);
     }
 
     /// <summary>Points already dealt with. The first point is the start, so the count begins with the first flight.</summary>
@@ -153,7 +142,7 @@ public sealed partial class FarmEngine : IDisposable
     public bool Departed => _mode != Mode.Origin;
     // Where this line's goals start counting when it is one of several run one after another.
     public int GoalOffset { get; init; }
-    public int Count => Math.Max(0, _points.Length - 1);
+    public int Count => Math.Max(0, _route.Points.Length - 1);
     public int SpotsCleared { get; private set; }
     public int SpotsSkipped { get; private set; }
 
@@ -231,8 +220,8 @@ public sealed partial class FarmEngine : IDisposable
         }
         _inCombat = scene.InCombat;
         if (_inCombat || _mode == Mode.Fight) _unsafeUntil = now + 2500;
-        if (_xyz && _game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
-        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: _xyz);
+        if (_game.IsCurrent(frame)) ObserveSpeed(frame, scene, run, token);
+        var state = _position.Observe(frame, scene, run, token, tolerateMissing: _mode == Mode.Fight || _landingScan != null, panelHandled: true);
         if (watch)
         {
             var scan = state == LocationState.Measured && _game.Scanner is { } scanner
@@ -271,7 +260,7 @@ public sealed partial class FarmEngine : IDisposable
             ? FarmPath.Lead(_here, _velocity.X, _velocity.Y, run.NowMs - frame.CapturedMs, 30)
             : _here;
         run.Update(run.Live with { GoalIndex = GoalOffset + Math.Min(Index, Count),
-            Target = _index < _points.Length ? _points[_index].Position : null });
+            Target = _index < _route.Points.Length ? _route.Points[_index].Position : null });
         if (InterceptCombat(run, scene, now)) return FarmStep.Running;
         return _mode switch
         {
@@ -280,7 +269,6 @@ public sealed partial class FarmEngine : IDisposable
             Mode.Mount => Mount(run, now),
             Mode.Land => Land(run, now, scene, frame.CapturedMs),
             Mode.Recover => Recover(run, now),
-            Mode.Climb => Climb(run, now),
             _ => Fight(run, now),
         };
     }
@@ -337,7 +325,8 @@ public sealed partial class FarmEngine : IDisposable
     private FarmStep Origin(RunContext run, Scene scene, long now)
     {
         if (!_located || scene.Page != "ap.world" || _position.InMap || _position.InTransit(now)) return FarmStep.Running;
-        if (_here.DistanceTo(_points[0].Position) > _points[0].ToleranceM) return Failed(run, "nav.originFar");
+        var origin = _route.Points[0];
+        if (_here.DistanceTo(origin.Position) > origin.Radius) return Failed(run, "nav.originFar");
         if (_probe > 0) return Probe(run);
         // The sensitivity is a guess until it is measured, and a guess that is too small turns too little to be
         // measured on the way: the first stretch of the line is flown in a curve. It is measured here, on the
@@ -352,7 +341,7 @@ public sealed partial class FarmEngine : IDisposable
             return FarmStep.Running;
         }
         // The line opens on the first party slot.
-        _departure = _xyz;
+        _departure = true;
         ResetPoint(now);
         _script.Add(Slot(0), 150);
         StartMount(run, now, Next.Line);
@@ -386,53 +375,29 @@ public sealed partial class FarmEngine : IDisposable
         _lostStreak = 0;
         _lostTickAt = now;
         if (_script.Tick(now, run)) return FarmStep.Running;
-        // Fighting blocks a takeoff; the line then continues on foot until the fight is over.
-        if (!_landed && !_airborne && now >= _mountRetryAt && !_combo && _aggroStreak < 2)
+        // Combat can briefly block takeoff.
+        if (!_landed && !_airborne && !_combo && _aggroStreak < 2)
         {
             StartMount(run, now, Next.Line);
             return FarmStep.Running;
         }
-        var point = _points[_index];
-        var (peak, along, _) = _xyz ? default : FarmPath.FlightProfile(_points, _index, _lastHere);
-        if (_airborne && peak is { } high && _plannedPeak is { } planned && high - planned >= 3)
-        {
-            double rise = high - planned, reach = along > 1 ? along : 60;
-            if (rise >= 18 && rise / Math.Max(18, reach) >= 0.35)
-            {
-                // A steep step of 18 m or more is climbed on the spot before the line goes on.
-                run.Status("farmShiny.climb");
-                var climb = FarmPath.PlanClimb(_settings, planned, high, 0.35, reach);
-                _cruiseClimbMs = Math.Max(_cruiseClimbMs, (int)Math.Round(climb.CruiseS * 1000));
-                _plannedPeak = high;
-                _climbInFlight = true;
-                _keys.Stop(run);
-                return StartClimb(run, now, climb);
-            }
-            // A lower step is climbed while flying on.
-            _cruiseClimbMs = Math.Min(5000, _cruiseClimbMs + (int)Math.Round(
-                Math.Clamp((rise + 4) / Math.Max(2.5, _settings.CruiseClimbMps), 0.5, 4.5) * 1000));
-            _plannedPeak = high;
-        }
-        // Four frames without the flight keys mean the mount is gone: continue on the ground.
+        var point = _route.Points[_index];
         if (_airborne && !_flying && ++_notFlyingStreak >= 4)
         {
             run.Log.Add("farmShiny.mountLost");
-            if (_xyz) return Failed(run, "nav.flightLost");
-            FirstSlot(now, 0);
-            _airborne = false;
-            _cruiseClimbMs = 0;
-            _notFlyingStreak = 0;
+            return Failed(run, "nav.flightLost");
         }
         else if (_flying) _notFlyingStreak = 0;
-        bool uncleared = point.Combat && !_cleared.Contains(_index);
+        bool combat = _route.CombatStop(point);
+        bool uncleared = combat && !_cleared.Contains(_index);
         var target = point.Position;
-        // Steering and arrival act on where the craft is now; progress truth stays measured.
+        // Lead steering, but confirm arrival on the measured position.
         double distance = _steerHere.DistanceTo(target);
 
         // A fight on the way: the combo counter shows one, or a nameplate stands close to a combat point.
         if (now >= _combatCooldownUntil)
         {
-            int zone = FarmPath.NearestCombatZone(_points, _index, _steerHere, _settings.EarlyEngageRadiusM);
+            int zone = FarmPath.NearestCombatZone(_route, _index, _steerHere, _settings.EarlyEngageRadiusM);
             _aggroStreak = _bar is not null ? _aggroStreak + 1 : 0;
             bool aggro = _combo, early = false;
             var engage = _bar;
@@ -456,20 +421,18 @@ public sealed partial class FarmEngine : IDisposable
                 _earlyStreak = _aggroStreak = 0;
                 run.Status(aggro ? "farmShiny.aggro" : "farmShiny.engage");
                 if (_airborne) StartLand(run, now, Next.FightOnTheWay, zone);
-                else StartFight(run, now, zone >= 0 ? _points[zone].Position : _here, engage, true);
+                else StartFight(run, now, zone >= 0 ? _route.Points[zone].Position : _here, engage, true);
                 return FarmStep.Running;
             }
         }
 
-        double arrival = FarmPath.ArrivalRadius(point, _airborne, _landed, _settings);
-        bool transit = !point.Combat && _index + 1 < _points.Length;
+        double arrival = point.Radius;
+        bool transit = !combat && _index + 1 < _route.Points.Length;
         bool combatStop = uncleared && _airborne;
-        var arrivalFix = _xyz || combatStop ? _here : _steerHere;
-        bool reached = transit && !_xyz ? FarmPath.ShouldAdvanceTransit(arrivalFix, point, _points[_index + 1], _airborne)
-            : arrivalFix.DistanceTo(target) <= arrival;
+        bool reached = _here.DistanceTo(target) <= arrival;
         if (combatStop && _flying && !_departure &&
             ApproachStop(run, target, arrival, reached) is { } stopping) return stopping;
-        if (_xyz && AdjustHeight(run, reached) is { } adjusting) return adjusting;
+        if (AdjustHeight(run, reached) is { } adjusting) return adjusting;
         if (reached)
         {
             if (!uncleared)
@@ -477,18 +440,10 @@ public sealed partial class FarmEngine : IDisposable
                 if (transit) run.Status("farmShiny.pass");
                 return Advance(run, now);
             }
-            if (_airborne)
-            {
-                StartLand(run, now, Next.FightHere, _index);
-            }
-            else
-            {
-                run.Status("farmShiny.spot");
-                StartFight(run, now, target, null, false);
-            }
+            StartLand(run, now, Next.FightHere, _index);
             return FarmStep.Running;
         }
-        double timeout = FarmPath.EffectiveTimeout(point.TimeoutS, Math.Max(_pointStartDistance, distance));
+        double timeout = FarmPath.EffectiveTimeout(_settings.WaypointTimeoutS, Math.Max(_pointStartDistance, distance));
         if (now - _pointStartedAt > timeout * 1000)
         {
             if (uncleared) SpotsSkipped++;
@@ -554,14 +509,11 @@ public sealed partial class FarmEngine : IDisposable
             holdingForward = command.Forward;
         }
         _keys.Move(run, holdingForward, !_airborne && !_landed && _settings.AlwaysSprint);
-        bool climbing = _airborne && holdingForward && _cruiseClimbMs > 0;
-        _keys.SetClimb(run, climbing);
-        if (climbing) _cruiseClimbMs = Math.Max(0, _cruiseClimbMs - (int)(dt * 1000));
 
         // Far from the flight target the party slot alternates to trigger the mount radar.
-        if (_airborne && !_keys.Climb && !BlocksParty(_lastFixAt) && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
+        if (_airborne && !BlocksParty(_lastFixAt) && now - _scanSwitchAt >= (long)(_settings.FlightScanSwitchIntervalS * 1000))
         {
-            double toTarget = Math.Max(distance, _steerHere.DistanceTo(_points[FarmPath.ChainEnd(_points, _index)].Position));
+            double toTarget = Math.Max(distance, _steerHere.DistanceTo(_route.Points[FarmPath.ChainEnd(_route, _index)].Position));
             switch (FarmPath.FlightScanSlot(_slotTwo, toTarget, _settings.FlightScanStopDistanceM))
             {
                 case 1:
@@ -577,24 +529,12 @@ public sealed partial class FarmEngine : IDisposable
             }
         }
         // A dash is spent once the turn is settled and the flight has lasted over a second.
-        if (_airborne && holdingForward && !_keys.Climb && Math.Abs(yawError) <= 18 && distance > arrival + 28 &&
+        if (_airborne && holdingForward && Math.Abs(yawError) <= 18 && distance > arrival + 28 &&
             _stuck.ConsecutiveRecoveries == 0 && _keys.ForwardHeldMs(run) >= 1200 &&
             now - _flightDashAt >= (long)(_settings.FlightDashCooldownS * 1000))
         {
             run.Send(Tap("sprint", 65));
             _flightDashAt = now;
-        }
-        // A combat point well below the takeoff height: lose height first, so the landing is short.
-        if (_airborne && uncleared && !_descended && distance <= 26 && distance > arrival + 2 &&
-            _launchHeight is { } from && point.HeightM is { } to && from - to >= 8)
-        {
-            _descended = true;
-            _keys.SetClimb(run, false);
-            _cruiseClimbMs = 0;
-            run.Status("farmShiny.approachDescend");
-            run.Send(Hold("descend", (int)Math.Round(FarmPath.Descent(from - to) * 1000)));
-            _lastTickAt = now;
-            return FarmStep.Running;
         }
         var severity = _stuck.Update(_here, holdingForward, now / 1000.0, distance);
         if (severity != StuckSeverity.None)
@@ -650,10 +590,9 @@ public sealed partial class FarmEngine : IDisposable
     private FarmStep Advance(RunContext run, long now, bool passed = true)
     {
         if (!passed && _verticalAt != 0) return Failed(run, "nav.heightUnavailable");
-        // A point that was dealt with is where the line's height is now assumed to be.
-        if (passed && _points[_index].HeightM is { } height) _lastHeight = height;
+        _launchClearance = null;
         _index++;
-        if (_index >= _points.Length)
+        if (_index >= _route.Points.Length)
         {
             run.Release();
             _keys.Forget();
@@ -671,15 +610,13 @@ public sealed partial class FarmEngine : IDisposable
         _brakedShort = false;
         _adjustments = 0;
         _pointStartedAt = now;
-        _pointStartDistance = _lastHere is { } here ? here.DistanceTo(_points[_index].Position) : 0;
+        _pointStartDistance = _lastHere is { } here ? here.DistanceTo(_route.Points[_index].Position) : 0;
         _stuck.Reset();
-        _landed = _descended = false;
-        if (!_airborne) _cruiseClimbMs = 0;
+        _landed = false;
         ResetSteering();
         _lostGraceMs = 0;
         _lostStreak = 0;
         _lostTickAt = now;
-        _mountRetryAt = 0;
     }
 
     private void ResetSteering()

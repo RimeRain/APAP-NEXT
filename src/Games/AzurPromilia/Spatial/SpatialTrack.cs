@@ -31,6 +31,7 @@ public enum SpatialFields { None = 0, Motion = 1, Terrain = 2, Altitude = 4, Pan
 /// <summary>One writer per map and capture stream. Read never publishes trail points or starts OCR.</summary>
 public sealed class SpatialTrack(Lazy<TerrainGrid?>? terrain)
 {
+    internal double? Peak(WorldPoint a, WorldPoint b) => terrain?.Value?.Peak(a, b);
     public double? Elevation(WorldPoint point) => terrain?.Value?.Elevation(point);
 
     private MotionTrack? _motion;

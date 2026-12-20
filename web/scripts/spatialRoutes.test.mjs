@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changePointKind, fixedRadius, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
 import { compile, patrolResumeHint, patrolSelection, row } from '../src/workflowPlan.ts'
 import { clearSelection } from '../src/map/routeOrder.ts'
 
@@ -9,14 +9,6 @@ test('clear removes stored checks and hides checked and previewed XYZ across map
     { id: 'offline', spatialVersion: 1, previewOnly: true }, { id: 'preview', spatialVersion: 1 }]
   assert.deepEqual(clearSelection(lines, ['old', 'xyz', 'offline'], ['other', 'xyz'], 'preview'),
     { checked: [], hidden: ['other', 'xyz', 'offline', 'preview'] })
-})
-
-test('legacy shiny radius is fixed after takeoff only', () => {
-  const shiny = { purpose: 'farm_shiny' }
-  assert.equal(fixedRadius(shiny, 0), undefined)
-  assert.equal(fixedRadius(shiny, 1), 6.5)
-  assert.equal(fixedRadius({ ...shiny, spatialVersion: 1 }, 1), undefined)
-  assert.equal(fixedRadius({ purpose: 'patrol' }, 1), undefined)
 })
 
 test('XYZ never resumes via explicit, inherited or bound workflow settings', () => {
@@ -42,6 +34,10 @@ test('XYZ patrol selection does not feed the ordinary farm task', () => {
   const legacy = { id: 'old' }
   const xyz = { id: 'xyz', purpose: 'patrol', spatialVersion: 1, previewOnly: false }
   const lines = [legacy, xyz]
+  for (const binding of [{ route: xyz.id }, { farmRoutes: [legacy.id, xyz.id] }]) {
+    const explicit = { id: 'test', name: 'test', rows: [{ ...row('farm'), ...binding }] }
+    assert.throws(() => compile(explicit, [], '', lines), /wf.missingRoutes/)
+  }
   assert.deepEqual(routesFor(lines, 'farm'), [legacy])
   const jobs = routesFor(lines, 'patrol').map(line => ({ plugin: 'patrol', routeId: line.id, rounds: 1 }))
   const plan = { id: 'test', name: 'test', rows: [row('patrol'), row('farm')] }
@@ -73,11 +69,11 @@ test('a draft can only be saved on its own atlas even when coordinates fit both 
   assert.ok(!validDraft(flightDraft(route, 'farm_shiny'), 'b'))
 })
 
-test('legacy flight additions remain stops without XYZ targets, including shiny combat stops', () => {
-  for (const purpose of ['patrol', 'farm_shiny']) {
-    const point = newWaypoint({ flight: true, purpose }, { x: 20, y: 10 }, 1, 0)
+test('ground patrol starts and additions remain ground stops without vertical targets', () => {
+  for (const index of [0, 1]) {
+    const point = newWaypoint({ purpose: 'patrol' }, { x: 20, y: 10 }, index, 0)
     assert.equal(point.kind, 'stop')
-    assert.equal(point.travel, 'air')
+    assert.equal(point.travel, 'ground')
     assert.equal(point.vertical, undefined)
   }
 })

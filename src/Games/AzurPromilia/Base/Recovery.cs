@@ -14,7 +14,7 @@ public static class RecoveryLadder
 {
     public const double JumpTapS = 0.055, JumpGapS = 0.18, GroundBackS = 0.4, StrafeTailS = 0.36;
     public const double FlightLeadS = 0.05, FlightTailS = 0.06, FlightSideS = 0.65, FlightSideClimbS = 1.2;
-    public const double TurnStallS = 0.55, MountHopS = 0.75, MountRetryBackS = 0.45;
+    public const double TurnStallS = 0.55, MountRetryBackS = 0.45;
     public const int FlightSkipAfter = 4;
 
     /// <summary>A ground blockage: a running double jump first, then back off and jump forward to the side.</summary>

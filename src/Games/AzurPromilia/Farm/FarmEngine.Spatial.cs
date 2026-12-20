@@ -5,20 +5,20 @@ namespace Apap.Games.AzurPromilia.Farm;
 
 public sealed partial class FarmEngine
 {
-    private bool _xyz, _departure;
+    private bool _departure;
     private FlightHeight? _height;
     private readonly VerticalMotion _vertical = new();
     private long _groundAt, _verticalAt;
+    private double? _launchClearance;
     private double? _ground, _plannedZ, _departureZ, _goalZ;
     private int _goalIndex = -1;
     private int _adjustments;
 
     private void ConfigureFlight()
     {
-        _xyz = true;
         _game.Spatial.Requested |= SpatialFields.Panel;
-        if (!_bindings.PreciseFlight && !_bindings.ObserveAltitude) return;
-        _height = FlightHeight.Attach(_game.Spatial, _game.Speed, !_bindings.PreciseFlight);
+        if (!_bindings.PreciseFlight) return;
+        _height = FlightHeight.Attach(_game.Spatial, _game.Speed);
     }
 
     private void ObserveSpeed(Frame frame, Scene scene, RunContext run, CancellationToken token)
@@ -34,7 +34,7 @@ public sealed partial class FarmEngine
     private double? GoalZ(int index)
     {
         if (index == _goalIndex) return _goalZ;
-        var point = _points[index].Spatial!;
+        var point = _route.Points[index];
         _goalIndex = index;
         return _goalZ = point.Vertical?.Absolute(point.Vertical.AboveGround.HasValue
             ? _game.Spatial.Elevation(point.Position) : null);
@@ -65,8 +65,16 @@ public sealed partial class FarmEngine
         _plannedZ = z + rise;
         if (_departure)
         {
-            var origin = _points[0].Spatial!;
+            var origin = _route.Points[0];
             _departureZ = origin.Vertical == null ? _plannedZ + (airArrival ? 3 : 0) : GoalZ(0);
+        }
+        // After landing the previous waypoint's planned clearance no longer exists.
+        _launchClearance = null;
+        if (!_departure && _here.DistanceTo(_route.Points[_index].Position) > _route.Points[_index].Radius)
+        {
+            if (_game.Spatial.Peak(_here, _route.Points[_index].Position) is not double peak)
+                return Failed(run, "nav.heightUnavailable");
+            _launchClearance = peak + 6;
         }
         _ground = null;
         _mode = recovery ? Mode.Recover : Mode.Travel;
@@ -76,7 +84,6 @@ public sealed partial class FarmEngine
 
     private void InterruptHeight(long now, RunContext? run = null)
     {
-        if (!_xyz) return;
         if (_vertical.Pending) run?.Send(Drop(_vertical.Ascending ? "jump" : "descend"));
         _ground = null;
         _vertical.Interrupt(now);
@@ -102,7 +109,7 @@ public sealed partial class FarmEngine
         {
             // The normal mount path runs before this check. Combat may briefly block it.
             _keys.Stop(run);
-            return now - _pointStartedAt > _points[_index].TimeoutS * 1000
+            return now - _pointStartedAt > _settings.WaypointTimeoutS * 1000
                 ? Failed(run, "nav.launchFailed") : FarmStep.Running;
         }
         if (!_flying)
@@ -111,13 +118,18 @@ public sealed partial class FarmEngine
             InterruptHeight(now, run);
             return FarmStep.Running;
         }
-        var point = _points[_departure ? 0 : _index].Spatial!;
+        var point = _route.Points[_departure ? 0 : _index];
         double? goal = _departure ? _departureZ : GoalZ(_index);
         double? predicted = _bindings.PreciseFlight ? _height?.Read(now).Z : null;
         if (goal is not double target || (predicted ?? _plannedZ) is not double start)
             return Failed(run, "nav.heightUnavailable");
+        bool inside = _departure ? _here.DistanceTo(point.Position) <= point.Radius : reached;
+        if (_launchClearance is double clearance)
+        {
+            if (inside && _verticalAt == 0) _launchClearance = null;
+            else target = Math.Max(target, clearance);
+        }
         double delta = target - start;
-        bool inside = _departure ? _here.DistanceTo(point.Position) <= _points[0].ToleranceM : reached;
         if (_departure && !inside) return Failed(run, "nav.originFar");
         if (_vertical.Pending && !_vertical.Ascending && !inside)
         {

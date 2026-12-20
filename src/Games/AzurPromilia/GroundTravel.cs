@@ -40,7 +40,6 @@ public sealed class GroundTravel
     private bool _checkedLeg;
     private WorldPoint _legStart;
     private bool Spatial => _route.SpatialVersion != null;
-    private AltitudeMode _verticalMode;
     private bool _finishAfterVertical;
     private bool _arrived;
     private bool _lastPoint;
@@ -54,14 +53,28 @@ public sealed class GroundTravel
     private bool _nudged;
     private long _nextNudge;
 
-    private readonly double _mountedTeleportLift;
-    private readonly double _groundLaunchAdjustSeconds;
+    private readonly (double TeleportLiftMeters, double GroundAdjustSeconds)? _commandLaunch;
 
-    public GroundTravel(GameSession game, AtlasInfo atlas, Route route, double mountedTeleportLiftMeters = 3,
-        double groundLaunchAdjustSeconds = 0, bool allowPartySwitch = true)
+    public GroundTravel(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
+
+    // Only generated segments carry signed, stationary hold commands.
+    public static GroundTravel ForStationaryCommands(GameSession game, AtlasInfo atlas, Route segment,
+        double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds)
     {
+        if (segment.SpatialVersion != null || segment.Points.Any(p => p.AltitudeMode != AltitudeMode.Stop))
+            throw new DataError("route.flight");
+        return new(game, atlas, segment, (Math.Clamp(mountedTeleportLiftMeters, 0, 12),
+            double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0));
+    }
+
+    private GroundTravel(GameSession game, AtlasInfo atlas, Route route,
+        (double TeleportLiftMeters, double GroundAdjustSeconds)? commandLaunch)
+    {
+        if (commandLaunch == null && route.Flight && route.SpatialVersion != 1)
+            throw new DataError("route.spatialVersion");
+        _commandLaunch = commandLaunch;
         _game = game;
-        _rotation = new(allowPartySwitch && game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
+        _rotation = new(commandLaunch == null && game.Settings.SwitchParty, game.Settings.SwitchSeconds, game.Settings.PartyKeys);
         _position = new Positioning(game);
         if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
         _route = route;
@@ -73,12 +86,9 @@ public sealed class GroundTravel
             _vertical.Interrupt(at);
             _height?.Release(at);
         };
-        if (route.Flight && (game.Settings.ObserveAltitude || Spatial && game.Settings.PreciseFlight))
-            _height = FlightHeight.Attach(game.Spatial, game.Speed, Spatial && !game.Settings.PreciseFlight);
+        if (route.Flight && Spatial && game.Settings.PreciseFlight)
+            _height = FlightHeight.Attach(game.Spatial, game.Speed);
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
-        _mountedTeleportLift = Math.Clamp(mountedTeleportLiftMeters, 0, 12);
-        _groundLaunchAdjustSeconds = double.IsFinite(groundLaunchAdjustSeconds)
-            ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0;
     }
 
     public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null)
@@ -296,10 +306,9 @@ public sealed class GroundTravel
             {
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings[_vertical.Ascending ? "jump" : "descend"], ms));
                 if (!_movement.Recovering)
-                    _height?.Hold(at, ms, _vertical.Ascending ? VerticalDirection.Up : VerticalDirection.Down,
-                        _arrived || _finishAfterVertical ? AltitudeMode.Stop : _verticalMode);
+                    _height?.Hold(at, ms, _vertical.Ascending ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop);
                 run.Status(_vertical.Ascending ? "nav.ascend" : "nav.descend");
-                if (Spatial || _arrived || _finishAfterVertical) return Arrival.Approaching;
+                return Arrival.Approaching;
             }
             else
             {
@@ -320,16 +329,15 @@ public sealed class GroundTravel
             {
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
-                bool adjustGround = !_departureHandled && _launchedAt != 0 && _index == 0 &&
-                    Math.Abs(_groundLaunchAdjustSeconds) >= 0.05;
-                if (compensate && (_height != null || Spatial))
+                bool groundLaunch = !_departureHandled && _launchedAt != 0;
+                if (compensate && Spatial)
                 {
                     double? floor = _game.Spatial.Elevation(here);
                     _height?.Launch(floor, _game.Settings.AirTeleportRise);
                     _plannedZ = floor + _game.Settings.AirTeleportRise;
                     LogHeight(run, "airTeleport");
                 }
-                else if (!_departureHandled && _launchedAt != 0)
+                else if (groundLaunch)
                 {
                     _game.Speed.Launch(_launchedAt);
                     if (frame.CapturedMs - _launchedAt is >= 0 and <= 3500)
@@ -349,22 +357,19 @@ public sealed class GroundTravel
                     _arrived = true;
                     return AdjustSpatial(run, target) ?? Arrival.Confirmed;
                 }
-                if (adjustGround)
+                if (_commandLaunch is not { } launch) return Arrival.Confirmed;
+                double adjustment = groundLaunch && _index == 0 && Math.Abs(launch.GroundAdjustSeconds) >= 0.05
+                    ? launch.GroundAdjustSeconds : 0;
+                double lift = compensate ? launch.TeleportLiftMeters : 0;
+                if (adjustment != 0 || lift > 0 && target.AltitudeSeconds < 0)
                 {
+                    // Apply departure correction separately before an opposite command.
                     _movement.Halt(run, true);
                     _arrived = true;
-                    StartVertical(_groundLaunchAdjustSeconds, AltitudeMode.Stop, run, 0);
+                    StartStationaryHold(adjustment, run, lift);
                     return Arrival.Approaching;
                 }
-                if (compensate && _mountedTeleportLift > 0 && (target.AltitudeMode == AltitudeMode.Smooth || target.AltitudeSeconds < 0))
-                {
-                    // Establish the ground-launch height at rest before starting a moving segment.
-                    _movement.Halt(run, true);
-                    _arrived = true;
-                    StartVertical(0, AltitudeMode.Stop, run, _mountedTeleportLift);
-                    return Arrival.Approaching;
-                }
-                return FinishFlight(target, run, compensate ? _mountedTeleportLift : 0);
+                return FinishFlight(target, run, lift);
             }
             if (_launchedAt != 0)
                 return run.NowMs - _launchedAt < 3500 ? Arrival.Approaching : Skip(run, "nav.launchFailed");
@@ -378,7 +383,7 @@ public sealed class GroundTravel
             }
             if (scene.Mounted) return Skip(run, "nav.stillMounted");
             run.Status("nav.takeoff");
-            double? ground = Spatial || _height != null ? _game.Spatial.Elevation(here) : null;
+            double? ground = Spatial ? _game.Spatial.Elevation(here) : null;
             if (Spatial && ground == null) return Skip(run, "nav.heightUnavailable");
             _launchedAt = run.NowMs;
             for (int press = 0; press < 3; press++)
@@ -410,8 +415,7 @@ public sealed class GroundTravel
             if (double.IsFinite(_best)) _reanchors = 0;
             _best = remaining;
         }
-        var result = _movement.Advance(frame, scene, _descentStop ?? target, here, _canContinue, run, token,
-            verticalActive: !Spatial && _vertical.Pending);
+        var result = _movement.Advance(frame, scene, _descentStop ?? target, here, _canContinue, run, token);
         if (_movingLimit != null)
         {
             if (result == DriveResult.Moving && !_movement.Recovering && scene.Flying && !inRadius &&
@@ -452,8 +456,8 @@ public sealed class GroundTravel
                         }
                     }
                 }
-                if (_lastPoint && !_localStop && !_route.Loop && _game.Settings.SwitchParty && target.Kind == WaypointKind.Stop &&
-                    target.Travel == Travel.Air && target.AltitudeSeconds == 0 && !_vertical.Pending &&
+                if (Spatial && _lastPoint && !_localStop && !_route.Loop && _game.Settings.SwitchParty && target.Kind == WaypointKind.Stop &&
+                    target.Travel == Travel.Air && !_vertical.Pending &&
                     _game.Scanner is { Disabled: false } scanner && scene.Page == "ap.world" &&
                     scene.Overlay == null && !scene.InCombat && (scene.Flying || _rotation.Finishing) && _game.Foreground)
                 {
@@ -513,15 +517,7 @@ public sealed class GroundTravel
             _goalZ is not double goal || ReferenceZ(now) is not double start || Math.Abs(goal - start) <= vertical.Tolerance) return;
         double distance = here.DistanceTo(target.Position);
         if (distance < target.Radius + 5 || distance > 1280) return;
-        int steps = (int)Math.Ceiling(distance / 5);
-        double peak = double.NegativeInfinity;
-        for (int i = 0; i <= steps; i++)
-        {
-            double t = (double)i / steps;
-            var p = new WorldPoint(here.X + (target.X - here.X) * t, here.Y + (target.Y - here.Y) * t);
-            if (_game.Spatial.Elevation(p) is not double ground || !double.IsFinite(ground)) return;
-            peak = Math.Max(peak, ground);
-        }
+        if (_game.Spatial.Peak(here, target.Position) is not double peak) return;
         _legStart = here;
         _ridge = peak + 6;
         _movingLimit = VerticalMotion.MovingLimit(start, goal, peak, vertical.Tolerance);
@@ -620,7 +616,6 @@ public sealed class GroundTravel
         if (seconds == 0) return null;
         _movement.Halt(run, true);
         _dwellStart = null;
-        _verticalMode = AltitudeMode.Stop;
         _vertical.Start(seconds);
         _plannedZ = goal;
         _adjustments++;
@@ -628,31 +623,20 @@ public sealed class GroundTravel
         return Arrival.Approaching;
     }
 
-    private void StartVertical(double seconds, AltitudeMode mode, RunContext run, double extra)
+    private void StartStationaryHold(double seconds, RunContext run, double extra)
     {
         long at = run.NowMs;
-        double hold = _game.Speed.Duration(seconds, mode, at, extra);
-        _verticalMode = mode;
+        double hold = _game.Speed.Duration(seconds, AltitudeMode.Stop, at, extra);
         _vertical.Start(hold);
-        run.Log.Add("nav.flightHold", $"point={_index + 1} mode={mode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
+        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
     }
 
     private Arrival FinishFlight(Waypoint point, RunContext run, double extra = 0)
     {
         if (Spatial) return AdjustSpatial(run, point) ?? Arrival.Confirmed;
-        // A previous smooth action may outlast a short segment. Never overlap opposite inputs.
-        if (_vertical.Pending)
-        {
-            if (point.AltitudeSeconds == 0 && !_lastPoint && point.Kind == WaypointKind.Pass)
-                return Arrival.Confirmed;
-            _movement.Halt(run, true);
-            _arrived = true;
-            return Arrival.Approaching;
-        }
-        if (point.AltitudeSeconds == 0 && extra == 0) return Arrival.Confirmed;
-        StartVertical(point.AltitudeSeconds, point.AltitudeMode, run, extra);
-        if (point.AltitudeMode == AltitudeMode.Smooth && !_lastPoint) return Arrival.Confirmed;
+        if (_commandLaunch == null || point.AltitudeSeconds == 0 && extra == 0) return Arrival.Confirmed;
         _movement.Halt(run, true);
+        StartStationaryHold(point.AltitudeSeconds, run, extra);
         _finishAfterVertical = true;
         return Arrival.Approaching;
     }

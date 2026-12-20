@@ -209,8 +209,13 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
     switch (r.kind) {
       case 'farm': {
         if (r.hard && (r.soft ?? 0) >= r.hard) throw new Error('farm.zoneError')
+        const compatible = (id: string) => {
+          const line = byId.get(id)
+          return !line || (!line.flight && !line.spatialVersion && line.purpose !== 'farm_shiny')
+        }
         const selected = r.farmRoutes?.length ? r.farmRoutes : r.route ? [r.route] : patrol
-          .filter(job => !routes.some(s => s.id === job.routeId && s.spatialVersion)).map(job => job.routeId)
+          .filter(job => compatible(job.routeId)).map(job => job.routeId)
+        if (!selected.every(compatible)) throw new Error('wf.missingRoutes')
         if (!selected.length) throw new Error('wf.noRoute')
         jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
           deathRetryCount:r.deathRetryCount,

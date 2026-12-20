@@ -3,7 +3,7 @@
   "name": "001 迹影崖谷",
   "mapId": "sprout-valley",
   "mapVersion": "1",
-  "revision": 1,
+  "revision": 2,
   "points": [
     {
       "x": 969.892658,
@@ -17,8 +17,10 @@
         "x": 969.892658,
         "y": 549.5075728
       },
-      "altitudeSeconds": 2.2,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 129.7,
+        "tolerance": 1
+      }
     },
     {
       "x": 848.4349756,
@@ -28,8 +30,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 1",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 139.65,
+        "tolerance": 1
+      }
     },
     {
       "x": 1028.1605584,
@@ -39,8 +43,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 2",
-      "altitudeSeconds": 8.062,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 139.65,
+        "tolerance": 1
+      }
     },
     {
       "x": 1041.97736665,
@@ -49,8 +55,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 5.039,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 187.98,
+        "tolerance": 1
+      }
     },
     {
       "x": 1062.07923813,
@@ -59,8 +67,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 217.53,
+        "tolerance": 1
+      }
     },
     {
       "x": 1054.88224352,
@@ -69,8 +79,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 3.023,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 217.53,
+        "tolerance": 1
+      }
     },
     {
       "x": 1100.28146747,
@@ -79,8 +91,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 1.008,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 234.57,
+        "tolerance": 1
+      }
     },
     {
       "x": 1052.19458822,
@@ -90,8 +104,10 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 3",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 239.09,
+        "tolerance": 1
+      }
     },
     {
       "x": 971.48214082,
@@ -100,8 +116,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": -4.031,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 239.09,
+        "tolerance": 1
+      }
     },
     {
       "x": 915.55331458,
@@ -110,8 +128,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": -3.527,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 215.81,
+        "tolerance": 1
+      }
     },
     {
       "x": 844.63232327,
@@ -121,13 +141,18 @@
       "layer": 0,
       "travel": "air",
       "interaction": "快扫点 4",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 195.59,
+        "tolerance": 1
+      }
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": false
+  "previewOnly": true,
+  "sourceId": "sprout-valley-001",
+  "spatialVersion": 1,
+  "purpose": "patrol"
 }

@@ -122,14 +122,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     }
 
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
-        RunContext run, CancellationToken token, bool verticalActive = false)
+        RunContext run, CancellationToken token)
     {
         long now = run.NowMs;
         var goal = target.Position;
         // A spatial pass can become a mandatory stop after a height correction.
         if (target.Kind != WaypointKind.Pass) _passed = false;
         double distance = p.DistanceTo(goal);
-        var flight = target.Travel == Travel.Air && scene.Flying && !verticalActive
+        var flight = target.Travel == Travel.Air && scene.Flying
             ? _flight ??= new FlightProgress() : null;
         if (flight != null) flight.Measure(frame.CapturedMs);
         else SuspendFlight();

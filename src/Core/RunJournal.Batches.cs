@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Apap.Core;
 
-public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot);
+public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, bool ResumeByRoute = false);
 public readonly record struct RunSlot(long Batch, int Index, int Round, int Retry);
 public sealed record PlannedJob(int Index, string RouteId, string Name, string MapId, int Rounds);
 public sealed record Attempt(int Index, int Round, int Retry, HistoryRow Run);

@@ -93,6 +93,7 @@ internal sealed partial class Workbench
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
+            case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());

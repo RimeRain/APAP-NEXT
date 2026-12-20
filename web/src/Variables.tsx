@@ -1,4 +1,4 @@
-import { patrolResumeHint, patrolSelection, type Row, type Rule } from './workflowPlan'
+import { type Row, type Rule } from './workflowPlan'
 import { useWorkspace } from './workspace'
 import { t } from './text'
 
@@ -9,8 +9,8 @@ const ops: Record<string,string[]> = {
   int: ['eq','gt','lt'], seconds: ['eq','gt','lt'], text: ['eq','contains'], bool: ['eq'], instant: ['after','before']
 }
 export function Variables({ r, patch }: { r: Row; patch: (changes: Partial<Row>) => void }) {
-  const { home, patrol, workflowLibrary: { data } } = useWorkspace()
-  const resumable = r.kind === 'patrol' && patrolResumeHint(patrolSelection(r, patrol.routes, patrol.checked)) !== 'patrol.xyzRestart'
+  const { home, workflowLibrary: { data } } = useWorkspace()
+  const resumable = r.kind === 'patrol'
   const rows = data.plans.find(p => p.id === data.selected)?.rows ?? []
   function visible(list: Row[]): Row[] {
     return list.flatMap(s => {

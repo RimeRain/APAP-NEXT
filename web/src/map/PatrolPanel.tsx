@@ -16,7 +16,6 @@ import { sortedRoutes } from './routeOrder'
 import { PatrolReport, RemainingPatrol } from './PatrolReport'
 import './patrol.css'
 import { routesFor } from '../routes'
-import { patrolResumeHint } from '../workflowPlan'
 
 const limits = { min: 1, max: 999, step: 1 }
 const shortId = (id: string) => id.length > 14 ? id.slice(0, 5) + '…' + id.slice(-5) : id
@@ -165,7 +164,6 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
   }, [local])
   const current = local.find(row => row.id === routeId)
   const ids = new Set(checked.map(row => row.id))
-  const resumeHint = patrolResumeHint(checked)
   const match = query.trim().toLowerCase()
   const filtered = local.filter(row => (!group || group === routeGroup(row)) &&
     (!checkedOnly || ids.has(row.id)) && (row.name + row.id).toLowerCase().includes(match))
@@ -256,9 +254,9 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
         <small className="warn-ink">{t('task.manualStart')}</small>}
       <div className="job-options">
         <Field label={t('task.rounds')}><Numeric value={rounds} {...limits} onChange={setRounds}/></Field>
-        <Switch label={t('task.resume')} checked={resume} disabled={!checked.length || resumeHint === 'patrol.xyzRestart'} onChange={setResume} />
+        <Switch label={t('task.resume')} checked={resume} disabled={!checked.length} onChange={setResume} />
       </div>
-      {resumeHint && <small>{t(resumeHint)}</small>}
+      {resume && <small>{t('patrol.resumeHint')}</small>}
       <div className="selection-info">
         <span title={t('patrol.orderHelp')}>{t('patrol.checked', { n: checked.length })}</span>
         {!!remote.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.otherMap')}
@@ -271,7 +269,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
       <div className="job-buttons h-stack">
         {runningPatrol
           ? <button className="button stop fill" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t('task.stop')}</button>
-          : <button className="button primary fill" disabled={disabled} onClick={() => run(() => start(patrol.jobs()))}>
+          : <button className="button primary fill" disabled={disabled || (resume && today.ready && !pending.length)} onClick={() => run(() => start(patrol.jobs()))}>
             <Play size={14} fill="currentColor" />{t('patrol.start')}
           </button>}
         <button className="button" title={t('patrol.retryInfo')} disabled={disabled || !today.ready || !pending.length}

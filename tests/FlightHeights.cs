@@ -46,9 +46,14 @@ internal static partial class Program
         height.Launch(100, FlightHeight.GroundRise);
         height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);
         Check(height.Read(0).Z == 104.03, "ground launch includes the initial rise");
+        height.Reset();
+        Check(height.Read(400) is { Mode: "fast", Z: null, VerticalSpeed: 0 },
+            "short blind recovery cannot resume the previous climb or its absolute height");
+        height.Hold(450, 300, VerticalDirection.Down, AltitudeMode.Stop);
+        Check(height.Read(600) is { Mode: "fast", Z: null }, "timed descent after XY recovery stays uncalibrated");
         height.Launch(200, FlightHeight.AirArrival);
-        Check(height.Read(1500) is { Z: 201.03, DeltaZ: 1.03, Mode: "precise" },
-            "air teleport replaces ground launch and pending ascent before compensation");
+        Check(height.Read(1500) is { Z: 201.03, DeltaZ: 1.03, Mode: "precise", VerticalSpeed: 0 },
+            "air teleport alone restores precision and supersedes any pending movement before compensation");
         height.Launch(100, null);
         Check(height.Read(0) is { Z: null, Mode: "fast" }, "unknown launch rise is not zero");
         height.Launch(null, 5);

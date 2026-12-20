@@ -392,10 +392,20 @@ public sealed partial class Engine : IAsyncDisposable
         lifetime.ThrowIfCancellationRequested();
         long batch = Interlocked.Increment(ref _id);
         var selection = jobs.AsSpan(first, count ?? jobs.Length).ToArray();
-        using var scope = _journal.BeginBatch(batch, selection);
-        bool partial = false, completed = false;
-        // Adjacent map jobs of one line batch share rounds and one cooldown clock.
         int end = first + selection.Length;
+        Dictionary<string, bool>? results = null;
+        if (selection.FirstOrDefault(job => job is { Plan.ResumeByRoute: true, Resume: true }) is { } resume)
+        {
+            await _journal.FlushAsync(lifetime).ConfigureAwait(false);
+            results = _journal.RouteResults(resume.Plugin);
+            selection = selection.Where(job => !SkipGreen(job)).ToArray();
+            if (selection.Length < end - first) _log.Add("task.resumeSkipped", (end - first - selection.Length).ToString());
+        }
+        bool SkipGreen(Job job) => job is { Plan.ResumeByRoute: true, Resume: true } && results?.GetValueOrDefault(job.RouteId) == true;
+        using var scope = selection.Length > 0 ? _journal.BeginBatch(batch, selection) : null;
+        bool partial = false, completed = selection.Length == 0;
+        int slotIndex = 0;
+        // Adjacent map jobs of one line batch share rounds and one cooldown clock.
         for (int startIndex = first, next; startIndex < end; startIndex = next)
         {
             var leader = jobs[startIndex];
@@ -403,6 +413,9 @@ public sealed partial class Engine : IAsyncDisposable
             while (leader.Lines != null && next < end && jobs[next].Lines != null &&
                 jobs[next].Plugin == leader.Plugin && jobs[next].Rounds == leader.Rounds &&
                 jobs[next].IntervalSec == leader.IntervalSec) next++;
+            if (SkipGreen(leader)) continue;
+            int firstSlot = slotIndex;
+            slotIndex += next - startIndex;
             var pending = Enumerable.Range(startIndex, next - startIndex).ToList();
             for (int round = 1; pending.Count > 0 && (leader.Rounds == 0 || round <= leader.Rounds); round++)
             {
@@ -426,7 +439,7 @@ public sealed partial class Engine : IAsyncDisposable
                             _count = 0;
                         }
                         var startedAt = DateTimeOffset.UtcNow;
-                        var slot = new RunSlot(batch, index - first, round, retry);
+                        var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         long start = run.NowMs;
                         string result = "task.stopped";
                         bool began = false;

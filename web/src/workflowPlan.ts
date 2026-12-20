@@ -182,10 +182,6 @@ export function runnable(r: Row): boolean {
 export function patrolSelection(r: Row, routes: Summary[], checked: Summary[]) {
   return r.route ? routes.filter(s => s.id === r.route) : checked.filter(s => !r.map || s.mapId === r.map)
 }
-export function patrolResumeHint(lines: Summary[]) {
-  if (!lines.some(s => s.spatialVersion)) return undefined
-  return lines.every(s => s.spatialVersion) ? 'patrol.xyzRestart' : 'patrol.mixedResume'
-}
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
   const byId = new Map(routes.map(s => [s.id, s]))
@@ -194,14 +190,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
   const workflow: Schedule = { plan: plan.id, name: plan.name, clock, shutdown: 0, groups: [] }
   function step(r: Row, path: Branch[]): Step {
     const inherited = r.kind === 'patrol' && !r.route ? patrol.filter(j => !r.map || byId.get(j.routeId)?.mapId === r.map) : []
-    if (r.kind === 'patrol' && (r.route ? byId.get(r.route)?.spatialVersion :
-      inherited.length && inherited.every(job => byId.get(job.routeId)?.spatialVersion))) {
-      // Old plans may bind resume in either format. Remove it before validating its source.
-      const bindings = { ...r.bindings }
-      delete bindings.resume
-      r = { ...r, bindings: Object.keys(bindings).length ? bindings : undefined,
-        ...(r.target === 'resume' && { binding: undefined, target: undefined }) }
-    }
     if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
     if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
@@ -236,7 +224,7 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'patrol': {
         const list: Job[] = r.route ? [{ ...base, plugin: 'patrol', routeId: r.route, resume: r.resume }] : inherited
         if (!list.length) throw new Error('wf.noRoute')
-        jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds, resume: j.resume && !byId.get(j.routeId)?.spatialVersion })))
+        jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds })))
         break
       }
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break

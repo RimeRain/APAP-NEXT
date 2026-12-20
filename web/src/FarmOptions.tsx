@@ -1,10 +1,12 @@
 import type { Row } from './workflowPlan'
 import { t } from './text'
+import { routesFor } from './routes'
 import { useWorkspace } from './workspace'
 import './farm.css'
 
 export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; patch: (v: Partial<Row>) => void }) {
   const { patrol } = useWorkspace()
+  const available = routesFor(patrol.routes, 'farm').filter(s => !s.previewOnly)
   const routes = r.farmRoutes ?? (r.route ? [r.route] : [])
   const axis = r.axis ?? ['attack']
   const title = (key: string) => key === 'attack' ? t('farm.basic') : key
@@ -23,11 +25,11 @@ export function FarmOptions({ r, patch, direct }: { direct?: boolean; r: Row; pa
     <b>{t('farm.plan')}</b>
     <select aria-label={t('farm.plan')} value="" onChange={e => replace([...routes, e.target.value])}>
       <option value="" disabled>{t(routes.length ? 'farm.append' : 'farm.selection')}</option>
-      {patrol.routes.filter(s => !s.previewOnly && !routes.includes(s.id)).map(s =>
+      {available.filter(s => !routes.includes(s.id)).map(s =>
         <option key={s.id} value={s.id}>{s.name}</option>)}
     </select>
     {routes.map((id,i) => <div className="h-stack" key={id}>
-      <span className="line fill">{i+1}. {patrol.routes.find(s => s.id === id)?.name ?? t('queue.missing')}</span>
+      <span className="line fill">{i+1}. {available.find(s => s.id === id)?.name ?? t('queue.missing')}</span>
       <button type="button" disabled={!i} aria-label={t('farm.up')} onClick={() => {
         const ids = routes.slice()
         ids.splice(i,1)

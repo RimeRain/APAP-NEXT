@@ -237,6 +237,12 @@ function PatrolOptions({ settings, update }: SectionProps) {
   const issue = partyIssue(settings)
   return <section className="panel panel-section stack">
     <Caption>{t('settings.patrol')}</Caption>
+    <Switch label={t('settings.enableSpatialFlight')} checked={!!settings.enableSpatialFlight}
+      onChange={enableSpatialFlight => update({ enableSpatialFlight })} />
+    <small>{t('settings.spatialFlightHelp')}</small>
+    {settings.enableSpatialFlight && <Segments label={t('settings.flightMode')}
+      items={[{ key: 'fast', title: t('settings.fastFlight') }, { key: 'precise', title: t('settings.preciseFlight') }]}
+      value={settings.preciseFlight ? 'precise' : 'fast'} onChange={mode => update({ preciseFlight: mode === 'precise' })} />}
     <Switch label={t('settings.observeAltitude')} checked={settings.observeAltitude ?? false}
       onChange={observeAltitude => update({ observeAltitude })} />
     {settings.observeAltitude && <div className="two">

@@ -16,10 +16,21 @@ internal static partial class Program
         Route RoundTrip(Route r) => JsonSerializer.Deserialize<Route>(
             JsonSerializer.Serialize(r, JsonFile.Options), JsonFile.Options)!.Checked(atlas);
         var saved = RoundTrip(route);
+        var takeoff = origin with { Teleport = origin.Position };
+        Check(saved.IsPreviewOnly(true), "XYZ without a teleport remains preview only");
+        var grid = TerrainGrid.Create(atlas, 2, 2, new byte[8]);
+        Check(!saved.HasFlightTerrain(null) && saved.HasFlightTerrain(grid) &&
+            !(saved with { Points = [takeoff, relative with { X = -1 }] }).HasFlightTerrain(grid),
+            "XYZ needs terrain and a sample for each relative target");
         var calibration = absolute with { CalibrateGround = true };
         foreach (var purpose in new[] { RoutePurpose.Patrol, RoutePurpose.FarmShiny })
         {
-            var marked = RoundTrip(route with { Purpose = purpose, Points = [origin, calibration, relative] });
+            var anchored = RoundTrip(route with { Purpose = purpose, Points = [takeoff, absolute, relative] });
+            Check(anchored.PreviewOnly && anchored.IsPreviewOnly(false) && !anchored.IsPreviewOnly(true) &&
+                RoutePurpose.Accepts(anchored, purpose) && !RoutePurpose.Accepts(anchored, "farm"),
+                "only the intended XYZ controller runs an opted-in anchored line");
+            var marked = RoundTrip(anchored with { Points = [takeoff, calibration, relative] });
+            Check(marked.IsPreviewOnly(true), "touchdown blocks even opted-in anchored lines");
             Check(marked.PreviewOnly && marked.Points[1].CalibrateGround && marked.Points[1].Vertical == absolute.Vertical &&
                 marked.Points[2] == saved.Points[2], "touchdown preserves arrival height and the following air leg");
         }
@@ -41,6 +52,8 @@ internal static partial class Program
         Check(target.Absolute(null) == null && target.Absolute(-5) == 5 && target.Tolerance == 3,
             "relative target requires terrain, preserving tolerance");
         var legacy = RoundTrip(route with { SpatialVersion = null, Points = [origin, air with { AltitudeSeconds = -2, Altitude = 100 }] });
+        Check(!legacy.IsPreviewOnly(false) && !legacy.IsPreviewOnly(true) && (legacy with { PreviewOnly = true }).IsPreviewOnly(true),
+            "XYZ setting never changes a legacy line's preview flag");
         Check(!JsonSerializer.Serialize(legacy, JsonFile.Options).Contains("calibrateGround") &&
             JsonSerializer.Serialize(calibration, JsonFile.Options).Contains("\"calibrateGround\""),
             "only marked stops add the calibration key");

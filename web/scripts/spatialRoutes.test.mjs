@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { changePointKind, flightDraft, insideAtlas, newWaypoint, routesFor, validDefaults, validDraft, validVertical } from '../src/routes.ts'
+import { compile, row } from '../src/workflowPlan.ts'
+
+test('XYZ patrol selection does not feed the ordinary farm task', () => {
+  const legacy = { id: 'old' }
+  const xyz = { id: 'xyz', purpose: 'patrol', spatialVersion: 1, previewOnly: false }
+  const lines = [legacy, xyz]
+  assert.deepEqual(routesFor(lines, 'farm'), [legacy])
+  const jobs = routesFor(lines, 'patrol').map(line => ({ plugin: 'patrol', routeId: line.id, rounds: 1 }))
+  const plan = { id: 'test', name: 'test', rows: [row('patrol'), row('farm')] }
+  assert.deepEqual(compile(plan, jobs, '', lines).jobs.map(j => [j.plugin, j.routeId]),
+    [['patrol', 'old'], ['patrol', 'xyz'], ['farm', 'old']])
+})
 
 test('XYZ touchdown requires an air stop and keeps its arrival target across kind changes', () => {
   const draft = flightDraft({ points: [] }, 'patrol')

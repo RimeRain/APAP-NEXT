@@ -104,6 +104,14 @@ public sealed record Route(
 
     public bool CombatStop(Waypoint point) => Purpose == RoutePurpose.FarmShiny && point.Kind == WaypointKind.Stop;
 
+    // Checked XYZ files carry a compatibility flag for older, timed-only clients.
+    public bool IsPreviewOnly(bool enableSpatialFlight) => SpatialVersion == null ? PreviewOnly :
+        !enableSpatialFlight || SpatialVersion != 1 || Points.Length < 2 || Points[0].Teleport == null ||
+        Points.Any(point => point.CalibrateGround);
+
+    public bool HasFlightTerrain(TerrainGrid? terrain) => terrain != null && Points.All(point =>
+        point.Vertical?.AboveGround == null || terrain.Elevation(point.Position) != null);
+
     // Older shiny lines used a fixed transit radius regardless of the stored editor radius.
     public double ArrivalRadius(int index) => SpatialVersion == null && Purpose == RoutePurpose.FarmShiny && index > 0
         ? 6.5 : Points[index].Radius;
@@ -252,7 +260,8 @@ public static class RoutePurpose
     /// <summary>Whether the task named by its plugin identifier may run this line.</summary>
     public static bool Accepts(Route route, string plugin) => plugin switch
     {
-        Patrol or "farm" => route.Purpose == Patrol,
+        Patrol => route.Purpose == Patrol,
+        "farm" => route.Purpose == Patrol && route.SpatialVersion == null,
         FarmShiny => route.Purpose == FarmShiny,
         _ => false,
     };
@@ -264,6 +273,6 @@ public static class RoutePurpose
 /// </summary>
 public sealed record RouteSummary(string Id, string Name, int Revision, RouteSource Source,
     int PointCount, string MapVersion, string MapId, bool Flight, bool PreviewOnly, bool ManualStart,
-    string Purpose = RoutePurpose.Patrol);
+    string Purpose = RoutePurpose.Patrol, int? SpatialVersion = null);
 public sealed record Leg(int From, int To, WorldPoint[] Path, bool Gap, int Layer, Travel Travel);
 public sealed record RoutePlan(Leg[] Legs, double Distance);

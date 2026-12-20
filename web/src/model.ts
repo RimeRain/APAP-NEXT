@@ -59,7 +59,7 @@ export type ConvertedLine = {
   name: string; mapId: string; folder: string; farm: boolean; notes: string[]
   route?: Route; approach?: Route; error?: string
 }
-export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision'> & {
+export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
   flight: boolean
@@ -110,6 +110,8 @@ export type Settings = {
   routeRetries: number
   reviewMeters: number
   observeAltitude?: boolean
+  enableSpatialFlight?: boolean
+  preciseFlight?: boolean
   takeoffRise?: number | null
   airTeleportRise?: number | null
   switchParty: boolean

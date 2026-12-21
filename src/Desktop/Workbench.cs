@@ -582,6 +582,14 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch { session.Dispose(); throw; }
         }
+        var queue = jobs.Select(job =>
+        {
+            bool patrol = job.Plugin == Patrol.Spec.Id;
+            if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
+            var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
+                patrol, patrol ? PatrolDuration.Key(route, settings.PreciseFlight) : null);
+            return job with { Plan = plan };
+        }).ToArray();
         lock (_control)
         {
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
@@ -598,10 +606,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             else UnbindIdle();
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
-            var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
-                && routes.TryGetValue(job.RouteId, out var route)
-                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options), job.Plugin == Patrol.Spec.Id) }
-                : job).ToArray();
             generation = _hatchAlarm.NewRun();
             _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
         }

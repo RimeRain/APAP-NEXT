@@ -154,7 +154,7 @@ public sealed partial class KiboResources
                 var match = Match(reading);
                 decisions[id] = match;
                 if (match.Habitat is not { } site) continue;
-                var key = (item.Time.LocalDateTime.Date, site.Id, FarmSource(item));
+                var key = (DiscoverySnapshot.ScanDay(item.Time), site.Id, FarmSource(item));
                 if (!claims.TryGetValue(key, out var ids)) claims[key] = ids = [];
                 ids.Add(id);
             }

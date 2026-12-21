@@ -63,6 +63,8 @@
 .route-preview { font-size: 12px; min-width: 0; display: flex; align-items: start; justify-content: space-between; gap: 6px; }
 .route-preview .preview-info { flex: none; max-width: 58%; max-height: 52px; overflow: auto; }
 .selection-info { flex-wrap: wrap; gap: 4px 7px; }
+.patrol-time { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.patrol-time strong { margin-left: auto; color: var(--green-text); }
 .selection-info .link { margin-left: auto; }
 .selection-info button.patrol-other { display: flex; align-items: center; gap: 2px; background: var(--muted); padding: 2px 4px; border-radius: 5px; }
 .selection-info button.patrol-other:hover:not(:disabled) { background: var(--active); }

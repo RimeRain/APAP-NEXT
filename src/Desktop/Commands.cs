@@ -119,6 +119,9 @@ internal sealed partial class Workbench
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
+            case "patrolEstimates":
+                await _journal.FlushAsync(cancel).ConfigureAwait(false);
+                break;
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
@@ -231,6 +234,25 @@ internal sealed partial class Workbench
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
                 case "routes": return _library.Routes();
+                case "patrolEstimates":
+                {
+                    var ids = Body<string[]>(body.GetProperty("ids"));
+                    if (ids.Length > 257 || ids.Any(string.IsNullOrWhiteSpace)) throw new DataError("error.queue");
+                    var history = _journal.RecentDurations(Patrol.Spec.Id);
+                    var estimates = new Dictionary<string, PatrolDuration>();
+                    var maps = new Dictionary<string, GameAssets>();
+                    double panel = _flightSpeed.Effective(Environment.TickCount64);
+                    foreach (string id in ids.Distinct())
+                    {
+                        var line = _library.Get(id);
+                        if (!RoutePurpose.Accepts(line, Patrol.Spec.Id)) continue;
+                        if (!maps.TryGetValue(line.MapId, out var assets)) maps[line.MapId] = assets = _library.AssetsFor(line.MapId);
+                        if (line.PreviewReason(() => (assets.Atlas.Version, assets.Terrain)) != null) continue;
+                        estimates[id] = PatrolDuration.For(line, _settings.PreciseFlight, history,
+                            _settings.MoveMetersPerSecond, panel, line.SpatialVersion == null ? null : assets.Terrain);
+                    }
+                    return estimates;
+                }
                 case "route": return _library.Get(Id(), editing: true);
                 case "saveRoute":
                     var route = Body<Route>(body.GetProperty("route"));

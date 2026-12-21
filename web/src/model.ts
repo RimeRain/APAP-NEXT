@@ -174,7 +174,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
-  feedbackMark?: { sequence: number; developer: boolean }
+  feedbackMark?: { sequence: number; developer: boolean; count: number }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null

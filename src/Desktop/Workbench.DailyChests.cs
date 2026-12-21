@@ -78,7 +78,7 @@ internal sealed partial class Workbench
         string[] completed;
         lock (_chestLedger)
         {
-            if (_savedChestLedgerCycle != cycle) LoadChestLedger(cycle);
+            if (_loadedChestLedgerCycle != cycle) LoadChestLedger(cycle);
             completed = _chestLedger.CompletedChestIds(cycle).OrderBy(id => id, StringComparer.Ordinal).ToArray();
         }
         var display = _chestDisplay;
@@ -147,7 +147,7 @@ internal sealed partial class Workbench
         var runs = ChestRuns(mapId, cycleDate);
         lock (_chestLedger)
         {
-            if (_savedChestLedgerCycle != cycleDate) LoadChestLedger(cycleDate);
+            if (_loadedChestLedgerCycle != cycleDate) LoadChestLedger(cycleDate);
             var segments = plan.Segments.Select((segment, index) =>
             {
                 var points = segment.Route.Points.Select(p => p.Position).ToArray();
@@ -179,11 +179,8 @@ internal sealed partial class Workbench
         _chestDisplay = null;
         lock (_chestLedger)
         {
-            // Loading merges disk with live entries. Keep the last persisted baseline for the next snapshot.
-            string? persisted = _savedChestLedgerCycle == cycle ? _savedChestLedgerJson : null;
             LoadChestLedger(cycle);
-            if (persisted != null) _savedChestLedgerJson = persisted;
-            if (_savedChestLedgerCycle != cycle && File.Exists(ChestLedgerFile(cycle)))
+            if (_loadedChestLedgerCycle != cycle && File.Exists(ChestLedgerFile(cycle)))
                 throw new DataError("dailyChests.corruptLedger");
         }
         if (target.NavMesh == null && !DailyChestsFactory.HasBakedStaticNav(target.Atlas.Id, _content, _root) && !string.IsNullOrWhiteSpace(job.RouteId)) throw new DataError("atlas.required");

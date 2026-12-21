@@ -1453,8 +1453,8 @@
   "dailyChests.counts": "{chests} 箱 · {points} 点",
   "dailyChests.preview": "线路预览 · {distance} km",
   "dailyChests.order": "按勾选顺序执行，可拖动调整顺序",
-  "task.captureFeedback": "获取日志诊断包",
-  "task.captureFeedbackHint": "不停机抓取当前高清画面与状态写入内存诊断环（开发者模式下同时保存 F11 原图）",
-  "task.captureFeedbackDone": "已抓拍当前诊断画面（不中断运行），可前往「日志」页导出诊断包",
-  "task.captureFeedbackDev": "已保存 F11 开发采样并写入诊断环"
+  "task.captureFeedback": "标记异常",
+  "task.captureFeedbackHint": "不停机抓取当前高清画面与状态累计进内存诊断环（最多 15 张，开发者模式下同时保存 F11 原图）",
+  "task.captureFeedbackDone": "已累计记录第 {count} 张异常帧（不中断运行），跑完前往「日志」页一次导出即可",
+  "task.captureFeedbackDev": "已保存 F11 开发采样并累计第 {count} 张至诊断环"
 }

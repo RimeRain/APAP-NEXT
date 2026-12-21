@@ -42,6 +42,7 @@
     <Compile Include="../src/Plugins/DailyChests/ChestRewardTracker.cs" Link="DailyChests/ChestRewardTracker.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestAmountParser.cs" Link="DailyChests/ChestAmountParser.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestFlightMath.cs" Link="DailyChests/ChestFlightMath.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestSweepWindow.cs" Link="DailyChests/ChestSweepWindow.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestModuleInterfaces.cs" Link="DailyChests/ChestModuleInterfaces.cs"/>
     <Compile Include="../src/Plugins/DailyChests/DailyChestLedger.cs" Link="DailyChests/DailyChestLedger.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestCheckpointPolicy.cs" Link="DailyChests/ChestCheckpointPolicy.cs"/>

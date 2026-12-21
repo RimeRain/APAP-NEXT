@@ -120,7 +120,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   useEffect(() => {
     if (!feedbackMark || feedbackMark.sequence <= seenMark.current) return
     seenMark.current = feedbackMark.sequence
-    notify(t(feedbackMark.developer ? 'task.captureFeedbackDev' : 'task.captureFeedbackDone'))
+    notify(t(feedbackMark.developer ? 'task.captureFeedbackDev' : 'task.captureFeedbackDone', { count: feedbackMark.count }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'

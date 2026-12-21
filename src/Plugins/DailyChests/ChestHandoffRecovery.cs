@@ -28,19 +28,31 @@ public sealed partial class ChestHandoffController
         return (ground, obstacle, dist);
     }
 
+    private double? EffectiveFlightSpeed(long nowMs) => _game.EffectiveFlightSpeed(nowMs);
+
     private bool Adjust(RunContext run, double goal)
     {
-        int ms = ChestFlightMath.VerticalHoldMs(goal - _z, _options);
-        if (ms == 0) return false;
+        double delta = goal - _z;
+        if (!double.IsFinite(delta) || Math.Abs(delta) <= _options.AltitudeToleranceMeters) return false;
+        long now = run.NowMs;
+        var (ms, meters) = _game.StationaryAdjustment(now, delta, _options.MaxVerticalHoldMs);
+        if (ms <= 0)
+        {
+            double? speed = EffectiveFlightSpeed(now);
+            int fallbackMs = ChestFlightMath.VerticalHoldMs(delta, _options, speed);
+            if (fallbackMs == 0) return false;
+            ms = Math.Abs(fallbackMs);
+            meters = ChestFlightMath.AfterHold(_z, fallbackMs / 1000.0, _options.Flight, speed) - _z;
+        }
         ClearWait();
-        string binding = ms > 0 ? "jump" : "descend";
+        string binding = delta > 0 ? "jump" : "descend";
         double before = _z;
-        Key(run, binding, Math.Abs(ms), 0);
-        _z = ChestFlightMath.AfterHold(_z, ms / 1000.0, _options.Flight);
+        Key(run, binding, ms, 0);
+        _z += meters;
         if (_stage == HandoffStage.RecoverFlight)
         {
             run.Log.Add("dailyChests.recover",
-                $"{_spec.ChestId} adjust z={before:F1}->{_z:F1} goal={goal:F1} key={binding} ms={Math.Abs(ms)}");
+                $"{_spec.ChestId} adjust z={before:F1}->{_z:F1} goal={goal:F1} key={binding} ms={ms}");
         }
         return true;
     }
@@ -84,6 +96,11 @@ public sealed partial class ChestHandoffController
         {
             if (_flyingSince == 0) _flyingSince = frame.CapturedMs;
             if (frame.CapturedMs - _flyingSince < _options.FlightConfirmMs) return Pending;
+            if (_jump > 0)
+            {
+                _game.ConfirmLaunch(_launchAt);
+                _jump = 0;
+            }
             if (Adjust(run, _returnZ)) return Pending;
             Locate(frame, scene, run, cancel);
             return Finish(run, true);

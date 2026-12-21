@@ -110,6 +110,8 @@ public static class DailyChestsFactory
                 LaunchLiftMeters = plannerOptions.TakeoffInitialLiftMeters,
                 MinForwardMs = 180,
                 BakedStandingZ = baked == null ? null : baked.TryGetStandingZ,
+                BakedTouchdownFloorZ = baked == null ? null : baked.TryGetTouchdownFloorZ,
+                BakedSafeDismountRadii = baked == null ? null : baked.TryGetSafeDismountRadii,
                 TakeoffGroundZ = seg =>
                 {
                     if (seg.Route.Points.Length == 0) return null;

@@ -5,7 +5,7 @@
   "planner_defaults": {
     "viewpoint_lead_meters": 7.5,
     "viewpoint_waypoint_radius_meters": 2.0,
-    "default_viewpoint_altitude_above_chest_meters": 1.8,
+    "default_viewpoint_altitude_above_chest_meters": 1.6,
     "safe_obstacle_clearance_meters": 3.0,
     "takeoff_initial_lift_meters": 8.0,
     "horizontal_cruise_meters_per_second": 12.5,
@@ -29,6 +29,7 @@
     "chest-100-100901",
     "chest-100-100902",
     "chest-100-100909",
+    "chest-100-101005",
     "chest-100-101008"
   ],
   "excluded_chest_ids": [
@@ -179,7 +180,7 @@
         -514.3,
         -1763.7
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff"
     },
     {
@@ -188,7 +189,7 @@
         -1168.1,
         -1917.0
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff"
     },
     {
@@ -197,7 +198,7 @@
         -78.2,
         -2344.6
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8
+      "viewpoint_altitude_above_chest_meters": 1.6
     },
     {
       "chest_id": "chest-100-100801",
@@ -224,7 +225,7 @@
         -279.6,
         -1057.0
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -237,7 +238,7 @@
         898.0,
         -997.0
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "preferred_teleport": "tp-02",
@@ -271,7 +272,7 @@
         441.3,
         -1510.9
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "SegmentEndTeleport",
       "is_review_flagged": false,
       "review_reason": "manual_f11_seg05_04_open_sky_clear_viewpoint"
@@ -282,7 +283,7 @@
         1474.1,
         -1399.3
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "is_review_flagged": false,
       "review_reason": "manual_f11_seg08_watchtower_clear_viewpoint"
@@ -341,7 +342,7 @@
         -1462.5,
         -177.4
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "after_chest_id": "chest-100-100906",
       "is_review_flagged": false,
@@ -353,7 +354,7 @@
         -1624.5,
         35.5
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "is_review_flagged": false,
       "review_reason": "manual_f11_wuyemilin_old_seg08_01_clear_viewpoint"
@@ -377,7 +378,7 @@
         -1202.0,
         285.0
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [],
@@ -403,7 +404,7 @@
         2142.5,
         390.6
       ],
-      "viewpoint_altitude_above_chest_meters": 1.8,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "is_review_flagged": false,
       "review_reason": "manual_f11_seg04_05_cliff_safe_grass_close_viewpoint"
@@ -440,6 +441,26 @@
       "under_canopy": true,
       "is_review_flagged": true,
       "review_reason": "under_yjj_cave_manual_route_pair_terminal"
+    },
+    {
+      "chest_id": "chest-100-101001",
+      "viewpoint_override_map_xy": [
+        1270.9,
+        -63.2
+      ],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "force_approach": false,
+      "exit_policy": "InPlaceTakeoff",
+      "under_canopy": false,
+      "is_review_flagged": false,
+      "review_reason": "f11_watchtower_front_deck_open_viewpoint"
+    },
+    {
+      "chest_id": "chest-100-101005",
+      "exit_policy": "SegmentEndTeleport",
+      "under_canopy": true,
+      "is_review_flagged": false,
+      "review_reason": "overhead_obstacle_on_takeoff_use_segment_end_teleport"
     }
   ],
   "teleports": [

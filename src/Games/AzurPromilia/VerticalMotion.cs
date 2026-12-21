@@ -9,6 +9,16 @@ public sealed class VerticalMotion
     private int _remaining;
     public bool Pending => _remaining > 0;
     public bool Ascending { get; private set; }
+
+    internal static (int Milliseconds, double Meters) Adjustment(FlightSpeed speed, long now, double delta, int limitMs)
+    {
+        if (delta == 0 || !double.IsFinite(delta) || limitMs <= 0) return default;
+        var direction = delta > 0 ? VerticalDirection.Up : VerticalDirection.Down;
+        double seconds = speed.DurationForDistance(delta, AltitudeMode.Stop, now) ?? Math.CopySign(30, delta);
+        int ms = Math.Min(limitMs, (int)Math.Round(Math.Abs(seconds) * 1000));
+        return (ms, speed.VerticalDelta(now, now, now + ms, direction, AltitudeMode.Stop));
+    }
+
     // Space/Ctrl can still suppress a party change on the first frame after release.
     public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
 

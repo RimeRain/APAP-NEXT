@@ -36,9 +36,16 @@ public sealed record ChestHandoffOptions
     public int MaxSweepTurnsPerAngle { get; init; } = 5;
     public double AimToleranceDeg { get; init; } = 5;
     public double DashAimToleranceDeg { get; init; } = 3.0;
-    public double PreDashDropMeters { get; init; } = 1.0;
+    public int ConfirmedBearingTtlMs { get; init; } = 2500;
+    public double PreDashDropMeters { get; init; } = 0.0;
     public double PreDashMinViewpointAltMeters { get; init; } = 1.2;
     public int PreDashSettleMs { get; init; } = 150;
+    public double OverheadDropRadiusMeters { get; init; } = 2.0;
+    public double OverheadRepositionClimbMeters { get; init; } = 1.0;
+    public int OverheadRepositionMaxHops { get; init; } = 3;
+    public int OverheadRepositionMinHopMs { get; init; } = 140;
+    public int OverheadRepositionMaxHopMs { get; init; } = 800;
+    public int OverheadRepositionBudgetMs { get; init; } = 4500;
     public double BodyAlignToleranceDeg { get; init; } = 25.0;
     public int BodyAlignTapMs { get; init; } = 180;
     public int BodyAlignSettleMs { get; init; } = 160;
@@ -121,9 +128,16 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(SafeDismountMaxProbeMeters) || SafeDismountMaxProbeMeters is < 2.0 or > 20.0 ||
             !double.IsFinite(SafeDismountMarginMeters) || SafeDismountMarginMeters is < 0.0 or > 3.0 ||
             !double.IsFinite(DashAimToleranceDeg) || DashAimToleranceDeg <= 0 || DashAimToleranceDeg > AimToleranceDeg ||
+            ConfirmedBearingTtlMs is < 500 or > 10000 ||
             !double.IsFinite(PreDashDropMeters) || PreDashDropMeters is < 0 or > 4.0 ||
             !double.IsFinite(PreDashMinViewpointAltMeters) || PreDashMinViewpointAltMeters is < 0.2 or > 8.0 ||
             PreDashSettleMs is < 50 or > 1000 ||
+            !double.IsFinite(OverheadDropRadiusMeters) || OverheadDropRadiusMeters is < 0.8 or > 4.0 ||
+            !double.IsFinite(OverheadRepositionClimbMeters) || OverheadRepositionClimbMeters is < 0 or > 3.0 ||
+            OverheadRepositionMaxHops is < 1 or > 6 ||
+            OverheadRepositionMinHopMs is < 60 or > 500 ||
+            OverheadRepositionMaxHopMs < OverheadRepositionMinHopMs || OverheadRepositionMaxHopMs > 1500 ||
+            OverheadRepositionBudgetMs is < 1000 or > 12000 ||
             !double.IsFinite(BodyAlignToleranceDeg) || BodyAlignToleranceDeg is < 5 or > 90 ||
             BodyAlignTapMs is < 60 or > 400 || BodyAlignSettleMs is < 50 or > 600 ||
             SweepWindowSettleMs is < 100 or > 1000 ||
@@ -328,8 +342,10 @@ public static class ChestFlightMath
         WorldPoint position, double currentZ, WorldPoint chest, double chestZ,
         double[]? bakedRadii, AtlasInfo? atlas, NavMeshPack? mesh, ChestHandoffOptions options)
     {
-        if (double.IsFinite(currentZ) && currentZ - chestZ >= options.SafeDismountMaxDropMeters)
-            return false;
+        double dist = position.DistanceTo(chest);
+        // Directly above the chest platform itself: dropping vertically lands on the chest, never off a cliff.
+        if (dist <= options.OverheadDropRadiusMeters)
+            return true;
         if (mesh != null && atlas != null)
         {
             const double checkR = 0.75;
@@ -343,11 +359,26 @@ public static class ChestFlightMath
         }
         if (bakedRadii is { Length: 8 })
         {
-            double dist = position.DistanceTo(chest);
-            if (dist <= 0.8) return true;
-            return dist <= bakedRadii[DismountSector(chest, position)];
+            double sectorRadius = bakedRadii[DismountSector(chest, position)];
+            double maxBakedRadius = Math.Max(0.0, Math.Round(options.SafeDismountMaxProbeMeters - options.SafeDismountMarginMeters, 1));
+            // A maxed-out sector radius means zero cliff drop was detected out to the probe horizon (open flat terrain).
+            if (sectorRadius >= maxBakedRadius - 1e-6)
+                return true;
+            return dist <= sectorRadius;
         }
         return true;
+    }
+
+    public static int PlanOverheadHopMs(double distanceMeters, ChestHandoffOptions options, double? effectiveSpeed = null)
+    {
+        if (!double.IsFinite(distanceMeters) || distanceMeters <= options.OverheadDropRadiusMeters)
+            return 0;
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
+        double mps = options.MountedMetersPerSecond * speedScale;
+        double travel = Math.Max(0.8, distanceMeters - 1.2);
+        int rawMs = (int)Math.Round(1000.0 * travel / mps);
+        return Math.Clamp(rawMs, options.OverheadRepositionMinHopMs, options.OverheadRepositionMaxHopMs);
     }
 
     private static double? SampleFloorBelow(AtlasInfo atlas, NavMeshPack mesh, WorldPoint pt, double ceilingZ)

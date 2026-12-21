@@ -70,6 +70,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         ResetSweepEvidence();
         ResetAim();
         ResetTouchdownState();
+        ResetOverheadState();
         // Keep the popup watermark until the next run, including during transit.
     }
 
@@ -414,6 +415,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     {
         if (scene.Flying)
         {
+            if (_overheadPhase != OverheadPhase.None)
+                return AdvanceOverheadReposition(scene, run);
             double distance = _position.DistanceTo(Chest.ToWorld2D());
             if (_dashAwaitingSettleLog)
             {
@@ -422,11 +425,11 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 run.Log.Add("dailyChests.dash",
                     $"{_spec.ChestId} settle seg={_dashSegmentsDone}/{_dashSegmentLimit} dist={distance:F1}m moved={moved:F1}m");
             }
-            if (_dashDone) return TrySafeDismount(run, "dash_done");
+            if (_dashDone) return TryOverheadRepositionOrDismount(scene, run, "dash_done");
             if (distance <= _options.DashStopRadiusMeters)
             {
                 _dashDone = true;
-                return TrySafeDismount(run, "arrived_radius");
+                return TryOverheadRepositionOrDismount(scene, run, "arrived_radius");
             }
             if (_dashSegmentsDone > 0 &&
                 ChestFlightMath.ShouldStopDashRetry(distance, _dashSegmentStartDist, _dashSegmentsDone, _dashSegmentLimit, _options))
@@ -434,7 +437,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 _dashDone = true;
                 run.Log.Add("dailyChests.dash",
                     $"{_spec.ChestId} stop reason=stalled seg={_dashSegmentsDone}/{_dashSegmentLimit} dist={distance:F1}m");
-                return TrySafeDismount(run, "dash_stalled");
+                return TryOverheadRepositionOrDismount(scene, run, "dash_stalled");
             }
             if (TryPreDashDrop(run, scene) is { } drop) return drop;
             if (AimForDash(scene, snap, run, distance) is { } aiming) return aiming;
@@ -444,7 +447,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             if (_dashSegmentLimit <= 0 || limitMs <= 0)
             {
                 _dashDone = true;
-                return TrySafeDismount(run, "dash_zero");
+                return TryOverheadRepositionOrDismount(scene, run, "dash_zero");
             }
             ClearWait();
             _window.Reset();
@@ -491,8 +494,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             bool finished = stopReason != "segment_time" || _dashSegmentsDone >= _dashSegmentLimit;
             _dashDone = finished;
             _dashAwaitingSettleLog = scene.Flying && stopReason == "segment_time";
-            _lostAt = _searchTurns = _searchSide = 0;
-            _confirmedStamp = -1;
+            _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
+            _confirmedAtMs = 0;
             _window.Reset();
             run.Release();
             run.Log.Add("dailyChests.dash",

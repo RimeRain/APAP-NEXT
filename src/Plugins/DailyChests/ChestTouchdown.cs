@@ -7,8 +7,14 @@ namespace Apap.Plugins.DailyChests;
 public sealed partial class ChestHandoffController
 {
     private enum TouchdownPhase { None, Descending, ConfirmLanded, Ascending }
+    private enum OverheadPhase { None, Hopping }
 
     private TouchdownPhase _touchdownPhase;
+    private OverheadPhase _overheadPhase;
+    private bool _overheadAttempted, _overheadBraking;
+    private int _overheadHops, _overheadTurns;
+    private long _overheadStartMs;
+    private double _overheadBestDist = double.PositiveInfinity;
     private double _pendingTouchdownFloorZ, _touchdownAscendBaseZ, _touchdownAscendTotalMeters;
     private long _touchdownStartMs, _touchdownHoldEndMs, _touchdownLandedSince;
     private long _touchdownAscendStartMs, _touchdownAscendEndMs, _touchdownRelaunchWaitSince;
@@ -25,6 +31,15 @@ public sealed partial class ChestHandoffController
         _touchdownWasGrounded = _touchdownRelaunchRetried = false;
         _touchdownSawHeading = null;
         _ascendWindow.Reset();
+    }
+
+    private void ResetOverheadState()
+    {
+        _overheadPhase = OverheadPhase.None;
+        _overheadAttempted = _overheadBraking = false;
+        _overheadHops = _overheadTurns = 0;
+        _overheadStartMs = 0;
+        _overheadBestDist = double.PositiveInfinity;
     }
 
     private double? ResolveTouchdownFloorZ()
@@ -198,10 +213,7 @@ public sealed partial class ChestHandoffController
             _returnZ = TargetZ;
             if (_touchdownWasGrounded) _game.ConfirmLaunch(_touchdownAscendStartMs);
             if (_ascendWindow.Best is { } hit)
-            {
-                RememberChest(hit, _ascendWindow.BestHeading ?? scene.CameraDeg);
-                _confirmedStamp = _lastStamp;
-            }
+                RememberChest(hit, _ascendWindow.BestHeading ?? scene.CameraDeg, now);
             string hitTag = _ascendWindow.Best is { } hb ? $"{hb.Confidence:F2}@({hb.CenterX:F2},{hb.CenterY:F2})" : "prompt";
             run.Log.Add("dailyChests.touchdown",
                 $"{_spec.ChestId} ascend_visual_hit={hitTag} z={_z:F2} targetZ={TargetZ:F2} frac={frac:F2}");
@@ -268,6 +280,127 @@ public sealed partial class ChestHandoffController
         _ready = now + _options.SettleMs;
         ClearWait();
         return Pending;
+    }
+
+    // Post-dash overhead drop: if already within <= OverheadDropRadiusMeters (2.0m) of the chest XY,
+    // dismount straight onto the chest; otherwise climb +1m once and micro-hop onto the chest XY before T.
+    private HandoffStepResult TryOverheadRepositionOrDismount(Scene scene, RunContext run, string reason)
+    {
+        if (_segment.WalkApproach != null || _segment.TouchdownResetsByWaypointIndex != null)
+            return Dismount(run);
+        double dist = _position.DistanceTo(Chest.ToWorld2D());
+        if (dist <= _options.OverheadDropRadiusMeters)
+            return Dismount(run);
+        if (_overheadAttempted || !scene.Flying)
+            return TrySafeDismount(run, reason);
+
+        _dashDone = true;
+        _overheadAttempted = true;
+        _overheadPhase = OverheadPhase.Hopping;
+        _overheadBraking = false;
+        _overheadHops = _overheadTurns = 0;
+        _overheadStartMs = run.NowMs;
+        _overheadBestDist = dist;
+        _noCameraSince = 0;
+        ClearWait();
+
+        double climb = _options.OverheadRepositionClimbMeters;
+        if (climb > 0)
+        {
+            long now = run.NowMs;
+            var (ms, meters) = _game.StationaryAdjustment(now, climb, _options.MaxVerticalHoldMs);
+            if (ms <= 0)
+            {
+                double? speed = EffectiveFlightSpeed(now);
+                int fallbackMs = ChestFlightMath.VerticalHoldMs(climb, _options, speed);
+                if (fallbackMs > 0)
+                {
+                    ms = fallbackMs;
+                    meters = ChestFlightMath.AfterHold(_z, fallbackMs / 1000.0, _options.Flight, speed) - _z;
+                }
+            }
+            if (ms > 0)
+            {
+                double before = _z;
+                _z += meters;
+                run.Log.Add("dailyChests.reposition",
+                    $"{_spec.ChestId} climb reason={reason} dist={dist:F1}m z={before:F2}->{_z:F2} ms={ms}");
+                return Key(run, "jump", ms, _options.PreDashSettleMs);
+            }
+        }
+        return AdvanceOverheadReposition(scene, run);
+    }
+
+    private HandoffStepResult AdvanceOverheadReposition(Scene scene, RunContext run)
+    {
+        if (_overheadBraking)
+        {
+            _overheadBraking = false;
+            ClearWait();
+            return Key(run, "backward", _options.BrakeMs, _options.BrakeSettleMs);
+        }
+        double dist = _position.DistanceTo(Chest.ToWorld2D());
+        if (dist <= _options.OverheadDropRadiusMeters)
+        {
+            run.Log.Add("dailyChests.reposition", $"{_spec.ChestId} arrived dist={dist:F1}m hops={_overheadHops}");
+            _overheadPhase = OverheadPhase.None;
+            return Dismount(run);
+        }
+
+        string? stopReason = null;
+        if (_overheadHops > 0 && dist > _overheadBestDist + 0.8) stopReason = "overshoot";
+        else if (_overheadHops >= 2 && _overheadBestDist - dist < 0.5) stopReason = "stalled";
+        else if (_overheadHops >= _options.OverheadRepositionMaxHops) stopReason = "max_hops";
+        else if (run.NowMs - _overheadStartMs >= _options.OverheadRepositionBudgetMs) stopReason = "budget";
+        if (dist < _overheadBestDist) _overheadBestDist = dist;
+
+        if (stopReason != null)
+        {
+            run.Log.Add("dailyChests.reposition", $"{_spec.ChestId} done reason={stopReason} dist={dist:F1}m hops={_overheadHops}");
+            _overheadPhase = OverheadPhase.None;
+            return TrySafeDismount(run, "reposition_" + stopReason);
+        }
+
+        if (scene.CameraDeg is not { } cam || !double.IsFinite(cam))
+        {
+            if (_noCameraSince == 0) _noCameraSince = run.NowMs;
+            if (run.NowMs - _noCameraSince < _options.CameraMissingFallbackMs)
+            {
+                LogWait(run, run.NowMs, "reposition_no_camera", scene, null);
+                return Pending;
+            }
+            run.Log.Add("dailyChests.reposition", $"{_spec.ChestId} done reason=no_camera dist={dist:F1}m");
+            _overheadPhase = OverheadPhase.None;
+            return TrySafeDismount(run, "reposition_no_camera");
+        }
+        _noCameraSince = 0;
+
+        double yaw = Geometry.Turn(cam, Geometry.Bearing(_position, Chest.ToWorld2D()));
+        if (Math.Abs(yaw) > _options.AimToleranceDeg)
+        {
+            if (++_overheadTurns <= 4)
+            {
+                ClearWait();
+                return Turn(run, yaw);
+            }
+            run.Log.Add("dailyChests.reposition", $"{_spec.ChestId} done reason=turn_cap dist={dist:F1}m");
+            _overheadPhase = OverheadPhase.None;
+            return TrySafeDismount(run, "reposition_turn_cap");
+        }
+
+        int hopMs = ChestFlightMath.PlanOverheadHopMs(dist, _options, EffectiveFlightSpeed(run.NowMs));
+        if (hopMs <= 0)
+        {
+            _overheadPhase = OverheadPhase.None;
+            return Dismount(run);
+        }
+        _overheadHops++;
+        _overheadTurns = 0;
+        _overheadBraking = true;
+        ClearWait();
+        run.Log.Add("dailyChests.reposition",
+            $"{_spec.ChestId} hop={_overheadHops}/{_options.OverheadRepositionMaxHops} dist={dist:F1}m ms={hopMs}");
+        return Key(run, "forward", hopMs, 0);
     }
 
     // Guards against dismounting into a >= 3m cliff drop after overshooting a cliff-edge chest.

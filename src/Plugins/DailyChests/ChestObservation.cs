@@ -10,9 +10,9 @@ public sealed partial class ChestHandoffController
     private (double Heading, double Score)? _suspect;
     private double? _recheckHeading;
     private double? _lastBearing;
-    private long _lostAt, _confirmedStamp;
+    private long _lostAt, _confirmedAtMs;
     private bool _mapDashUsed, _preDashDropped, _bodyAligned;
-    private int _searchSide, _searchTurns;
+    private int _searchSide, _searchTurns, _aimTurns;
 
     private double SweepHeading => _recheckHeading ?? _angles[_angle];
 
@@ -26,17 +26,25 @@ public sealed partial class ChestHandoffController
     private void ResetAim()
     {
         _lastBearing = null;
-        _confirmedStamp = -1;
-        _lostAt = _searchTurns = _searchSide = 0;
+        _confirmedAtMs = 0;
+        _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
         _window.Reset();
     }
 
-    private void RememberChest(ChestDetectionBox box, double? facing)
+    private bool HasFreshConfirmedBearing(long nowMs) =>
+        _lastBearing.HasValue && _confirmedAtMs > 0 && nowMs - _confirmedAtMs <= _options.ConfirmedBearingTtlMs;
+
+    private void RememberChest(ChestDetectionBox box, double? facing, long nowMs, bool resetAimTurns = true)
     {
+        int prevAimTurns = _aimTurns;
         ResetAim();
+        if (!resetAimTurns) _aimTurns = prevAimTurns;
         _lastChestCenterX = box.CenterX;
         if (facing is double yaw && double.IsFinite(yaw))
+        {
             _lastBearing = yaw + (box.CenterX - .5) * _options.HorizontalFovDeg;
+            _confirmedAtMs = nowMs;
+        }
     }
 
     // After confirming a chest from an elevated outdoor viewpoint (e.g. +1.6m), drop 1.0m to +0.6m
@@ -101,10 +109,7 @@ public sealed partial class ChestHandoffController
             $"{_spec.ChestId} yaw={heading:F1} frames={_window.Frames} hits={_window.Hits} confirmed={_window.Confirmed} recheck={_recheckHeading.HasValue}");
         var confirmed = _window.Confirmed ? best : null;
         if (confirmed != null)
-        {
-            RememberChest(confirmed, heading);
-            _confirmedStamp = _lastStamp;
-        }
+            RememberChest(confirmed, heading, run.NowMs);
         else _window.Reset();
         return confirmed;
     }
@@ -122,27 +127,36 @@ public sealed partial class ChestHandoffController
         {
             double visibleOffset = (visible.CenterX - .5) * _options.HorizontalFovDeg;
             _noCameraSince = 0;
-            RememberChest(visible, camOpt);
-            _confirmedStamp = _lastStamp;
-            if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg)
+            RememberChest(visible, camOpt, run.NowMs, resetAimTurns: false);
+            if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg && _aimTurns < 5)
             {
+                _aimTurns++;
                 ClearWait();
                 return Turn(run, visibleOffset);
             }
             if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
             return null;
         }
 
-        // 2. Just-confirmed bearing from SweepVisual (even if current frame momentarily flickered).
-        if (_confirmedStamp == _lastStamp && _lastBearing is double bearing && camOpt is double camNow)
+        // 2. Freshly confirmed bearing from SweepVisual / AimForDash (survives Turn / BodyAlign / center-screen occlusion).
+        if (HasFreshConfirmedBearing(run.NowMs) && _lastBearing is double bearing && camOpt is double camNow)
         {
             double offset = Geometry.Turn(camNow, bearing);
             if (Math.Abs(offset) > _options.DashAimToleranceDeg)
             {
+                if (++_aimTurns > 5)
+                {
+                    _confirmedAtMs = 0;
+                    _aimTurns = 0;
+                    if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
+                    return Exit(run, Review("approach_turn_failed", run.NowMs));
+                }
                 ClearWait();
                 return Turn(run, offset);
             }
             if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
             return null;
         }
 
@@ -168,7 +182,7 @@ public sealed partial class ChestHandoffController
         {
             if (++_searchTurns > 5)
             {
-                if (_dashSegmentsDone > 0) return TrySafeDismount(run, "aim_turn_cap");
+                if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
                 return Exit(run, Review("approach_turn_failed", run.NowMs));
             }
             ClearWait();
@@ -186,11 +200,15 @@ public sealed partial class ChestHandoffController
         if (!_window.Add(box, camera)) return Pending;
         if (_window.Confirmed && _window.Best is { } hit)
         {
-            RememberChest(hit, _window.BestHeading ?? camera);
-            _confirmedStamp = _lastStamp;
+            RememberChest(hit, _window.BestHeading ?? camera, run.NowMs, resetAimTurns: false);
             double offset = Geometry.Turn(camera, _lastBearing!.Value);
-            if (Math.Abs(offset) > _options.DashAimToleranceDeg) return Turn(run, offset);
+            if (Math.Abs(offset) > _options.DashAimToleranceDeg && _aimTurns < 5)
+            {
+                _aimTurns++;
+                return Turn(run, offset);
+            }
             if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
             return null;
         }
         _window.Reset();
@@ -215,7 +233,7 @@ public sealed partial class ChestHandoffController
             run.Log.Add("dailyChests.dash", $"{_spec.ChestId} map_aim yaw={map:F1} dist={distance:F1}");
             return null;
         }
-        if (_dashSegmentsDone > 0) return TrySafeDismount(run, "aim_lost_after_dash");
+        if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_lost_after_dash");
         return Exit(run, Review("approach_lost_target", run.NowMs));
     }
 }

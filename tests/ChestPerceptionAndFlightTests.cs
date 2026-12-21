@@ -577,8 +577,17 @@ internal static partial class Program
             "zero-navmesh baked 8-sector guard blocks dismount when overshot onto cliff side");
         Check(ChestFlightMath.IsSafeToDismount(onFlatSide, 101.6, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
             "zero-navmesh baked 8-sector guard permits dismount on safe flat side");
-        Check(!ChestFlightMath.IsSafeToDismount(onFlatSide, 103.5, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
-            "dismount guard blocks dismount when flying >=3m above chest elevation");
+        var farFlatSide = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 3, 0); // 11m west on flat side (maxed-out 7.0m sector)
+        Check(ChestFlightMath.IsSafeToDismount(farFlatSide, 101.6, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "maxed-out flat sector permits dismount beyond 8m probe horizon instead of false cliff block");
+        var overChestCenter = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 15.5, 0); // 1.5m from chest center (within 2.0m overhead drop zone)
+        Check(ChestFlightMath.IsSafeToDismount(overChestCenter, 105.0, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "dismounting directly above chest platform (<=2m) is allowed even when hovering high");
+        Check(ChestFlightMath.PlanOverheadHopMs(1.8, calOpts, 900) == 0 &&
+            ChestFlightMath.PlanOverheadHopMs(3.0, calOpts, 900) is >= 140 and <= 300 &&
+            ChestFlightMath.PlanOverheadHopMs(12.0, calOpts, 900) == calOpts.OverheadRepositionMaxHopMs &&
+            ChestFlightMath.PlanOverheadHopMs(5.0, calOpts, 1050) < ChestFlightMath.PlanOverheadHopMs(5.0, calOpts, 800),
+            "overhead XY reposition hop scales with distance and mount speed within safe bounds");
 
         // Baked JSON parsing for safe_dismount_radii.
         const string bakedWithRadii = """
@@ -652,12 +661,20 @@ internal static partial class Program
         revLedger.MarkSaved(revCycle, 2);
         Check(revLedger.PendingWrites().Length == 0, "current revision mark clears dirty flag");
 
-        // Pre-dash drop, touchdown hover floor, and tight dash aim defaults.
-        Check(calOpts.PreDashDropMeters == 1.0 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
+        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, and tight dash aim.
+        Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
+            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
+            calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
             calOpts.DashAimToleranceDeg == 3.0 && calOpts.MaxSweepTurnsPerAngle == 5,
-            "pre-dash 1.0m drop, 1.0m flying touchdown hover floor, 3 deg dash aim tolerance, and 5 sweep turns configured");
+            "option A defaults configured cleanly");
         bool badPreDashRejected = false;
         try { new ChestHandoffOptions { PreDashDropMeters = 5.0 }.Validate(); } catch (DataError) { badPreDashRejected = true; }
         Check(badPreDashRejected, "invalid PreDashDropMeters rejected");
+        bool badTtlRejected = false;
+        try { new ChestHandoffOptions { ConfirmedBearingTtlMs = 100 }.Validate(); } catch (DataError) { badTtlRejected = true; }
+        Check(badTtlRejected, "invalid ConfirmedBearingTtlMs rejected");
+        bool badOverheadRejected = false;
+        try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
+        Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
     }
 }

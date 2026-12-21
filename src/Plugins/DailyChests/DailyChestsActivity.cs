@@ -100,6 +100,7 @@ public sealed class DailyChestsActivity : IActivity
     private GroundTravel? _travel;
     private bool _targetSet;
     private bool _continuous;
+    private bool _freshResume;
     private WorldPoint? _hint;
     private Mode _mode = Mode.Traveling;
     private ChestCheckpointSpec? _activeCheckpoint;
@@ -159,6 +160,7 @@ public sealed class DailyChestsActivity : IActivity
         _handoffWaitSince = _handoffWaitLogged = 0;
         _handoffWaitReason = "";
         _continuous = false;
+        _freshResume = false;
     }
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
@@ -283,10 +285,12 @@ public sealed class DailyChestsActivity : IActivity
                 return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
             }
 
-            // Avoid forcing a full big-map Reobserve when the mount remained airborne near the viewpoint.
+            // Avoid forcing a full big-map Reobserve when the mount remained airborne near the viewpoint,
+            // while clearing stale pre-chest heading/motion so GroundTravel aligns cleanly before accelerating.
             if (step.Outcome?.Recovery == RecoveryHint.OffMountDrifted)
                 _travel.Reobserve();
             _continuous = step.FlightRestored;
+            _freshResume = true;
             _hint = run.Live.Pose;
             AdvanceWaypoint(run);
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
@@ -336,7 +340,8 @@ public sealed class DailyChestsActivity : IActivity
                 Rejoin = null,
                 Status = "dailyChests.transit"
             });
-            _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length);
+            _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length, keepMotion: !_freshResume);
+            _freshResume = false;
             _targetSet = true;
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
                 ? $"{segment.SegmentId} wp={_waypointIndex} {bound.ChestId}"
@@ -629,6 +634,7 @@ public sealed class DailyChestsActivity : IActivity
         _travel = null;
         _targetSet = false;
         _continuous = false;
+        _freshResume = false;
         _hint = null;
     }
 

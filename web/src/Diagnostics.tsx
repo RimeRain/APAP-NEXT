@@ -11,13 +11,13 @@ function Export() {
   const { home, saveSettings, savingSettings } = useWorkspace()
   const { run, busy } = useAction()
   const active = useActive()
-  const [images, setImages] = useState(3)
+  const [images, setImages] = useState(15)
   return <section className="panel stack panel-section">
     <Caption>{t('diagnostics.title')}</Caption>
     <p>{t('diagnostics.text')}</p>
     <Field label={t('diagnostics.frames')} help={images > 0 ? t('diagnostics.privacy') : undefined}>
       <select value={images} onChange={e => setImages(Number(e.target.value))}>
-        {[0, 1, 2, 3].map(n => <option key={n} value={n}>
+        {[0, 1, 3, 15].map(n => <option key={n} value={n}>
           {n ? t('diagnostics.images', { n }) : t('diagnostics.noImages')}
         </option>)}
       </select>

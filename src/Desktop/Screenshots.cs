@@ -9,7 +9,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private sealed record ShotResult(int Sequence, string? File, string? Error);
-    private sealed record FeedbackMarkResult(int Sequence, bool Developer);
+    private sealed record FeedbackMarkResult(int Sequence, bool Developer, int Count);
     private sealed record QuickCaptureItem(
         int Index,
         DateTimeOffset CapturedAt,
@@ -20,7 +20,7 @@ internal sealed partial class Workbench
         bool DeveloperMode);
 
     private volatile ShotResult _shot = new(0, null, null);
-    private volatile FeedbackMarkResult _feedbackMark = new(0, false);
+    private volatile FeedbackMarkResult _feedbackMark = new(0, false, 0);
     private int _savingShot;
     private int _quickCaptureIndex;
     private readonly CancellationTokenSource _shotStop = new();
@@ -107,7 +107,7 @@ internal sealed partial class Workbench
             {
                 try
                 {
-                    _diagnostics.RecordIncidentFromFrame("user_mark", item.DeveloperMode ? "f11_dev" : "f11",
+                    int total = _diagnostics.RecordIncidentFromFrame("user_mark", item.DeveloperMode ? "f11_dev" : "f11",
                         item.CapturedAt, item.Frame, item.State, item.Atlas, item.FlightSpeed);
                     if (item.DeveloperMode)
                     {
@@ -120,9 +120,9 @@ internal sealed partial class Workbench
                         string poseText = live.Pose is { } p && atlas.MetersPerPixel > 0
                             ? $"({Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 1):F1},{Math.Round(atlas.Height / 2.0 - p.Y / atlas.MetersPerPixel, 1):F1})"
                             : "none";
-                        _log.Add("dailyChests.feedbackMark", $"n{item.Index:D4} mapXY={poseText} fly={live.Flying} status={live.Status}");
+                        _log.Add("dailyChests.feedbackMark", $"n{item.Index:D4} count={total} mapXY={poseText} fly={live.Flying} status={live.Status}");
                     }
-                    _feedbackMark = new(_feedbackMark.Sequence + 1, item.DeveloperMode);
+                    _feedbackMark = new(_feedbackMark.Sequence + 1, item.DeveloperMode, total);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex)

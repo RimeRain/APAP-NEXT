@@ -284,24 +284,28 @@ internal static partial class Program
         try { new ChestHandoffOptions { MaxWalkTurns = 0 }.Validate(); } catch (DataError) { badWalkTurnsRejected = true; }
         Check(badWalkTurnsRejected, "invalid MaxWalkTurns rejected");
 
-        Check(cfg.DashMaxMs == 1600 && cfg.DashMinSegments == 2 && cfg.DashMaxSegments == 6,
-            "segmented dash caps each W hold at 1.6s with dynamic segment budget");
+        Check(cfg.DashMaxMs == 1200 && cfg.DashMinSegments == 2 && cfg.DashMaxSegments == 8 && Math.Abs(cfg.DashSegmentMeters - 3.5) < 1e-6,
+            "segmented dash caps each W hold at 1.2s with 3.5m steps and 8-segment cap");
         Check(ChestFlightMath.PlanDashSegments(2.0, cfg) == 0,
             "within dash stop radius needs zero dash segments");
         Check(ChestFlightMath.PlanDashSegments(6.0, cfg) == 2 &&
-            ChestFlightMath.PlanDashSegments(9.0, cfg) == 2 &&
-            ChestFlightMath.PlanDashSegments(11.0, cfg) == 2,
-            "typical 6-11m viewpoints allocate 2 segments of up to 1.6s");
-        Check(ChestFlightMath.PlanDashSegments(15.6, cfg) == 3 &&
-            ChestFlightMath.PlanDashSegments(28.3, cfg) == 6 &&
-            ChestFlightMath.PlanDashSegments(50.0, cfg) == 6,
-            "far override viewpoints scale segments up to configured cap");
+            ChestFlightMath.PlanDashSegments(7.5, cfg) == 3 &&
+            ChestFlightMath.PlanDashSegments(11.0, cfg) == 4,
+            "typical 6-11m viewpoints allocate 2-4 segments of up to 1.2s");
+        Check(ChestFlightMath.PlanDashSegments(15.6, cfg) == 5 &&
+            ChestFlightMath.PlanDashSegments(27.8, cfg) == 8 &&
+            ChestFlightMath.PlanDashSegments(50.0, cfg) == 8,
+            "far override viewpoints scale segments up to configured 8-segment cap");
         Check(ChestFlightMath.PlanDashSegmentMs(2.0, cfg) == 0 &&
-            ChestFlightMath.PlanDashSegmentMs(9.0, cfg) == 1600 &&
-            ChestFlightMath.PlanDashSegmentMs(28.3, cfg) == 1600,
-            "every single dash burst stays capped at 1.6s regardless of viewpoint distance");
-        int shortDashMs = ChestFlightMath.PlanDashSegmentMs(3.0, cfg);
-        Check(shortDashMs is >= 500 and < 1200,
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg) == 1200 &&
+            ChestFlightMath.PlanDashSegmentMs(28.3, cfg) == 1200,
+            "every single dash burst stays capped at 1.2s at 900 base speed");
+        Check(ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 1026) is >= 1000 and < 1100 &&
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 850) == 1200 &&
+            ChestFlightMath.PlanDashSegmentMs(9.0, cfg, effectiveSpeed: 700) == 1200,
+            "dash burst scales down for fast mounts and enforces hard 1.2s cap for slow mounts");
+        int shortDashMs = ChestFlightMath.PlanDashSegmentMs(2.6, cfg);
+        Check(shortDashMs is >= 400 and < 1000,
             "short remaining distance scales dash burst down to prevent overshoot");
         Check(!ChestFlightMath.ShouldStopDashRetry(9.2, 15.6, 1, 3, cfg),
             "normal segment progress allows next segmented burst");
@@ -498,5 +502,179 @@ internal static partial class Program
         Check(ChestFlightMath.VerticalHoldMs(116.8 - td1Arr, tdHandoff) == 0 &&
               ChestFlightMath.VerticalHoldMs(150.5 - td2Arr, tdHandoff) == 0,
             "handoff sends zero corrective altitude pulses after force-touchdown");
+
+        // Empty-sweep safe touchdown calibration: 10m press hold + speed-aware recovery + 3m flat floor filter.
+        var calFlight = new ChestPlannerOptions(AscendMetersPerSecond: 9.0, DescendMetersPerSecond: 9.0, AscendDeadSeconds: 0.06, DescendDeadSeconds: 0.03);
+        var calOpts = new ChestHandoffOptions { Flight = calFlight };
+        calOpts.Validate();
+        int tdHold900 = ChestFlightMath.TouchdownHoldMs(10.0, 900, calOpts);
+        int tdHold1026 = ChestFlightMath.TouchdownHoldMs(10.0, 1026, calOpts);
+        Check(tdHold900 is >= 1100 and <= 1180 && tdHold1026 < tdHold900 && tdHold1026 >= 950,
+            "10m touchdown hold scales with real OCR flight speed");
+        int fastLiftMs = ChestFlightMath.VerticalHoldMs(1.6, calOpts, effectiveSpeed: 1026);
+        double fastAfter = ChestFlightMath.AfterHold(100.0, fastLiftMs / 1000.0, calFlight, effectiveSpeed: 1026);
+        Check(Math.Abs(fastAfter - 101.6) < 0.05, "speed-aware post-touchdown lift restores exact 1.6m target altitude before resweep");
+        int stepLiftMs = ChestFlightMath.VerticalHoldMs(3.6, calOpts, effectiveSpeed: 900);
+        double stepAfter = ChestFlightMath.AfterHold(98.0, stepLiftMs / 1000.0, calFlight, effectiveSpeed: 900);
+        Check(Math.Abs(stepAfter - 101.6) < 0.05, "lower-floor viewpoint lifts over 2m ledge back to chest+1.6m before resweep");
+
+        int fgw = 40;
+        var flatAtlas = new AtlasInfo("sprout-valley", "1", 80, 80, 1.0);
+        byte[] fTags = new byte[fgw * fgw];
+        ushort[] fGq = new ushort[fgw * fgw];
+        ushort[] fOq = new ushort[fgw * fgw];
+        Array.Fill(fGq, (ushort)1000); // 100.0m flat floor
+        Array.Fill(fOq, (ushort)65535);
+        for (int r = 0; r < fgw; r++)
+            for (int col = 28; col < fgw; col++)
+                fGq[r * fgw + col] = 850; // 85.0m cliff drop on east side (wx >= 16)
+        byte[] flatApnv = BuildSyntheticApnv(100, (ushort)fgw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, fTags, fGq, fOq, []);
+        var flatMesh = NavMeshPack.Parse("sprout-valley", flatApnv, 1.0, 0, 0);
+        var flatVp = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 0, 0);
+        var cliffEdgeVp = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 16, 0);
+        var midAirVp = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 0, 0);
+        Close(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, flatMesh, flatVp, 101.8, calOpts) ?? double.NaN,
+            100.0, "flat viewpoint within 4m drop approves safe touchdown floor Z");
+        Close(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, flatMesh, flatVp, 103.6, calOpts) ?? double.NaN,
+            100.0, "2m lower flat floor (3.6m drop from chest+1.6m) approves safe touchdown floor Z");
+        Check(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, flatMesh, midAirVp, 104.5, calOpts) == null,
+            "mid-air viewpoint >4m above floor rejects touchdown calibration");
+        Check(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, flatMesh, cliffEdgeVp, 101.8, calOpts) == null,
+            "cliff-edge viewpoint with steep 7x7 footprint spread rejects touchdown calibration");
+
+        // 7x7 diagonal cliff, ground obstacle, and overhead canopy checks (+-1.5m at 0.5m step).
+        ushort[] diagGq = (ushort[])fGq.Clone();
+        diagGq[21 * fgw + 21] = 850; // diagonal corner (+2,+2 cell) cliff drop while orthogonal +-1.5m stays flat
+        byte[] diagApnv = BuildSyntheticApnv(100, (ushort)fgw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, fTags, diagGq, fOq, []);
+        var diagMesh = NavMeshPack.Parse("sprout-valley", diagApnv, 1.0, 0, 0);
+        Check(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, diagMesh, flatVp, 101.8, calOpts) == null,
+            "7x7 dense check catches diagonal corner cliff missed by orthogonal 5-point cross");
+        ushort[] obsOq = (ushort[])fOq.Clone();
+        obsOq[20 * fgw + 21] = 1006; // 100.6m ground rock (>0.35m above 100.0m floor, below viewpoint)
+        byte[] obsApnv = BuildSyntheticApnv(100, (ushort)fgw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, fTags, fGq, obsOq, []);
+        var obsMesh = NavMeshPack.Parse("sprout-valley", obsApnv, 1.0, 0, 0);
+        Check(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, obsMesh, flatVp, 101.8, calOpts) == null,
+            "7x7 dense check rejects ground obstacle protruding >0.35m below viewpoint");
+        ushort[] canopyOq = (ushort[])fOq.Clone();
+        canopyOq[20 * fgw + 21] = 1200; // 120.0m high tree canopy well above 101.8m viewpoint
+        byte[] canopyApnv = BuildSyntheticApnv(100, (ushort)fgw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, fTags, fGq, canopyOq, []);
+        var canopyMesh = NavMeshPack.Parse("sprout-valley", canopyApnv, 1.0, 0, 0);
+        Close(ChestFlightMath.ResolveSafeTouchdownFloorZ(flatAtlas, canopyMesh, flatVp, 101.8, calOpts) ?? double.NaN,
+            100.0, "high overhead tree canopy above viewpoint does not falsely reject flat touchdown ground");
+
+        // 8-sector safe dismount cliff guard (live NavMesh + zero-NavMesh baked radii).
+        var cliffChest = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 14, 0);
+        var radii = ChestFlightMath.ResolveSafeDismountRadii(flatAtlas, flatMesh, cliffChest, 100.0, calOpts);
+        Check(radii is { Length: 8 } && radii[0] < 2.0 && radii[4] >= 5.0,
+            "8-sector safe dismount radii tightly cap cliff side (east) while keeping flat side (west) open");
+        var overCliff = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 18, 0);
+        var onFlatSide = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 11, 0);
+        Check(!ChestFlightMath.IsSafeToDismount(overCliff, 101.6, cliffChest, 100.0, null, flatAtlas, flatMesh, calOpts),
+            "live navmesh blocks airborne dismount over >=3m cliff drop");
+        Check(ChestFlightMath.IsSafeToDismount(onFlatSide, 101.6, cliffChest, 100.0, null, flatAtlas, flatMesh, calOpts),
+            "live navmesh permits dismount on flat side within 3m");
+        Check(!ChestFlightMath.IsSafeToDismount(overCliff, 101.6, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "zero-navmesh baked 8-sector guard blocks dismount when overshot onto cliff side");
+        Check(ChestFlightMath.IsSafeToDismount(onFlatSide, 101.6, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "zero-navmesh baked 8-sector guard permits dismount on safe flat side");
+        var farFlatSide = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 3, 0); // 11m west on flat side (maxed-out 7.0m sector)
+        Check(ChestFlightMath.IsSafeToDismount(farFlatSide, 101.6, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "maxed-out flat sector permits dismount beyond 8m probe horizon instead of false cliff block");
+        var overChestCenter = ChestCoordinateTransform.MapUnitsToWorld(flatAtlas, 15.5, 0); // 1.5m from chest center (within 2.0m overhead drop zone)
+        Check(ChestFlightMath.IsSafeToDismount(overChestCenter, 105.0, cliffChest, 100.0, radii, flatAtlas, null, calOpts),
+            "dismounting directly above chest platform (<=2m) is allowed even when hovering high");
+        Check(ChestFlightMath.PlanOverheadHopMs(1.8, calOpts, 900) == 0 &&
+            ChestFlightMath.PlanOverheadHopMs(3.0, calOpts, 900) is >= 140 and <= 300 &&
+            ChestFlightMath.PlanOverheadHopMs(12.0, calOpts, 900) == calOpts.OverheadRepositionMaxHopMs &&
+            ChestFlightMath.PlanOverheadHopMs(5.0, calOpts, 1050) < ChestFlightMath.PlanOverheadHopMs(5.0, calOpts, 800),
+            "overhead XY reposition hop scales with distance and mount speed within safe bounds");
+
+        // Baked JSON parsing for safe_dismount_radii.
+        const string bakedWithRadii = """
+            {
+              "schema_version":1,"map_id":"test-map",
+              "source_config_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+              "atlas":{"revision":"1","width":400,"height":400,"meters_per_pixel":1},
+              "teleports":[{"name":"start","ground_altitude_meters":100}],
+              "caves":[],
+              "chests":[{"chest_id":"c","world_xyz":[1,100,3],"viewpoint_map_xy":[30,10],
+                "viewpoint_altitude_above_chest_meters":1.6,"under_canopy":false,
+                "exit_policy":"InPlaceTakeoff","standing_z_meters":100.0,
+                "touchdown_floor_z":100.0,"safe_dismount_radii":[1.0,2.0,5.0,6.0,7.0,6.0,5.0,2.0]}],
+              "leg_nodes":[[0,10],[30,10]],"leg_ceilings":[[0,1,115]]
+            }
+            """;
+        var parsedRadii = ChestBakedStaticNav.ParseJson(bakedWithRadii, "test-map");
+        Check(parsedRadii.TryGetSafeDismountRadii("c") is { Length: 8 } pr && pr[0] == 1.0 && pr[4] == 7.0,
+            "baked static nav parses 8-sector safe_dismount_radii");
+        bool badRadiiRejected = false;
+        try { ChestBakedStaticNav.ParseJson(bakedWithRadii.Replace("[1.0,2.0,5.0,6.0,7.0,6.0,5.0,2.0]", "[1.0,2.0]"), "test-map"); }
+        catch (System.Text.Json.JsonException) { badRadiiRejected = true; }
+        Check(badRadiiRejected, "baked static nav rejects malformed safe_dismount_radii");
+
+        // Multi-frame ChestSweepWindow confirmation and early ascent confirmation.
+        var win = new ChestSweepWindow();
+        Check(!win.Add(null, 90) && !win.Add(null, 90) && win.Add(null, 90) && !win.Confirmed,
+            "sweep window finishes empty direction in 3 frames");
+        win.Reset();
+        var boxA = new ChestDetectionBox(0.50, 0.50, 0.08, 0.08, 0.85);
+        var boxB = new ChestDetectionBox(0.52, 0.51, 0.08, 0.08, 0.88);
+        Check(!win.Add(boxA, 90) && win.Add(boxB, 90) && win.Confirmed && win.ConfirmedEarly,
+            "sweep window confirms immediately on 2 consistent frames");
+        win.Reset();
+        var boxFar = new ChestDetectionBox(0.70, 0.50, 0.08, 0.08, 0.80);
+        Check(!win.Add(boxA, 90) && !win.Add(boxFar, 90) && !win.Confirmed && win.Add(boxA, 90) && win.Confirmed,
+            "inconsistent hits require 3rd hit before confirming");
+        Check(!win.Drifted(93, 5) && win.Drifted(102, 5), "sweep window detects heading drift");
+
+        // Aim bearing matching & reacquire sequence.
+        var originPt = new WorldPoint(100, 100);
+        var eastChest = new WorldPoint(112, 100);
+        var nearChest = new WorldPoint(103.4, 100);
+        double eastBearing = Geometry.Bearing(originPt, eastChest);
+        Check(ChestFlightMath.MatchesSearchBearing(originPt, eastChest, eastBearing, boxA, calOpts),
+            "centered chest matches search bearing");
+        Check(!ChestFlightMath.MatchesSearchBearing(originPt, eastChest, eastBearing + 120, boxA, calOpts),
+            "far off-bearing detection is filtered out");
+        Check(ChestFlightMath.MatchesSearchBearing(originPt, nearChest, eastBearing + 54, boxA, calOpts),
+            "close-range chest within 6m is not rejected by minimap bearing jitter");
+        Close(ChestFlightMath.ReacquireHeading(100, 0, 120), 85, "first reacquire probes -15 deg");
+        Close(ChestFlightMath.ReacquireHeading(100, 1, 120), 115, "second reacquire probes +15 deg");
+        Close(ChestFlightMath.ReacquireHeading(100, 2, 120), 120, "third reacquire falls back to map bearing");
+
+        // Shared VerticalMotion.Adjustment & DailyChestLedger revision tracking.
+        var fs = new FlightSpeed();
+        var adj = VerticalMotion.Adjustment(fs, 1000, 3.6, 1800);
+        Check(adj.Milliseconds is >= 400 and <= 520 && Math.Abs(adj.Meters - 3.6) < 0.15,
+            "shared VerticalMotion.Adjustment computes Stop-mode hold and expected rise");
+        var revLedger = new DailyChestLedger();
+        var revCycle = new DateOnly(2026, 12, 21);
+        revLedger.RecordOutcome("c1", revCycle, new ChestOutcome(ChestOutcomeStatus.CollectedNormal, RecoveryHint.InPlaceMounted, "ok",
+            Reward: new RewardEvidence(RewardKind.Yuni, 200, 0), MinSingleYuniChecked: 200), DateTimeOffset.UtcNow);
+        var pending1 = revLedger.PendingWrites();
+        Check(pending1.Length == 1 && pending1[0].Key == revCycle && pending1[0].Value == 1,
+            "ledger marks cycle dirty with revision 1 after outcome");
+        revLedger.RecordOutcome("c2", revCycle, new ChestOutcome(ChestOutcomeStatus.Empty, RecoveryHint.InPlaceMounted, "empty"), DateTimeOffset.UtcNow);
+        revLedger.MarkSaved(revCycle, pending1[0].Value);
+        Check(revLedger.PendingWrites().Length == 1 && revLedger.PendingWrites()[0].Value == 2,
+            "stale save completion never clears newer ledger revision");
+        revLedger.MarkSaved(revCycle, 2);
+        Check(revLedger.PendingWrites().Length == 0, "current revision mark clears dirty flag");
+
+        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, and tight dash aim.
+        Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
+            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
+            calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
+            calOpts.DashAimToleranceDeg == 3.0 && calOpts.MaxSweepTurnsPerAngle == 5,
+            "option A defaults configured cleanly");
+        bool badPreDashRejected = false;
+        try { new ChestHandoffOptions { PreDashDropMeters = 5.0 }.Validate(); } catch (DataError) { badPreDashRejected = true; }
+        Check(badPreDashRejected, "invalid PreDashDropMeters rejected");
+        bool badTtlRejected = false;
+        try { new ChestHandoffOptions { ConfirmedBearingTtlMs = 100 }.Validate(); } catch (DataError) { badTtlRejected = true; }
+        Check(badTtlRejected, "invalid ConfirmedBearingTtlMs rejected");
+        bool badOverheadRejected = false;
+        try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
+        Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
     }
 }

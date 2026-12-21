@@ -65,6 +65,7 @@ public sealed class DailyChestLedger : IDailyChestLedger
 
     private readonly Lock _gate = new();
     private readonly Dictionary<DateOnly, Dictionary<string, ChestLedgerEntry>> _byCycle = new();
+    private readonly Dictionary<DateOnly, long> _dirty = new();
 
     public DailyChestLedgerConfig Config { get; }
 
@@ -118,6 +119,7 @@ public sealed class DailyChestLedger : IDailyChestLedger
             }
 
             map.TryGetValue(chestId, out var existing);
+            _dirty[cycleDate] = _dirty.GetValueOrDefault(cycleDate) + 1;
             int attempts = (existing?.Attempts ?? 0) + 1;
 
             if (existing is not null && IsCollectedStatus(existing.Status) && !outcome.IsCollected)
@@ -175,7 +177,9 @@ public sealed class DailyChestLedger : IDailyChestLedger
         lock (_gate)
         {
             if (!_byCycle.TryGetValue(cycleDate, out var map)) return 0;
-            return chestIds.Count(map.Remove);
+            int count = chestIds.Count(map.Remove);
+            if (count > 0) _dirty[cycleDate] = _dirty.GetValueOrDefault(cycleDate) + 1;
+            return count;
         }
     }
 
@@ -198,7 +202,22 @@ public sealed class DailyChestLedger : IDailyChestLedger
 
     public void ClearCycle(DateOnly cycleDate)
     {
-        lock (_gate) _byCycle.Remove(cycleDate);
+        lock (_gate)
+        {
+            if (_byCycle.Remove(cycleDate))
+                _dirty[cycleDate] = _dirty.GetValueOrDefault(cycleDate) + 1;
+        }
+    }
+
+    public KeyValuePair<DateOnly, long>[] PendingWrites()
+    {
+        lock (_gate) return [.. _dirty];
+    }
+
+    public void MarkSaved(DateOnly cycle, long revision)
+    {
+        // A new result may have arrived while the desktop wrote the previous snapshot.
+        lock (_gate) if (_dirty.GetValueOrDefault(cycle) == revision) _dirty.Remove(cycle);
     }
 
     public string ExportJson(DateOnly cycleDate)

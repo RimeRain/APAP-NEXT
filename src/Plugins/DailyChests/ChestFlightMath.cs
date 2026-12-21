@@ -7,7 +7,20 @@ public sealed record ChestHandoffOptions
 {
     public ChestPlannerOptions Flight { get; init; } = new();
     public Func<string, double?>? BakedStandingZ { get; init; }
+    public Func<string, double?>? BakedTouchdownFloorZ { get; init; }
+    public Func<string, double[]?>? BakedSafeDismountRadii { get; init; }
     public Func<PlannedChestSegment, double?>? TakeoffGroundZ { get; init; }
+    public double EmptyTouchdownDepthMeters { get; init; } = 10.0;
+    public int EmptyTouchdownMaxHoldMs { get; init; } = 1800;
+    public int EmptyTouchdownSettleMs { get; init; } = 300;
+    public double EmptyTouchdownMaxDropMeters { get; init; } = 4.0;
+    public double EmptyTouchdownMaxSpreadMeters { get; init; } = 1.5;
+    public double EmptyTouchdownObstacleToleranceMeters { get; init; } = 0.35;
+    public double EmptyTouchdownHoverFloorMeters { get; init; } = 1.0;
+    public double SafeDismountMaxDropMeters { get; init; } = 3.0;
+    public double SafeDismountMaxProbeMeters { get; init; } = 8.0;
+    public double SafeDismountMarginMeters { get; init; } = 1.0;
+    public int SweepWindowSettleMs { get; init; } = 300;
     public double LaunchLiftMeters { get; init; } = 0;
     public double AltitudeToleranceMeters { get; init; } = .25;
     public double SurfaceToleranceMeters { get; init; } = 2;
@@ -20,8 +33,22 @@ public sealed record ChestHandoffOptions
     public int CombatTurnSettleMs { get; init; } = 90;
     public double SweepStepDeg { get; init; } = 45;
     public bool SweepFullCircle { get; init; } = false;
-    public int MaxSweepTurnsPerAngle { get; init; } = 3;
+    public int MaxSweepTurnsPerAngle { get; init; } = 5;
     public double AimToleranceDeg { get; init; } = 5;
+    public double DashAimToleranceDeg { get; init; } = 3.0;
+    public int ConfirmedBearingTtlMs { get; init; } = 2500;
+    public double PreDashDropMeters { get; init; } = 0.0;
+    public double PreDashMinViewpointAltMeters { get; init; } = 1.2;
+    public int PreDashSettleMs { get; init; } = 150;
+    public double OverheadDropRadiusMeters { get; init; } = 2.0;
+    public double OverheadRepositionClimbMeters { get; init; } = 1.0;
+    public int OverheadRepositionMaxHops { get; init; } = 3;
+    public int OverheadRepositionMinHopMs { get; init; } = 140;
+    public int OverheadRepositionMaxHopMs { get; init; } = 800;
+    public int OverheadRepositionBudgetMs { get; init; } = 4500;
+    public double BodyAlignToleranceDeg { get; init; } = 25.0;
+    public int BodyAlignTapMs { get; init; } = 180;
+    public int BodyAlignSettleMs { get; init; } = 160;
     public double HorizontalFovDeg { get; init; } = 75;
     public double MountedMetersPerSecond { get; init; } = 8.8;
     public double DismountLeadMeters { get; init; } = .45;
@@ -31,11 +58,11 @@ public sealed record ChestHandoffOptions
     public int BrakeMs { get; init; } = 55;
     public int BrakeSettleMs { get; init; } = 400;
     public int PromptBrakeSettleMs { get; init; } = 220;
-    public int DashMaxMs { get; init; } = 1600;
+    public int DashMaxMs { get; init; } = 1200;
     public int DashPulseMs { get; init; } = 350;
-    public double DashSegmentMeters { get; init; } = 5.5;
+    public double DashSegmentMeters { get; init; } = 3.5;
     public int DashMinSegments { get; init; } = 2;
-    public int DashMaxSegments { get; init; } = 6;
+    public int DashMaxSegments { get; init; } = 8;
     public double DashMinProgressMeters { get; init; } = 1.0;
     public double DashStopRadiusMeters { get; init; } = 2.2;
     public double DashOvershootMeters { get; init; } = 0.8;
@@ -90,6 +117,30 @@ public sealed record ChestHandoffOptions
             MaxStandingSlopeDeltaMeters < SurfaceToleranceMeters || MaxStandingSlopeDeltaMeters > 20.0 ||
             MaxVerticalHoldMs is < 500 or > 2000 ||
             MaxVerticalHoldMs <= (int)Math.Ceiling(Math.Max(Flight.AscendDeadSeconds, Flight.DescendDeadSeconds) * 1000) + 100 ||
+            !double.IsFinite(EmptyTouchdownDepthMeters) || EmptyTouchdownDepthMeters is < 1.0 or > 20.0 ||
+            EmptyTouchdownMaxHoldMs is < 500 or > 2500 ||
+            EmptyTouchdownSettleMs is < 100 or > 1500 ||
+            !double.IsFinite(EmptyTouchdownMaxDropMeters) || EmptyTouchdownMaxDropMeters is < 0.5 or > 8.0 ||
+            !double.IsFinite(EmptyTouchdownMaxSpreadMeters) || EmptyTouchdownMaxSpreadMeters is < 0.2 or > 4.0 ||
+            !double.IsFinite(EmptyTouchdownObstacleToleranceMeters) || EmptyTouchdownObstacleToleranceMeters is < 0.05 or > 2.0 ||
+            !double.IsFinite(EmptyTouchdownHoverFloorMeters) || EmptyTouchdownHoverFloorMeters is < 0.0 or > 3.0 ||
+            !double.IsFinite(SafeDismountMaxDropMeters) || SafeDismountMaxDropMeters is < 0.5 or > 10.0 ||
+            !double.IsFinite(SafeDismountMaxProbeMeters) || SafeDismountMaxProbeMeters is < 2.0 or > 20.0 ||
+            !double.IsFinite(SafeDismountMarginMeters) || SafeDismountMarginMeters is < 0.0 or > 3.0 ||
+            !double.IsFinite(DashAimToleranceDeg) || DashAimToleranceDeg <= 0 || DashAimToleranceDeg > AimToleranceDeg ||
+            ConfirmedBearingTtlMs is < 500 or > 10000 ||
+            !double.IsFinite(PreDashDropMeters) || PreDashDropMeters is < 0 or > 4.0 ||
+            !double.IsFinite(PreDashMinViewpointAltMeters) || PreDashMinViewpointAltMeters is < 0.2 or > 8.0 ||
+            PreDashSettleMs is < 50 or > 1000 ||
+            !double.IsFinite(OverheadDropRadiusMeters) || OverheadDropRadiusMeters is < 0.8 or > 4.0 ||
+            !double.IsFinite(OverheadRepositionClimbMeters) || OverheadRepositionClimbMeters is < 0 or > 3.0 ||
+            OverheadRepositionMaxHops is < 1 or > 6 ||
+            OverheadRepositionMinHopMs is < 60 or > 500 ||
+            OverheadRepositionMaxHopMs < OverheadRepositionMinHopMs || OverheadRepositionMaxHopMs > 1500 ||
+            OverheadRepositionBudgetMs is < 1000 or > 12000 ||
+            !double.IsFinite(BodyAlignToleranceDeg) || BodyAlignToleranceDeg is < 5 or > 90 ||
+            BodyAlignTapMs is < 60 or > 400 || BodyAlignSettleMs is < 50 or > 600 ||
+            SweepWindowSettleMs is < 100 or > 1000 ||
             !double.IsFinite(DashMinProgressMeters) || DashMinProgressMeters < 0 ||
             DashMinSegments < 1 || DashMaxSegments < DashMinSegments || DashMaxSegments > 8 ||
             !double.IsFinite(LaunchLiftMeters) || LaunchLiftMeters < 0 || SweepStepDeg > 45 ||
@@ -152,13 +203,15 @@ public static class ChestFlightMath
         altitude + seconds * (seconds > 0 ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond);
 
     // Stop-mode vertical holds include FlightSpeed's measured startup dead time before steady-state rate applies.
-    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight)
+    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight, double? effectiveSpeed = null)
     {
         if (seconds == 0) return altitude;
         bool up = seconds > 0;
         double dead = up ? flight.AscendDeadSeconds : flight.DescendDeadSeconds;
         double effective = Math.Max(0, Math.Abs(seconds) - dead);
-        double rate = up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond;
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
+        double rate = (up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond) * speedScale;
         return altitude + Math.CopySign(effective * rate, seconds);
     }
 
@@ -184,14 +237,158 @@ public static class ChestFlightMath
     }
 
     // Computes a single continuous hold duration matching AfterHold startup dead time and steady-state speed.
-    public static int VerticalHoldMs(double delta, ChestHandoffOptions options)
+    public static int VerticalHoldMs(double delta, ChestHandoffOptions options, double? effectiveSpeed = null)
     {
         if (!double.IsFinite(delta) || Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
         bool up = delta > 0;
-        double rate = up ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond;
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
+        double rate = (up ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond) * speedScale;
         double dead = up ? options.Flight.AscendDeadSeconds : options.Flight.DescendDeadSeconds;
         int rawMs = (int)Math.Round(1000 * (dead + Math.Abs(delta) / rate));
         return Math.Sign(delta) * Math.Clamp(rawMs, 1, options.MaxVerticalHoldMs);
+    }
+
+    public static int TouchdownHoldMs(double depthMeters, double? effectiveSpeed, ChestHandoffOptions options)
+    {
+        if (!double.IsFinite(depthMeters) || depthMeters <= 0) return 0;
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
+        double rate = options.Flight.DescendMetersPerSecond * speedScale;
+        double dead = options.Flight.DescendDeadSeconds;
+        int rawMs = (int)Math.Round(1000 * (dead + depthMeters / rate));
+        return Math.Clamp(rawMs, 200, options.EmptyTouchdownMaxHoldMs);
+    }
+
+    // Dense 7x7 (49-point, +-1.5m at 0.5m step) walkability, ground-obstacle, and flatness audit within 4.0m drop.
+    // Ignores overhead roofs/canopies above viewpointZ so open ground beneath high trees remains eligible.
+    public static double? ResolveSafeTouchdownFloorZ(
+        AtlasInfo atlas, NavMeshPack? mesh, WorldPoint viewpoint, double viewpointZ, ChestHandoffOptions options)
+    {
+        if (mesh == null || !double.IsFinite(viewpointZ)) return null;
+        if (!mesh.TryGroundHeight(atlas, viewpoint, out float center) || !float.IsFinite(center)) return null;
+        double drop = viewpointZ - center;
+        if (drop < 0.0 || drop > options.EmptyTouchdownMaxDropMeters) return null;
+        const double step = 0.5;
+        double low = center, high = center;
+        for (int ix = -3; ix <= 3; ix++)
+        {
+            for (int iy = -3; iy <= 3; iy++)
+            {
+                var pt = new WorldPoint(viewpoint.X + ix * step, viewpoint.Y + iy * step);
+                if (!mesh.IsWalkable(atlas, pt) || !mesh.TryGroundHeight(atlas, pt, out float z) || !float.IsFinite(z))
+                    return null;
+                if (mesh.TryObstacleHeight(atlas, pt, out float top) && float.IsFinite(top) &&
+                    top <= viewpointZ + 0.5 && top > z + options.EmptyTouchdownObstacleToleranceMeters)
+                    return null;
+                if (z < low) low = z;
+                if (z > high) high = z;
+                if (high - low > options.EmptyTouchdownMaxSpreadMeters) return null;
+            }
+        }
+        return Math.Round(center, 2);
+    }
+
+    public static int DismountSector(WorldPoint chest, WorldPoint position)
+    {
+        double angle = Math.Atan2(position.Y - chest.Y, position.X - chest.X);
+        if (angle < 0) angle += 2 * Math.PI;
+        return (int)Math.Floor((angle + Math.PI / 8.0) / (Math.PI / 4.0)) & 7;
+    }
+
+    // Computes 8-sector (45-deg) safe dismount reach around a chest where ground/obstacle drop stays strictly < 3m.
+    public static double[]? ResolveSafeDismountRadii(
+        AtlasInfo atlas, NavMeshPack? mesh, WorldPoint chest, double chestZ, ChestHandoffOptions options)
+    {
+        if (mesh == null || !double.IsFinite(chestZ)) return null;
+        var radii = new double[8];
+        const double step = 0.5;
+        ReadOnlySpan<double> rayOffsets = [0.0, -15.0 * Math.PI / 180.0, 15.0 * Math.PI / 180.0];
+        for (int s = 0; s < 8; s++)
+        {
+            double baseAngle = s * (Math.PI / 4.0);
+            double sectorReach = options.SafeDismountMaxProbeMeters;
+            foreach (double offset in rayOffsets)
+            {
+                double a = baseAngle + offset;
+                double cos = Math.Cos(a), sin = Math.Sin(a);
+                double raySafe = 0.0;
+                for (double r = step; r <= options.SafeDismountMaxProbeMeters + 1e-6; r += step)
+                {
+                    var pt = new WorldPoint(chest.X + cos * r, chest.Y + sin * r);
+                    if (!IsPointSafeForDismount(atlas, mesh, pt, chestZ, options)) break;
+                    raySafe = r;
+                }
+                if (raySafe < sectorReach) sectorReach = raySafe;
+            }
+            radii[s] = Math.Max(0.0, Math.Round(sectorReach - options.SafeDismountMarginMeters, 1));
+        }
+        return radii;
+    }
+
+    private static bool IsPointSafeForDismount(
+        AtlasInfo atlas, NavMeshPack mesh, WorldPoint pt, double chestZ, ChestHandoffOptions options)
+    {
+        double ceiling = chestZ + 2.5;
+        double? floor = SampleFloorBelow(atlas, mesh, pt, ceiling);
+        if (floor is { } z)
+            return chestZ - z < options.SafeDismountMaxDropMeters;
+        // 2.5D NavMesh cells covered by a high roof/canopy only store the overhead surface, not a cliff drop.
+        return (mesh.TryGroundHeight(atlas, pt, out float g) && float.IsFinite(g) && g > ceiling) ||
+            (mesh.TryObstacleHeight(atlas, pt, out float o) && float.IsFinite(o) && o > ceiling);
+    }
+
+    public static bool IsSafeToDismount(
+        WorldPoint position, double currentZ, WorldPoint chest, double chestZ,
+        double[]? bakedRadii, AtlasInfo? atlas, NavMeshPack? mesh, ChestHandoffOptions options)
+    {
+        double dist = position.DistanceTo(chest);
+        // Directly above the chest platform itself: dropping vertically lands on the chest, never off a cliff.
+        if (dist <= options.OverheadDropRadiusMeters)
+            return true;
+        if (mesh != null && atlas != null)
+        {
+            const double checkR = 0.75;
+            ReadOnlySpan<(double Dx, double Dy)> probes = [(0, 0), (checkR, 0), (-checkR, 0), (0, checkR), (0, -checkR)];
+            for (int i = 0; i < probes.Length; i++)
+            {
+                var pt = new WorldPoint(position.X + probes[i].Dx, position.Y + probes[i].Dy);
+                if (!IsPointSafeForDismount(atlas, mesh, pt, chestZ, options)) return false;
+            }
+            return true;
+        }
+        if (bakedRadii is { Length: 8 })
+        {
+            double sectorRadius = bakedRadii[DismountSector(chest, position)];
+            double maxBakedRadius = Math.Max(0.0, Math.Round(options.SafeDismountMaxProbeMeters - options.SafeDismountMarginMeters, 1));
+            // A maxed-out sector radius means zero cliff drop was detected out to the probe horizon (open flat terrain).
+            if (sectorRadius >= maxBakedRadius - 1e-6)
+                return true;
+            return dist <= sectorRadius;
+        }
+        return true;
+    }
+
+    public static int PlanOverheadHopMs(double distanceMeters, ChestHandoffOptions options, double? effectiveSpeed = null)
+    {
+        if (!double.IsFinite(distanceMeters) || distanceMeters <= options.OverheadDropRadiusMeters)
+            return 0;
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
+        double mps = options.MountedMetersPerSecond * speedScale;
+        double travel = Math.Max(0.8, distanceMeters - 1.2);
+        int rawMs = (int)Math.Round(1000.0 * travel / mps);
+        return Math.Clamp(rawMs, options.OverheadRepositionMinHopMs, options.OverheadRepositionMaxHopMs);
+    }
+
+    private static double? SampleFloorBelow(AtlasInfo atlas, NavMeshPack mesh, WorldPoint pt, double ceilingZ)
+    {
+        double? best = null;
+        if (mesh.TryGroundHeight(atlas, pt, out float g) && float.IsFinite(g) && g <= ceilingZ)
+            best = g;
+        if (mesh.TryObstacleHeight(atlas, pt, out float o) && float.IsFinite(o) && o <= ceilingZ)
+            best = best.HasValue ? Math.Max(best.Value, o) : o;
+        return best;
     }
 
     public static int ForwardMs(double distance, double radius, ChestHandoffOptions options)
@@ -253,14 +450,18 @@ public static class ChestFlightMath
         return Math.Clamp(needed, options.DashMinSegments, options.DashMaxSegments);
     }
 
-    public static int PlanDashSegmentMs(double distanceMeters, ChestHandoffOptions options)
+    public static int PlanDashSegmentMs(double distanceMeters, ChestHandoffOptions options, double? effectiveSpeed = null)
     {
         if (!double.IsFinite(distanceMeters) || distanceMeters <= options.DashStopRadiusMeters)
             return 0;
+        // Scale down for faster mounts while keeping DashMaxMs (1200ms) as a hard upper cap for all speeds.
+        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
+            ? Math.Clamp(900.0 / s, 0.75, 1.0) : 1.0;
+        int scaledMaxMs = Math.Clamp((int)Math.Round(options.DashMaxMs * speedScale), 400, options.DashMaxMs);
         if (distanceMeters >= options.DashSegmentMeters)
-            return options.DashMaxMs;
+            return scaledMaxMs;
         double ratio = Math.Clamp(distanceMeters / options.DashSegmentMeters, 0.35, 1.0);
-        return Math.Clamp((int)Math.Ceiling(options.DashMaxMs * ratio), 500, options.DashMaxMs);
+        return Math.Clamp((int)Math.Ceiling(scaledMaxMs * ratio), 400, scaledMaxMs);
     }
 
     public static bool ShouldStopDashRetry(
@@ -330,6 +531,20 @@ public static class ChestFlightMath
 
     public static bool ShouldAbortDismount(int dismountTries, long elapsedSinceDismountMs, int retryMs, int maxTries = 3) =>
         dismountTries >= maxTries && elapsedSinceDismountMs >= retryMs;
+
+    public static bool MatchesSearchBearing(WorldPoint position, WorldPoint chest, double heading,
+        ChestDetectionBox box, ChestHandoffOptions options)
+    {
+        if (!double.IsFinite(heading)) return false;
+        double dist = position.DistanceTo(chest);
+        if (dist <= Math.Max(options.DashStopRadiusMeters, 6.0)) return true;
+        double bearing = heading + (box.CenterX - .5) * options.HorizontalFovDeg;
+        double limit = dist <= 10.0 ? 65.0 : 45.0;
+        return Math.Abs(Geometry.Turn(bearing, Geometry.Bearing(position, chest))) <= limit;
+    }
+
+    internal static double ReacquireHeading(double? last, int side, double map) =>
+        last is double bearing && side < 2 ? bearing + (side == 0 ? -15 : 15) : map;
 
     // Visit centre and both edges first. Never infer coverage from a submitted turn.
     public static IEnumerable<double> Sweep(double centre, double step, bool forced)

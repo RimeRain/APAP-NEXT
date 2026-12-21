@@ -9,7 +9,8 @@ namespace Apap.Desktop;
 
 internal sealed class Diagnostics(string home, RecentLog log)
 {
-    private const int MaxIncidentSnapshots = 3;
+    private const int MaxIncidentSnapshots = 15;
+    private const int MaxPreviewThumbs = 3;
     private const int HdJpegQuality = 85;
     private const long LogCaptureCooldownMs = 1500;
 
@@ -120,7 +121,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
         });
     }
 
-    public void RecordIncidentFromFrame(string reason, string detail, DateTimeOffset capturedAt, Frame frame,
+    public int RecordIncidentFromFrame(string reason, string detail, DateTimeOffset capturedAt, Frame frame,
         RunView task, AtlasInfo atlas, double? flightSpeed)
     {
         var snapshot = EncodeIncident(reason, detail, capturedAt, frame, task, atlas, flightSpeed);
@@ -130,6 +131,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
             if (frame.Sequence > 0) _lastHdFrameId = frame.Sequence;
             if (_incidents.Count >= MaxIncidentSnapshots) _incidents.Dequeue();
             _incidents.Enqueue(snapshot);
+            return _incidents.Count;
         }
     }
 
@@ -218,16 +220,17 @@ internal sealed class Diagnostics(string home, RecentLog log)
         DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null)
     {
         LogLine[] lines = log.ExportLines();
-        int maxImages = Math.Clamp(images, 0, MaxIncidentSnapshots);
+        int maxThumbs = Math.Clamp(images, 0, MaxPreviewThumbs);
+        int maxIncidents = Math.Clamp(images, 0, MaxIncidentSnapshots);
         byte[][] thumbs;
         IncidentSnapshot[] incidents;
         IncidentSnapshot? sweepEmpty;
         lock (_gate)
         {
             thumbs = settings.ShowPreview && task.RunId == _lastRun
-                ? _thumbs.TakeLast(maxImages).ToArray() : [];
-            incidents = maxImages > 0 ? _incidents.TakeLast(maxImages).ToArray() : [];
-            sweepEmpty = maxImages > 0 ? _lastSweepEmpty : null;
+                ? _thumbs.TakeLast(maxThumbs).ToArray() : [];
+            incidents = maxIncidents > 0 ? _incidents.TakeLast(maxIncidents).ToArray() : [];
+            sweepEmpty = maxIncidents > 0 ? _lastSweepEmpty : null;
         }
         var body = new
         {

@@ -1,0 +1,239 @@
+using Apap.Core;
+using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
+
+namespace Apap.Plugins.DailyChests;
+
+public sealed partial class ChestHandoffController
+{
+    private readonly ChestSweepWindow _window = new();
+    private (double Heading, double Score)? _suspect;
+    private double? _recheckHeading;
+    private double? _lastBearing;
+    private long _lostAt, _confirmedAtMs;
+    private bool _mapDashUsed, _preDashDropped, _bodyAligned;
+    private int _searchSide, _searchTurns, _aimTurns;
+
+    private double SweepHeading => _recheckHeading ?? _angles[_angle];
+
+    private void ResetSweepEvidence()
+    {
+        _window.Reset();
+        _suspect = null;
+        _recheckHeading = null;
+    }
+
+    private void ResetAim()
+    {
+        _lastBearing = null;
+        _confirmedAtMs = 0;
+        _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
+        _window.Reset();
+    }
+
+    private bool HasFreshConfirmedBearing(long nowMs) =>
+        _lastBearing.HasValue && _confirmedAtMs > 0 && nowMs - _confirmedAtMs <= _options.ConfirmedBearingTtlMs;
+
+    private void RememberChest(ChestDetectionBox box, double? facing, long nowMs, bool resetAimTurns = true)
+    {
+        int prevAimTurns = _aimTurns;
+        ResetAim();
+        if (!resetAimTurns) _aimTurns = prevAimTurns;
+        _lastChestCenterX = box.CenterX;
+        if (facing is double yaw && double.IsFinite(yaw))
+        {
+            _lastBearing = yaw + (box.CenterX - .5) * _options.HorizontalFovDeg;
+            _confirmedAtMs = nowMs;
+        }
+    }
+
+    // After confirming a chest from an elevated outdoor viewpoint (e.g. +1.6m), drop 1.0m to +0.6m
+    // before dashing so the mount triggers F cleanly instead of flying over the chest's head.
+    // Updates _z while preserving _returnZ so RecoverFlight restores the planned cruise reference.
+    private HandoffStepResult? TryPreDashDrop(RunContext run, Scene scene)
+    {
+        if (_preDashDropped || _dashSegmentsDone > 0 || !scene.Flying ||
+            _options.PreDashDropMeters <= 0 ||
+            _segment.WalkApproach != null || _segment.TouchdownResetsByWaypointIndex != null ||
+            _spec.ViewpointAltitudeAboveChestMeters < _options.PreDashMinViewpointAltMeters)
+            return null;
+        _preDashDropped = true;
+        double targetDropZ = Chest.Z + Math.Max(0.4, _spec.ViewpointAltitudeAboveChestMeters - _options.PreDashDropMeters);
+        double delta = targetDropZ - _z;
+        if (!double.IsFinite(delta) || delta >= -_options.AltitudeToleranceMeters) return null;
+        long now = run.NowMs;
+        var (ms, meters) = _game.StationaryAdjustment(now, delta, _options.MaxVerticalHoldMs);
+        if (ms <= 0)
+        {
+            double? speed = EffectiveFlightSpeed(now);
+            int fallbackMs = ChestFlightMath.VerticalHoldMs(delta, _options, speed);
+            if (fallbackMs >= 0) return null;
+            ms = Math.Abs(fallbackMs);
+            meters = ChestFlightMath.AfterHold(_z, fallbackMs / 1000.0, _options.Flight, speed) - _z;
+        }
+        double before = _z;
+        _z = Math.Max(Chest.Z, _z + meters);
+        ClearWait();
+        run.Log.Add("dailyChests.dash",
+            $"{_spec.ChestId} pre_drop z={before:F2}->{_z:F2} returnZ={_returnZ:F2} ms={ms}");
+        return Key(run, "descend", ms, _options.PreDashSettleMs);
+    }
+
+    private HandoffStepResult? TryAlignMountBody(Scene scene, double? camOpt, double distance, RunContext run)
+    {
+        if (_bodyAligned || _dashSegmentsDone > 0 || !scene.Flying ||
+            distance <= _options.DashStopRadiusMeters + 1.5 ||
+            camOpt is not double cam || scene.HeadingDeg is not double body || !double.IsFinite(body))
+            return null;
+        double misalign = Math.Abs(Geometry.Turn(body, cam));
+        if (misalign <= _options.BodyAlignToleranceDeg)
+        {
+            _bodyAligned = true;
+            return null;
+        }
+        _bodyAligned = true;
+        ClearWait();
+        run.Log.Add("dailyChests.dash",
+            $"{_spec.ChestId} align_body body={body:F0} cam={cam:F0} diff={misalign:F0} ms={_options.BodyAlignTapMs}");
+        return Key(run, "forward", _options.BodyAlignTapMs, _options.BodyAlignSettleMs);
+    }
+
+    private ChestDetectionBox? FinishSweepWindow(Scene scene, RunContext run, bool arrivalView)
+    {
+        var best = _window.Best;
+        double heading = _window.BestHeading ?? scene.CameraDeg ?? SweepHeading;
+        if (!_window.Confirmed && best != null && !_recheckHeading.HasValue &&
+            (!arrivalView || scene.CameraDeg.HasValue) && best.Confidence > (_suspect?.Score ?? 0))
+            _suspect = (heading, best.Confidence);
+        run.Log.Add("dailyChests.sweep",
+            $"{_spec.ChestId} yaw={heading:F1} frames={_window.Frames} hits={_window.Hits} confirmed={_window.Confirmed} recheck={_recheckHeading.HasValue}");
+        var confirmed = _window.Confirmed ? best : null;
+        if (confirmed != null)
+            RememberChest(confirmed, heading, run.NowMs);
+        else _window.Reset();
+        return confirmed;
+    }
+
+    // Re-verifies target bearing before authorizing each bounded short-pulse W dash segment.
+    // Visual box centering always takes precedence even when minimap CameraDeg is temporarily unavailable.
+    private HandoffStepResult? AimForDash(Scene scene, ChestPerceptionSnapshot snap, RunContext run, double distance)
+    {
+        if (_lostAt == 0) _lostAt = run.NowMs;
+        double? camOpt = scene.CameraDeg is double c && double.IsFinite(c) ? c : null;
+
+        // 1. Visual box in frame: center tightly (<= DashAimToleranceDeg) without requiring minimap CameraDeg.
+        if (snap.BestChest is { } visible &&
+            (!camOpt.HasValue || ChestFlightMath.MatchesSearchBearing(_position, Chest.ToWorld2D(), camOpt.Value, visible, _options)))
+        {
+            double visibleOffset = (visible.CenterX - .5) * _options.HorizontalFovDeg;
+            _noCameraSince = 0;
+            RememberChest(visible, camOpt, run.NowMs, resetAimTurns: false);
+            if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg && _aimTurns < 5)
+            {
+                _aimTurns++;
+                ClearWait();
+                return Turn(run, visibleOffset);
+            }
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
+            return null;
+        }
+
+        // 2. Freshly confirmed bearing from SweepVisual / AimForDash (survives Turn / BodyAlign / center-screen occlusion).
+        if (HasFreshConfirmedBearing(run.NowMs) && _lastBearing is double bearing && camOpt is double camNow)
+        {
+            double offset = Geometry.Turn(camNow, bearing);
+            if (Math.Abs(offset) > _options.DashAimToleranceDeg)
+            {
+                if (++_aimTurns > 5)
+                {
+                    _confirmedAtMs = 0;
+                    _aimTurns = 0;
+                    if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
+                    return Exit(run, Review("approach_turn_failed", run.NowMs));
+                }
+                ClearWait();
+                return Turn(run, offset);
+            }
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
+            return null;
+        }
+
+        // 3. No visual box right now and no CameraDeg: wait briefly for camera/vision, then probe cleanly.
+        if (camOpt is not double camera)
+        {
+            _window.Reset();
+            if (run.NowMs - _lostAt < _options.CameraMissingFallbackMs)
+            {
+                LogWait(run, run.NowMs, "approach_no_camera", scene, snap);
+                return Pending;
+            }
+            if (_dashSegmentsDone > 0) return TrySafeDismount(run, "no_camera_after_dash");
+            return Exit(run, Review("approach_no_heading", run.NowMs));
+        }
+
+        bool waiting = run.NowMs - _lostAt < 1200 && !(_spec.ForceApproach && !_lastBearing.HasValue);
+        bool side = _lastBearing.HasValue && _searchSide < 2;
+        double map = Geometry.Bearing(_position, Chest.ToWorld2D());
+        double goal = ChestFlightMath.ReacquireHeading(_lastBearing, _searchSide, map);
+        double yaw = Geometry.Turn(camera, goal);
+        if (!waiting && Math.Abs(yaw) > _options.AimToleranceDeg && _window.Frames == 0)
+        {
+            if (++_searchTurns > 5)
+            {
+                if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
+                return Exit(run, Review("approach_turn_failed", run.NowMs));
+            }
+            ClearWait();
+            return Turn(run, yaw, _options.SweepWindowSettleMs);
+        }
+        if (_window.Drifted(camera, _options.AimToleranceDeg))
+        {
+            _window.Reset();
+            _ready = run.NowMs + _options.SweepWindowSettleMs;
+            return Pending;
+        }
+        var box = snap.BestChest is { } b &&
+            ChestFlightMath.MatchesSearchBearing(_position, Chest.ToWorld2D(), camera, b, _options) ? b : null;
+        _ready = snap.CapturedMs + ChestSweepWindow.IntervalMs;
+        if (!_window.Add(box, camera)) return Pending;
+        if (_window.Confirmed && _window.Best is { } hit)
+        {
+            RememberChest(hit, _window.BestHeading ?? camera, run.NowMs, resetAimTurns: false);
+            double offset = Geometry.Turn(camera, _lastBearing!.Value);
+            if (Math.Abs(offset) > _options.DashAimToleranceDeg && _aimTurns < 5)
+            {
+                _aimTurns++;
+                return Turn(run, offset);
+            }
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            _aimTurns = 0;
+            return null;
+        }
+        _window.Reset();
+        if (waiting || Math.Abs(yaw) > _options.AimToleranceDeg) return Pending;
+        if (side)
+        {
+            _searchTurns = 0;
+            run.Log.Add("dailyChests.dash", $"{_spec.ChestId} reacquire yaw={goal:F1}");
+            _searchSide++;
+            return Pending;
+        }
+        // Only authorize a bounded map-bearing dash when aligned directly toward the chest's true map bearing.
+        if (distance <= 12.0 && !_mapDashUsed)
+        {
+            double mapYaw = Geometry.Turn(camera, map);
+            if (Math.Abs(mapYaw) > _options.AimToleranceDeg)
+            {
+                ClearWait();
+                return Turn(run, mapYaw);
+            }
+            _mapDashUsed = true;
+            run.Log.Add("dailyChests.dash", $"{_spec.ChestId} map_aim yaw={map:F1} dist={distance:F1}");
+            return null;
+        }
+        if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_lost_after_dash");
+        return Exit(run, Review("approach_lost_target", run.NowMs));
+    }
+}

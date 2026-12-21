@@ -150,6 +150,11 @@ internal static class StaticBakeCheck
         }
         var handoff = new ChestHandoffOptions();
         int alternateCount = 0;
+        int touchdownEligible = 0;
+        var caveAndWalkIds = new HashSet<string>(
+            (config.CaveChains ?? []).SelectMany(cc => cc.Steps.Select(s => s.ChestId))
+            .Concat((config.WalkChains ?? []).Select(wc => wc.ChestId)),
+            StringComparer.Ordinal);
         var chests = active.Select(c =>
         {
             var cp = stops[c.Id];
@@ -163,6 +168,14 @@ internal static class StaticBakeCheck
             double? g = mesh.TryGroundHeight(atlas, point, out float ground) ? ground : null;
             double? o = mesh.TryObstacleHeight(atlas, point, out float obstacle) ? obstacle : null;
             double standing = ChestFlightMath.ResolveStandingZ(g, o, c.HeightY, 0, handoff);
+            double? touchdownFloor = !caveAndWalkIds.Contains(c.Id) && cp.ViewpointAltitudeAboveChestMeters >= 0
+                ? ChestFlightMath.ResolveSafeTouchdownFloorZ(atlas, mesh, cp.ViewpointPosition,
+                    c.HeightY + cp.ViewpointAltitudeAboveChestMeters, handoff)
+                : null;
+            if (touchdownFloor.HasValue) touchdownEligible++;
+            double[]? safeDismountRadii = !caveAndWalkIds.Contains(c.Id)
+                ? ChestFlightMath.ResolveSafeDismountRadii(atlas, mesh, point, c.HeightY, handoff)
+                : null;
             var variants = alternatives.GetValueOrDefault(c.Id);
             alternateCount += variants?.Count ?? 0;
             return new
@@ -171,6 +184,8 @@ internal static class StaticBakeCheck
                 viewpoint_map_xy = xyView, viewpoint_altitude_above_chest_meters = cp.ViewpointAltitudeAboveChestMeters,
                 under_canopy = canopy.GetValueOrDefault(c.Id, ov?.UnderCanopy == true),
                 exit_policy = cp.ExitPolicy.ToString(), standing_z_meters = Math.Round(standing, 2),
+                touchdown_floor_z = touchdownFloor,
+                safe_dismount_radii = safeDismountRadii,
                 approach_viewpoints = variants
             };
         }).ToArray();
@@ -191,7 +206,7 @@ internal static class StaticBakeCheck
             MissingTerrain = (a, b) => throw new InvalidDataException($"Missing terrain {a} -> {b}.")
         };
         Console.WriteLine($"queries={queries} main={mainLegs} recoveryAdded={recoveryLegs} resumeAdded={resumeLegs} " +
-            $"nodes={nodes.Count} ceilings={ceilings.Count} alternateViews={alternateCount}");
+            $"nodes={nodes.Count} ceilings={ceilings.Count} alternateViews={alternateCount} touchdownSafe={touchdownEligible}/{chests.Length}");
         Compare("baseline", baseline, offline.BuildSegments(map, atlas, null, []));
         Compare("recovery", recoveries.Select(r => r.Segment).ToArray(),
             recoveries.Select(r => offline.BuildRecoverySegment(map, atlas, null, r.Anchor, r.Ids)

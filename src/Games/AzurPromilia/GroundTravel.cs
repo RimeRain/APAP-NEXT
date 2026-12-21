@@ -91,7 +91,7 @@ public sealed class GroundTravel
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
     }
 
-    public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null)
+    public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null, bool keepMotion = true)
     {
         _index = index;
         _nudged = false;
@@ -110,10 +110,10 @@ public sealed class GroundTravel
         _used.Clear();
         _reanchors = 0;
         _best = double.PositiveInfinity;
-        bool carry = continuous && _canContinue && _wasControlling;
+        bool carry = continuous && keepMotion && _canContinue && _wasControlling;
         _canContinue = localStop == null && _route.CanContinueMoving(index);
         _movement.Reset(newTarget: true, keepMotion: carry,
-            keepBearing: continuous && _wasControlling && point.Travel == Travel.Air && point.Teleport == null);
+            keepBearing: continuous && keepMotion && _wasControlling && point.Travel == Travel.Air && point.Teleport == null);
         _interactions = 0;
         _atOriginSince = null;
         _reviewing = false;

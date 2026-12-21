@@ -21,8 +21,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private HomeIndex? _savedIndex;
     private string IndexFile => Path.Combine(_root, "home-index.json");
     private readonly DailyChestLedger _chestLedger = new();
-    private string? _savedChestLedgerJson;
-    private DateOnly _savedChestLedgerCycle;
+    private DateOnly? _loadedChestLedgerCycle;
     private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
     private readonly string _settingsFile;
     private string TurnFile => Path.Combine(_root, "turn-calibration.json");
@@ -385,33 +384,29 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void LoadChestLedger(DateOnly cycle)
     {
+        if (_loadedChestLedgerCycle == cycle) return;
         string path = ChestLedgerFile(cycle);
-        if (!File.Exists(path)) return;
         try
         {
-            string json = File.ReadAllText(path);
-            _chestLedger.ImportJson(json);
-            _savedChestLedgerCycle = cycle;
-            _savedChestLedgerJson = _chestLedger.ExportJson(cycle);
+            if (File.Exists(path)) _chestLedger.ImportJson(File.ReadAllText(path));
+            _loadedChestLedgerCycle = cycle;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
     private void SaveChestLedger()
     {
-        var cycle = _chestLedger.ResolveCycleDate(DateTimeOffset.UtcNow);
-        string current = _chestLedger.ExportJson(cycle);
-        if (cycle == _savedChestLedgerCycle && current == _savedChestLedgerJson) return;
-        if (_chestLedger.CompletedChestIds(cycle).Count == 0 && _savedChestLedgerJson == null) return;
-        try
+        foreach (var (cycle, revision) in _chestLedger.PendingWrites())
         {
-            string path = ChestLedgerFile(cycle);
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, current);
-            _savedChestLedgerCycle = cycle;
-            _savedChestLedgerJson = current;
+            try
+            {
+                string path = ChestLedgerFile(cycle);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, _chestLedger.ExportJson(cycle));
+                _chestLedger.MarkSaved(cycle, revision);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
     }
 
     private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec];

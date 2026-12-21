@@ -10,7 +10,8 @@ namespace Apap.Plugins.DailyChests;
 public sealed class ChestBakedStaticNav
 {
     public sealed record Chest(double WorldX, double HeightY, double WorldZ, double MapX, double MapY,
-        double ViewpointAltitudeAboveChestMeters, bool UnderCanopy, ChestExitPolicy ExitPolicy, double? StandingZ);
+        double ViewpointAltitudeAboveChestMeters, bool UnderCanopy, ChestExitPolicy ExitPolicy, double? StandingZ,
+        double? TouchdownFloorZ = null, double[]? SafeDismountRadii = null);
 
     public string MapId { get; }
     public string SourceConfigSha256 { get; }
@@ -98,9 +99,23 @@ public sealed class ChestBakedStaticNav
             Require(xyz.GetArrayLength() == 3 && xy.GetArrayLength() == 2);
             string policy = Text(row, "exit_policy");
             Require(Enum.IsDefined(typeof(ChestExitPolicy), policy));
+            double[]? safeRadii = null;
+            if (row.TryGetProperty("safe_dismount_radii", out var sdr) && sdr.ValueKind == JsonValueKind.Array)
+            {
+                Require(sdr.GetArrayLength() == 8);
+                safeRadii = new double[8];
+                for (int r = 0; r < 8; r++)
+                {
+                    double rv = Number(sdr[r]);
+                    Require(rv >= 0);
+                    safeRadii[r] = rv;
+                }
+            }
             _chests.Add(id, new(Number(xyz[0]), Number(xyz[1]), Number(xyz[2]), Number(xy[0]), Number(xy[1]),
                 Number(row.GetProperty("viewpoint_altitude_above_chest_meters")), row.GetProperty("under_canopy").GetBoolean(),
-                Enum.Parse<ChestExitPolicy>(policy), row.TryGetProperty("standing_z_meters", out var z) ? Number(z) : null));
+                Enum.Parse<ChestExitPolicy>(policy), row.TryGetProperty("standing_z_meters", out var z) ? Number(z) : null,
+                row.TryGetProperty("touchdown_floor_z", out var tf) && tf.ValueKind == JsonValueKind.Number ? Number(tf) : null,
+                safeRadii));
             if (!row.TryGetProperty("approach_viewpoints", out var alternatives)) continue;
             List<int[]> paths = [];
             foreach (var path in alternatives.EnumerateArray())
@@ -118,6 +133,8 @@ public sealed class ChestBakedStaticNav
     public bool TryGetCaveEntryElevation(string id, out double z) => _caves.TryGetValue(id, out z);
     public bool TryGetChest(string id, [NotNullWhen(true)] out Chest? chest) => _chests.TryGetValue(id, out chest);
     public double? TryGetStandingZ(string id) => _chests.GetValueOrDefault(id)?.StandingZ;
+    public double? TryGetTouchdownFloorZ(string id) => _chests.GetValueOrDefault(id)?.TouchdownFloorZ;
+    public double[]? TryGetSafeDismountRadii(string id) => _chests.GetValueOrDefault(id)?.SafeDismountRadii;
 
     public static (double X, double Y) MapKey(AtlasInfo atlas, WorldPoint point) =>
         (Math.Round(point.X / atlas.MetersPerPixel - atlas.Width / 2.0, 1),

@@ -30,7 +30,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     private double[] _angles = [];
     private int _angle, _angleTurns, _nudge, _jump, _attempts, _dismountTries, _walkHops, _walkStalls, _walkTurns, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _blindAngle, _dashLimitMs, _dashSegmentsDone, _dashSegmentLimit;
     private string _waitReason = "";
-    private bool _dashing, _dashDone, _dashAwaitingSettleLog, _landed, _dismountSent, _dismountEscaped, _interacting, _everPressedInteract, _airInteractFallbackUsed, _settling, _walkMovedSinceEval, _walkOriented, _walkVisualDone, _sweepCheckedCurrentView;
+    private bool _dashing, _dashDone, _dashAwaitingSettleLog, _landed, _dismountSent, _dismountEscaped, _interacting, _everPressedInteract, _airInteractFallbackUsed, _settling, _walkMovedSinceEval, _walkOriented, _walkVisualDone, _sweepCheckedCurrentView, _touchdownCalibrated;
     private WorldPoint _position;
     private ChestPoint3D Chest => _spec.ChestPosition;
     private double TargetZ => Chest.Z + Math.Max(0.0, _spec.ViewpointAltitudeAboveChestMeters);
@@ -65,7 +65,12 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _angle = _angleTurns = _nudge = _jump = _attempts = _dismountTries = _walkHops = _walkStalls = _walkTurns = _walkVisualTurns = _walkVisualSteps = _walkVisualAimTurns = _dashLimitMs = _dashSegmentsDone = _dashSegmentLimit = 0;
         _blindAngle = -1;
         _waitReason = "";
-        _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _sweepCheckedCurrentView = false;
+        _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _sweepCheckedCurrentView = _touchdownCalibrated = false;
+        _mapDashUsed = _preDashDropped = _bodyAligned = false;
+        ResetSweepEvidence();
+        ResetAim();
+        ResetTouchdownState();
+        ResetOverheadState();
         // Keep the popup watermark until the next run, including during transit.
     }
 
@@ -130,6 +135,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _lastSequence = _lastStamp = -1;
             _flyingSince = 0;
             _dashing = false;
+            _window.Reset();
+            _ascendWindow.Reset();
         }
         if (now < _ready) return Pending;
         if (frame.CapturedMs < _ready || scene.FrameId != frame.Sequence ||
@@ -145,6 +152,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         }
         (_lastSequence, _lastStamp) = (frame.Sequence, frame.CapturedMs);
         if (run.Live.Pose.HasValue) _position = currentPosition;
+
+        if (_touchdownPhase != TouchdownPhase.None)
+            return await AdvanceTouchdownAsync(frame, scene, run, cancel).ConfigureAwait(false);
 
         if (_stage == HandoffStage.AdjustAltitudeAndSettle)
         {
@@ -167,19 +177,25 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             if (scene.CameraDeg is { } camera)
             {
                 _noCameraSince = 0;
-                double yaw = Geometry.Turn(camera, _angles[_angle]);
-                if (Math.Abs(yaw) > _options.AimToleranceDeg)
+                double yaw = Geometry.Turn(camera, SweepHeading);
+                if (Math.Abs(yaw) > _options.AimToleranceDeg && _window.Frames == 0)
                 {
-                    int turnLimit = _angle == 0
+                    int turnLimit = _angle == 0 && !_recheckHeading.HasValue
                         ? Math.Max(_options.MaxSweepTurnsPerAngle, 6)
                         : _options.MaxSweepTurnsPerAngle;
                     if (_angleTurns < turnLimit)
                     {
                         _angleTurns++;
                         ClearWait();
-                        return Turn(run, yaw);
+                        return Turn(run, yaw, _options.SweepWindowSettleMs);
                     }
                     run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0}");
+                }
+                else if (_window.Drifted(camera, _options.AimToleranceDeg))
+                {
+                    _window.Reset();
+                    _ready = now + _options.SweepWindowSettleMs;
+                    return Pending;
                 }
             }
             else
@@ -190,16 +206,18 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     LogWait(run, now, "no_camera", scene, null);
                     return Pending;
                 }
-                if (_blindAngle != _angle)
+                if (_blindAngle != _angle && !_recheckHeading.HasValue)
                 {
                     _blindAngle = _angle;
-                    double delta = _angle == 0
-                        ? _options.SweepStepDeg
-                        : Geometry.Turn(_angles[_angle - 1], _angles[_angle]);
-                    if (Math.Abs(delta) < _options.AimToleranceDeg) delta = _options.SweepStepDeg;
-                    run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=blind_turn angle={_angle}/{_angles.Length} delta={delta:F0}");
-                    ClearWait();
-                    return Turn(run, delta);
+                    // On arrival (angle 0), scan the current facing first instead of blindly turning +45 deg away.
+                    if (_angle > 0)
+                    {
+                        double delta = Geometry.Turn(_angles[_angle - 1], _angles[_angle]);
+                        if (Math.Abs(delta) < _options.AimToleranceDeg) delta = _options.SweepStepDeg;
+                        run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=blind_turn angle={_angle}/{_angles.Length} delta={delta:F0}");
+                        ClearWait();
+                        return Turn(run, delta, _options.SweepWindowSettleMs);
+                    }
                 }
             }
         }
@@ -218,7 +236,6 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         if (_stage == HandoffStage.SweepVisual)
         {
             bool wasCurrentViewProbe = _segment.WalkApproach != null && !_sweepCheckedCurrentView;
-            _sweepCheckedCurrentView = true;
             if (_vision is ChestPerceptionEngine pe)
             {
                 foreach (var (isMimic, box) in pe.Detections)
@@ -235,9 +252,18 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 _sweepBestScore = bc.Confidence;
                 _sweepBestBox = bc;
             }
-            if (snap.BestChest is null && !snap.InteractPromptVisible)
+            if (snap.BestChest is { } other && scene.CameraDeg is { } sweepFacing &&
+                !ChestFlightMath.MatchesSearchBearing(_position, Chest.ToWorld2D(), sweepFacing, other, _options))
             {
-                if (snap.MountHudVisible is null && !scene.Flying)
+                run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} off_bearing camera={sweepFacing:F0} x={other.CenterX:F2}");
+                snap = snap with { BestChest = null };
+            }
+            if (!snap.InteractPromptVisible)
+            {
+                _ready = frame.CapturedMs + ChestSweepWindow.IntervalMs;
+                if (!_window.Add(snap.BestChest, scene.CameraDeg))
+                    return Pending;
+                if (!_window.Confirmed && snap.MountHudVisible is null && !scene.Flying)
                 {
                     if (_mountUnknownSince == 0) _mountUnknownSince = now;
                     if (now - _mountUnknownSince < _options.MountUnknownLimitMs)
@@ -247,11 +273,31 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     }
                 }
                 else _mountUnknownSince = 0;
+                snap = snap with { BestChest = FinishSweepWindow(scene, run, wasCurrentViewProbe) };
+            }
+            _sweepCheckedCurrentView = true;
+            if (snap.BestChest is null && !snap.InteractPromptVisible)
+            {
                 ClearWait();
                 _angleTurns = 0;
                 if (wasCurrentViewProbe) return Pending;
-                if (_angle == 0) run.Log.Add("dailyChests.sweepCenter", _spec.ChestId);
-                if (++_angle < _angles.Length) return Pending;
+                if (_recheckHeading.HasValue)
+                {
+                    _recheckHeading = null;
+                    if (_angle < _angles.Length) return Pending;
+                }
+                else
+                {
+                    if (_angle == 0) run.Log.Add("dailyChests.sweepCenter", _spec.ChestId);
+                    if (++_angle < _angles.Length) return Pending;
+                    if (_suspect is { } suspect)
+                    {
+                        _recheckHeading = suspect.Heading;
+                        _suspect = null;
+                        return Pending;
+                    }
+                }
+                if (TryStartEmptyTouchdown(run, scene) is { } calibrated) return calibrated;
                 string bestInfo = _sweepBestBox is { } b ? $"{b.Confidence:F2}@({b.CenterX:F2},{b.CenterY:F2})" : "none";
                 run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} maxChest={bestInfo} force={_spec.ForceApproach}");
                 if (!_spec.ForceApproach)
@@ -369,6 +415,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     {
         if (scene.Flying)
         {
+            if (_overheadPhase != OverheadPhase.None)
+                return AdvanceOverheadReposition(scene, run);
             double distance = _position.DistanceTo(Chest.ToWorld2D());
             if (_dashAwaitingSettleLog)
             {
@@ -377,11 +425,11 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 run.Log.Add("dailyChests.dash",
                     $"{_spec.ChestId} settle seg={_dashSegmentsDone}/{_dashSegmentLimit} dist={distance:F1}m moved={moved:F1}m");
             }
-            if (_dashDone) return Dismount(run);
+            if (_dashDone) return TryOverheadRepositionOrDismount(scene, run, "dash_done");
             if (distance <= _options.DashStopRadiusMeters)
             {
                 _dashDone = true;
-                return Dismount(run);
+                return TryOverheadRepositionOrDismount(scene, run, "arrived_radius");
             }
             if (_dashSegmentsDone > 0 &&
                 ChestFlightMath.ShouldStopDashRetry(distance, _dashSegmentStartDist, _dashSegmentsDone, _dashSegmentLimit, _options))
@@ -389,38 +437,20 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 _dashDone = true;
                 run.Log.Add("dailyChests.dash",
                     $"{_spec.ChestId} stop reason=stalled seg={_dashSegmentsDone}/{_dashSegmentLimit} dist={distance:F1}m");
-                return Dismount(run);
+                return TryOverheadRepositionOrDismount(scene, run, "dash_stalled");
             }
-            if (snap.BestChest is { } target)
-            {
-                _noCameraSince = 0;
-                double offset = (target.CenterX - .5) * _options.HorizontalFovDeg;
-                if (Math.Abs(offset) > _options.AimToleranceDeg) { ClearWait(); return Turn(run, offset); }
-            }
-            else if (scene.CameraDeg is { } camera)
-            {
-                _noCameraSince = 0;
-                double yaw = Geometry.Turn(camera, Geometry.Bearing(_position, Chest.ToWorld2D()));
-                if (Math.Abs(yaw) > _options.AimToleranceDeg) { ClearWait(); return Turn(run, yaw); }
-            }
-            else
-            {
-                if (_noCameraSince == 0) _noCameraSince = run.NowMs;
-                if (run.NowMs - _noCameraSince < _options.CameraMissingFallbackMs)
-                {
-                    LogWait(run, run.NowMs, "approach_no_camera", scene, snap);
-                    return Pending;
-                }
-            }
+            if (TryPreDashDrop(run, scene) is { } drop) return drop;
+            if (AimForDash(scene, snap, run, distance) is { } aiming) return aiming;
             if (_dashSegmentLimit == 0)
                 _dashSegmentLimit = ChestFlightMath.PlanDashSegments(distance, _options);
-            int limitMs = ChestFlightMath.PlanDashSegmentMs(distance, _options);
+            int limitMs = ChestFlightMath.PlanDashSegmentMs(distance, _options, EffectiveFlightSpeed(run.NowMs));
             if (_dashSegmentLimit <= 0 || limitMs <= 0)
             {
                 _dashDone = true;
-                return Dismount(run);
+                return TryOverheadRepositionOrDismount(scene, run, "dash_zero");
             }
             ClearWait();
+            _window.Reset();
             _dashing = true;
             _dashStart = run.NowMs;
             _dashBestDist = distance;
@@ -464,6 +494,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             bool finished = stopReason != "segment_time" || _dashSegmentsDone >= _dashSegmentLimit;
             _dashDone = finished;
             _dashAwaitingSettleLog = scene.Flying && stopReason == "segment_time";
+            _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
+            _confirmedAtMs = 0;
+            _window.Reset();
             run.Release();
             run.Log.Add("dailyChests.dash",
                 $"{_spec.ChestId} stop reason={stopReason} seg={_dashSegmentsDone}/{_dashSegmentLimit} dist={distance:F1}m elapsed={elapsed / 1000.0:F2}s");
@@ -673,7 +706,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     _dashDone = true;
                     _dismountSent = false;
                     _policy.Reset();
-                    return Dismount(run);
+                    return TrySafeDismount(run, "air_f_fallback");
                 }
                 return Pending;
         }

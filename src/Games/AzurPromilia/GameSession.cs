@@ -32,6 +32,10 @@ public sealed partial class GameSession : IDisposable
     public Settings Settings { get; }
     internal TurnCalibration Calibration { get; }
     internal FlightSpeed Speed { get; }
+    public double? EffectiveFlightSpeed(long at) => Speed.Estimate == null ? null : Speed.Effective(at);
+    public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
+        VerticalMotion.Adjustment(Speed, now, delta, limitMs);
+    public void ConfirmLaunch(long at) => Speed.Launch(at);
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
     public string TargetMap { get; }

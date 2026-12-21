@@ -138,6 +138,7 @@ function Overview() {
         <Fact label={t('task.pose')}>{pointLabel(data?.pose)}</Fact>
         <Fact label={t('task.direction')}>{angle(data?.headingDeg)}</Fact>
         <Fact label={t('task.camera')}>{angle(data?.cameraDeg)}</Fact>
+        <Fact label={t('diagnostics.cameraSource')}>{data?.cameraSource && t('diagnostics.camera.' + data.cameraSource)}</Fact>
         <Fact label={t('task.confidence')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
         <Fact label={t('diagnostics.hotkey')}>{device && (device.hotkeyReady ? home?.settings.device.stopKey : t('diagnostics.noKey'))}</Fact>
       </div>

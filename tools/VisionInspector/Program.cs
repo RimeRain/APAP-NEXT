@@ -58,6 +58,9 @@ static async Task<int> Inspect(string[] args)
     string root = Option(args, "--visual") ?? "content/games/azur-promilia/visual";
     string locale = Option(args, "--locale") ?? "zh-CN";
     string? map = Option(args, "--map");
+    if (args.Contains("--camera-atlas") && map != null && Option(args, "--output") is { } output)
+        return CameraAtlas.Build(map, output, Number(Option(args, "--meters-per-pixel"), .256348),
+            Number(Option(args, "--mini-meters-per-pixel"), .5845), Option(args, "--camera-cache"));
     bool cropped = args.Contains("--crop");
     if (input == null || cropped && map == null)
     {

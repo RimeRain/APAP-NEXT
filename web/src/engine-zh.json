@@ -56,6 +56,7 @@
   "explore.world": "等待游戏回到大世界",
   "device.focused": "已切换到游戏窗口",
   "nav.yawCalibrated": "鼠标灵敏度已自校准",
+  "nav.cameraFusion": "巡航镜头方向融合",
   "device.idle": "未绑定窗口",
   "ap.interact": "交互提示",
   "vision.modelShape": "文字识别模型的输入或输出维度不匹配",

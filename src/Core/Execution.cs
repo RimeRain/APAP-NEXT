@@ -34,6 +34,7 @@ public interface IActivity : IDisposable
 }
 
 public sealed record ProductionProgress(int? Recipe, int Completed, int Total, int Occupied);
+public sealed record SteeringView(double? Degrees, string Source, long CaptureId, long CapturedMs);
 
 public sealed record ProgressView(
     string Status = "task.idle", string Page = "", string Overlay = "",
@@ -41,7 +42,7 @@ public sealed record ProgressView(
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
-    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null);
+    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,

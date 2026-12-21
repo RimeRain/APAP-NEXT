@@ -46,3 +46,16 @@
   max-height: 12rem;
   overflow: auto;
 }
+.update-lines {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px 16px;
+}
+.update-lines > small { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.update-lines > .button { min-width: 92px; }
+.update-lines .update-error { color: var(--red); }
+.update-lines .field, .update-lines select, .update-lines input { min-width: 0; }
+@media (max-width: 580px) {
+  .update-lines { grid-template-columns: 1fr; }
+}

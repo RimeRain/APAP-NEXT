@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Apap.Core;
@@ -9,7 +8,7 @@ public sealed record AppRelease(string Version, string Published, string Notes, 
     public string Url => $"{AppUpdate.Repository}/releases/download/{Tag}/{FileName}";
 }
 
-public sealed class AppUpdate
+public sealed partial class AppUpdate
 {
     public const string Repository = "https://github.com/xeKapw/APAP-NEXT";
     private static readonly HttpClient Client = new()
@@ -26,7 +25,8 @@ public sealed class AppUpdate
 
     public object Status()
     {
-        lock (_gate) return new { State = _state, Release = _release, Bytes = Interlocked.Read(ref _bytes) };
+        lock (_gate) return new { State = _state, Release = _release, Bytes = Interlocked.Read(ref _bytes),
+            Sources, Source = _source, LatencyMs = _latency, BytesPerSecond = _speed, Switches = _switches };
     }
 
     public static AppRelease? SelectRelease(JsonElement releases, Version current)
@@ -41,7 +41,7 @@ public sealed class AppUpdate
             var name = $"APAP-NEXT-{text}-win-x64.zip";
             var assets = item.GetProperty("assets");
             var zip = assets.EnumerateArray().FirstOrDefault(a => a.GetProperty("name").GetString() == name);
-            if (zip.ValueKind == JsonValueKind.Undefined) continue;
+            if (zip.ValueKind == JsonValueKind.Undefined || zip.GetProperty("size").GetInt64() <= 0) continue;
             var digest = zip.TryGetProperty("digest", out var hash) ? hash.GetString() : null;
             var sha = digest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true ? digest[7..] : "";
             if (sha == "" && !assets.EnumerateArray().Any(a => a.GetProperty("name").GetString() == name + ".sha256")) continue;
@@ -86,8 +86,9 @@ public sealed class AppUpdate
         lock (_gate) _download?.Cancel();
     }
 
-    public async Task DownloadAsync(string root, CancellationToken cancel)
+    public async Task DownloadAsync(string root, CancellationToken cancel, string source = "auto")
     {
+        source = CheckedSource(source);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         AppRelease release;
         lock (_gate)
@@ -96,6 +97,9 @@ public sealed class AppUpdate
             release = _release;
             _download = stop;
             _bytes = 0;
+            _source = null;
+            _latency = null;
+            _speed = _switches = 0;
             _state = "downloading";
         }
         var zip = Path.Combine(root, "downloads", release.FileName);
@@ -107,27 +111,13 @@ public sealed class AppUpdate
             var digest = release.Digest;
             if (digest == "")
             {
-                var sidecar = await Client.GetStringAsync(release.Url + ".sha256", token);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                var sidecar = await Client.GetStringAsync(release.Url + ".sha256", timeout.Token);
                 digest = sidecar.Trim().Split(' ')[0];
             }
             if (digest.Length != 64 || !digest.All(Uri.IsHexDigit)) throw new DataError("update.hashMissing");
-            using var response = await Client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead, token);
-            response.EnsureSuccessStatusCode();
-            await using var input = await response.Content.ReadAsStreamAsync(token);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            await using (var output = File.Create(part))
-            {
-                var buffer = new byte[131072];
-                int count;
-                while ((count = await input.ReadAsync(buffer, token)) > 0)
-                {
-                    await output.WriteAsync(buffer.AsMemory(0, count), token);
-                    hash.AppendData(buffer, 0, count);
-                    Interlocked.Add(ref _bytes, count);
-                }
-            }
-            if (_bytes != release.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase))
-                throw new DataError("update.invalid");
+            await TransferAsync(release with { Digest = digest }, source, part, token);
             token.ThrowIfCancellationRequested();
             File.Move(part, zip, true);
             lock (_gate)
@@ -137,6 +127,10 @@ public sealed class AppUpdate
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            throw new DataError("update.hashMissing", ex);
+        }
         finally
         {
             try { if (_zip == null && Directory.Exists(Path.GetDirectoryName(part))) File.Delete(part); }

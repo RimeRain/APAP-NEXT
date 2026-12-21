@@ -323,12 +323,18 @@ export type CursorItem = { id: string; no: string; name: string; variants: strin
 export interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
   release?: { version: string; published: string; notes: string; size: number }
+  sources?: string[]
+  source?: string
+  latencyMs?: number
+  bytesPerSecond?: number
+  switches?: number
   bytes: number
 }
 
 export interface Commands {
   checkUpdate: [void, UpdateStatus]
-  downloadUpdate: [void, UpdateStatus]
+  downloadUpdate: [{ source: string }, UpdateStatus]
+  testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number }]
   updateStatus: [void, UpdateStatus]
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]

@@ -2,18 +2,54 @@ import { useEffect, useState } from 'react'
 import { request, useActive } from './bridge'
 import type { UpdateStatus } from './model'
 import { t } from './text'
-import { Caption, Dialog, Fact, report, useAction } from './ui'
+import { Caption, Dialog, Fact, Field, report, useAction } from './ui'
 import { useWorkspace } from './workspace'
+
+const mirrorKey = 'apap.update.mirror'
+
+function validMirror(value: string) {
+  try {
+    const url = new URL(value)
+    return /^https:\/\//i.test(value) && !/[?#@\\\s]/.test(value) && !value.slice(8).includes('://') &&
+      url.hostname.includes('.') && !/^\d+(\.\d+){3}$/.test(url.hostname) && url.hostname !== 'github.com' &&
+      !url.pathname.toLowerCase().includes('/releases/download/')
+  } catch { return false }
+}
 
 export function UpdatePanel() {
   const { home, settingsEdits, savingSettings } = useWorkspace()
   const active = useActive()
   const { busy, run } = useAction()
   const [confirm, setConfirm] = useState(false)
+  const [mode, setMode] = useState('auto')
+  const [mirror, setMirror] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<{ text: string; failed: boolean }>()
+  const [custom, setCustom] = useState(() => {
+    try { return localStorage.getItem(mirrorKey) ?? '' } catch { return '' }
+  })
   const [status, setStatus] = useState<UpdateStatus>()
   const state = status?.state
   const release = status?.release
+  const mirrors = status?.sources?.filter(host => host !== 'github.com') ?? []
+  const source = mode === 'custom' ? custom.trim() : mode === 'builtin' ? mirror || mirrors[0] : mode
+  const invalid = mode === 'custom' && !validMirror(custom.trim())
   const blocked = active || !!settingsEdits || savingSettings
+
+  useEffect(() => { setResult(undefined) }, [source, release?.version])
+
+  function testSource() {
+    void run(async () => {
+      setTesting(true)
+      setResult(undefined)
+      try {
+        const probe = await request('testUpdateSource', { source })
+        setResult(probe.available ? { failed: false, text: t('update.testOk', {
+          n: probe.available, total: probe.total, host: probe.host ?? '', ms: probe.latencyMs ?? 0,
+        }) } : { failed: true, text: t('update.testFailed') })
+      } finally { setTesting(false) }
+    })
+  }
 
   // Only poll during a transfer or check. Reopening settings restores the host's state.
   useEffect(() => {
@@ -35,8 +71,8 @@ export function UpdatePanel() {
 
   function start(command: 'checkUpdate' | 'downloadUpdate') {
     void run(async () => {
-      setStatus({ ...status, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
-      try { setStatus(await request(command)) }
+      setStatus({ release, sources: status?.sources, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
+      try { setStatus(command === 'checkUpdate' ? await request(command) : await request(command, { source })) }
       catch (error) { setStatus(undefined); throw error }
     })
   }
@@ -51,10 +87,47 @@ export function UpdatePanel() {
     </div>
     {state === 'current' && <small>{t('update.current')}</small>}
     {release?.notes && <div className="update-notes">{release.notes}</div>}
+    {state !== 'downloading' && state !== 'ready' && state !== 'installing' && <div className="update-lines">
+      <Field label={t('update.line')}>
+        <select value={mode} onChange={event => setMode(event.target.value)} disabled={!status?.sources || busy}>
+          <option value="auto">{t('update.auto')}</option>
+          <option value="github.com">{t('update.official')}</option>
+          <option value="builtin">{t('update.builtin')}</option>
+          <option value="custom">{t('update.custom')}</option>
+        </select>
+      </Field>
+      {mode === 'builtin' ? <Field label={t('update.builtinHost')}>
+        <select value={source} disabled={busy} onChange={event => setMirror(event.target.value)}>
+          {mirrors.map(host => <option value={host} key={host}>{host}</option>)}
+        </select>
+      </Field> : <Field label={t('update.customHost')}>
+        <input type="url" maxLength={512} spellCheck={false} disabled={busy || mode !== 'custom'}
+          value={mode === 'custom' ? custom : ''} placeholder={t(mode === 'custom' ? 'update.example' : 'update.enableCustom')}
+          aria-invalid={invalid && !!custom} onChange={event => setCustom(event.target.value)} onBlur={() => {
+            try {
+              if (!custom.trim()) localStorage.removeItem(mirrorKey)
+              else if (!invalid) localStorage.setItem(mirrorKey, custom.trim())
+            } catch { /* The address still works for this session. */ }
+          }} />
+      </Field>}
+      <button className="button" disabled={!status?.sources || busy || invalid || !source} onClick={testSource}>
+        {t(testing ? 'update.testing' : 'update.test')}
+      </button>
+      <small role="status" className={(invalid && custom) || result?.failed ? 'update-error' : ''}>
+        {result?.text ?? t(mode === 'auto' ? 'update.autoHelp' : mode !== 'custom' ? 'update.manualHelp' :
+          invalid && custom ? 'update.badMirror' : 'update.customHelp')}
+      </small>
+    </div>}
+    {status?.state === 'downloading' && <small>{!status.source ? t('update.preparing') : <>
+      {status.source} · {status.latencyMs == null ? t('update.connecting') : t('update.transfer', {
+        ms: status.latencyMs, speed: ((status.bytesPerSecond ?? 0) / 1048576).toFixed(2),
+      })}
+      {!!status.switches && t('update.switches', { n: status.switches })}
+    </>}</small>}
     <div className="h-stack">
       <button className="button" disabled={!state || busy || state === 'checking' || state === 'downloading' || state === 'installing'}
         onClick={() => start('checkUpdate')}>{t(state === 'checking' ? 'update.checking' : 'update.check')}</button>
-      {state === 'available' && <button className="button primary" disabled={busy} onClick={() => start('downloadUpdate')}>{t('update.download')}</button>}
+      {state === 'available' && <button className="button primary" disabled={busy || invalid || !source} onClick={() => start('downloadUpdate')}>{t('update.download')}</button>}
       {state === 'downloading' && release && <>
         <progress className="fill" aria-label={t('update.download')} value={status.bytes} max={release.size} />
         <span>{Math.floor(100 * status.bytes / release.size)}%</span>

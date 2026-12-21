@@ -1,4 +1,4 @@
-.plugin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:var(--space); align-items:start }
+.plugin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:var(--space); align-items:stretch }
 .plugin-grid h2 svg { color:var(--green-text) }
 .plugin-grid .switch-field { gap:8px }
 .plugin-options { margin:0; border:0; padding:14px; border-radius:var(--control); background:var(--muted); display:grid; gap:10px; min-width:0 }

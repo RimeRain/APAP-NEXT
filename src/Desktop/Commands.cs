@@ -75,8 +75,10 @@ internal sealed partial class Workbench
                 await _update.CheckAsync(Build, cancel);
                 return _update.Status();
             case "downloadUpdate":
-                await _update.DownloadAsync(_root, cancel);
+                await _update.DownloadAsync(_root, cancel, body.GetProperty("source").GetString() ?? "auto");
                 return _update.Status();
+            case "testUpdateSource":
+                return await _update.TestSourceAsync(body.GetProperty("source").GetString() ?? "auto", cancel);
             case "cancelUpdate": _update.Cancel(); return true;
             case "updateStatus": return _update.Status();
             case "openReleases":

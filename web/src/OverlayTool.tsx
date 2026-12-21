@@ -4,6 +4,7 @@ import { desktop, receive, request, useSnapshot } from './bridge'
 import type { OverlayOptions } from './model'
 import { t } from './text'
 import { Dialog, useAction } from './ui'
+import { KeyCapture } from './Preferences'
 
 const groups = {
   collect: ['chest', 'daily_chest', 'astraxiom', 'wumi', 'viewpoint', 'reading'],
@@ -142,6 +143,11 @@ export default function OverlayTool() {
       {options.large && scale('icon', [16, 20, 24, 28, 32, 36, 40, 48], ' px')}
     </fieldset>
     {options.mini && <fieldset className="plugin-options hud-options" disabled={busy || !desktop}>
+        <label className="h-stack hud-target">{t('hud.nearestTarget')}<span className="fill"/>
+          <select value={options.targetMode} onChange={e => save({ targetMode: e.target.value as OverlayOptions['targetMode'] })}>
+            {(['special', 'egg', 'both', 'none'] as const).map(mode => <option key={mode} value={mode}>{t('hud.target.' + mode)}</option>)}
+          </select>
+        </label>
         {scale('size', [160, 240, 280, 320, 360, 400, 480, 560, 640], ' px')}
         {scale('range', [100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200], ' m')}
         {scale('opacity', [30, 50, 65, 75, 85, 90, 95, 100], '%')}
@@ -152,6 +158,13 @@ export default function OverlayTool() {
         {!options.locked && <small>{t('hud.drag')}</small>}
     </fieldset>}
     </div>
+    <fieldset className="plugin-options hud-options hud-shortcuts" disabled={busy || !desktop}>
+      {(['captureKey', 'cycleTargetKey'] as const).map(key => <label className="field" key={key}>
+        <span>{t('hud.' + key)}</span>
+        <KeyCapture combination value={options[key]} onChange={value => save({ [key]: value })}/>
+      </label>)}
+      <small>{t('hud.shortcutHelp')}</small>
+    </fieldset>
     <button className="button h-stack" disabled={busy || !desktop} onClick={() => setOpen(true)}><Layers size={16}/>{t('hud.resources')}
       <span className="fill"/><small>{snapshot.wiki ? t('hud.selected', { m: options.miniLayers?.length ?? 0, l: options.largeLayers?.length ?? 0 }) : t('hud.download')}</small>
     </button>

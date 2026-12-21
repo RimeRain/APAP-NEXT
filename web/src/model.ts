@@ -164,6 +164,7 @@ export type LineEvent = {
 export type Plugin = { outputs?: { key: string; type: string }[]; id: string; nameKey: string; version: string }
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type OverlayOptions = {
+  captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'none'
   miniLayers?: string[]; largeLayers?: string[]; speciesSlots?: string[]; showAllSpecies: boolean; hideCollected?: boolean
   planned: boolean; trail: boolean; largeSpecial?: boolean; largeEgg?: boolean; trackedLayers?: string[]
   enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean

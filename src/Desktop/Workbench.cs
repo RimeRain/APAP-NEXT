@@ -645,6 +645,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (_engine.Active) throw new DataError("settings.running");
         var next = ReadSettings(candidate);
+        if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
         if (next.AutoRestart && (string.IsNullOrEmpty(next.GameExe) || !File.Exists(next.GameExe)))
             throw new DataError("settings.exe");
         if (next.GameLocale != _settings.GameLocale)

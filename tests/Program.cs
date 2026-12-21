@@ -56,6 +56,8 @@ internal static partial class Program
         Check(found.OverlayPins(atlas, true, true, day).Select(d => d.Id).SequenceEqual([1L, 2L]), "overlay filters reviews and locations");
         Check(found.OverlayPins(atlas, true, false, day).Single().Id == 1, "only eggs");
         Check(found.OverlayPins(atlas, false, true, day).Single().Id == 2, "only specials");
+        Check(found.OverlayPins(atlas, true, true, day, includeCaught: true).Select(d => d.Id).SequenceEqual([1L, 2L, 3L]),
+            "capture toggle includes caught points and excludes false positives and other maps");
         Check(found.OverlayPins(new(), true, true, day).Single().Id == 6, "overlay switches atlas");
         Check(found.OverlayPins(atlas, true, true, day.AddDays(1)).Length == 0, "both scan layers expire");
         var scanPins = found with { Rows = [.. found.Rows, Pin(8, "discovery.special") with { Source = "farm_shiny:A:8" }] };
@@ -98,6 +100,38 @@ internal static partial class Program
         Check(spawn.Pets!.SequenceEqual(["500313", "500123"]), "unique valid portrait IDs in source order");
         Check(WikiMap.Icon("daily_chest") == "chest" && WikiMap.Icon("fixed_egg") == WikiMap.Icon("refresh_egg") &&
             WikiMap.Icon("kibo_puzzle") == "kibo-puzzle", "shared and hyphenated wiki markers");
+        var here = new WorldPoint(100, 100);
+        var egg = new OverlayPin(new(145, 160), "discovery.egg");
+        var special = new OverlayPin(new(180, 100), "discovery.special");
+        var caught = egg with { Position = new(130, 100), Done = true };
+        var ordinary = new OverlayPin(new(110, 100), "kibo");
+        OverlayPin[] targets = [new(new(101, 100), "chest"), caught, ordinary, special, egg];
+        Check(OverlayPin.Nearest(targets, here, maxMeters: 75) == ordinary, "capture chooses nearest capturable kind");
+        Check(OverlayPin.Nearest([special, egg], here, maxMeters: 75) == egg, "capture includes exactly 75 meters");
+        Check(OverlayPin.Nearest([special, egg], here, maxMeters: 74.99) == null, "capture excludes beyond range");
+        Check(OverlayPin.Nearest([caught], here, maxMeters: 75) == caught, "caught target remains available for undo");
+        Check(OverlayPin.Nearest(targets, here, "special") == special, "special mode excludes ordinary kibo");
+        Check(OverlayPin.Nearest(targets, here, "egg") == egg, "egg mode excludes caught targets");
+        Check(OverlayPin.Nearest(targets, here, "both") == egg, "combined mode chooses nearest across both kinds");
+        foreach (string layer in new[] { "refresh_egg", "fixed_egg" })
+        {
+            var resourceEgg = egg with { Layer = layer, Position = new(140, 100) };
+            Check(OverlayPin.Nearest([egg, resourceEgg], here, "egg") == resourceEgg, "resource eggs can be tracked");
+        }
+        Check(OverlayPin.Nearest(targets, here, "none") == null && OverlayPin.Nearest([], here, "both") == null,
+            "disabled tracking and missing targets produce no target");
+        Check(OverlayPin.NextMode("special") == "egg" && OverlayPin.NextMode("egg") == "both" &&
+            OverlayPin.NextMode("both") == "none" && OverlayPin.NextMode("none") == "special", "four tracking modes cycle in order");
+        var distant = special with { Position = new(300, 100) };
+        KiboSite teleport = new("tp", "tp", "", "", 1100, 400, 0, true, null, []);
+        Check(distant.PreferTeleport(here, [teleport], .25), "teleport comparison converts atlas pixels to meters");
+        Check(!distant.PreferTeleport(here, [teleport], .5), "teleport comparison uses the current map scale");
+        Check(!distant.PreferTeleport(here, [teleport with { X = 800 }], .25), "saving exactly 100 meters gives no teleport hint");
+        Check(!distant.PreferTeleport(here, [teleport with { X = 799.96 }], .25) &&
+            distant.PreferTeleport(here, [teleport with { X = 800.04 }], .25), "teleport must save more than 100 meters");
+        Check(!special.PreferTeleport(here, [teleport with { X = 720 }], .25), "nearby targets stay direct even beside a teleport");
+        Check(!distant.PreferTeleport(here, [], .25) &&
+            !distant.PreferTeleport(here, [teleport with { Teleportable = false }], .25), "missing or nonteleportable sites give no hint");
     }
 
     public static void Main()

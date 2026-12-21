@@ -33,6 +33,9 @@ internal sealed class InputLoop : IDisposable
     private Client _target;
     private InputSettings _settings = new();
     private int _configuredStop;
+    private (int Key, int Modifiers)[] _shortcuts = [], _activeShortcuts = [];
+    private bool[] _shortcutsDown = [];
+    private Action<int, long>? _shortcutPressed;
 
     // Only the worker mutates these. A revision change releases against the OLD
     // window and channel before adopting another target or accepting its actions.
@@ -75,6 +78,18 @@ internal sealed class InputLoop : IDisposable
             _target = default;
             _captureId = 0;
             Invalidate();
+        }
+    }
+
+    public void ConfigureShortcuts(string[] names, Action<int, long> pressed)
+    {
+        var keys = names.Select(NativeInput.Shortcut).ToArray();
+        lock (_gate)
+        {
+            if (_closing || _shortcuts.SequenceEqual(keys)) return;
+            _shortcuts = keys;
+            _shortcutPressed = pressed;
+            _signal.Set();
         }
     }
 
@@ -149,6 +164,9 @@ internal sealed class InputLoop : IDisposable
                 Client target;
                 InputSettings channels;
                 int stop;
+                long capture;
+                (int Key, int Modifiers)[] shortcuts;
+                Action<int, long>? shortcutPressed;
                 lock (_gate)
                 {
                     if (_closing) return;
@@ -156,6 +174,9 @@ internal sealed class InputLoop : IDisposable
                     target = _target;
                     channels = _settings;
                     stop = _configuredStop;
+                    capture = _captureId;
+                    shortcuts = _shortcuts;
+                    shortcutPressed = _shortcutPressed;
                     next = _queue.TryDequeue(out var action) ? action : null;
                 }
 
@@ -183,6 +204,7 @@ internal sealed class InputLoop : IDisposable
                         continue;
                     }
 
+                    PollShortcuts(shortcuts, shortcutPressed, target, capture);
                     if (_client.Handle != 0 && (_heldCount != 0 || next.HasValue))
                     {
                         if (!CheckTarget(next.HasValue || _mouse is not null))
@@ -211,7 +233,7 @@ internal sealed class InputLoop : IDisposable
                 if (next.HasValue) continue;
                 // Poll stop & F11 quick-capture keys periodically even when RegisterHotKey succeeded, because
                 // held modifiers (e.g. Ctrl while descending or Shift/WASD/Space) suppress plain WM_HOTKEY delivery.
-                uint delay = _heldCount > 0 ? 4u : (_stopKey != 0 || _quickCapture != null) ? 16u : uint.MaxValue;
+                uint delay = _heldCount > 0 ? 4u : (_stopKey != 0 || _quickCapture != null || shortcuts.Length > 0) ? 16u : uint.MaxValue;
                 if (MsgWaitForMultipleObjectsEx(1, ref signal, delay, 0x80, 4) == uint.MaxValue)
                 {
                     _native.Fault();
@@ -298,6 +320,26 @@ internal sealed class InputLoop : IDisposable
         if (!_quickCaptureDown || delivered) _awaitingExportMessage = false;
         else if (physicalEdge) _awaitingExportMessage = true;
         return stop;
+    }
+
+    private void PollShortcuts((int Key, int Modifiers)[] shortcuts, Action<int, long>? pressed, Client target, long capture)
+    {
+        if (!ReferenceEquals(_activeShortcuts, shortcuts))
+        {
+            _activeShortcuts = shortcuts;
+            _shortcutsDown = shortcuts.Select(k => GetAsyncKeyState(k.Key) < 0).ToArray();
+        }
+        if (shortcuts.Length == 0) return;
+        int modifiers = (GetAsyncKeyState(0x12) < 0 ? 1 : 0) | (GetAsyncKeyState(0x11) < 0 ? 2 : 0) |
+            (GetAsyncKeyState(0x10) < 0 ? 4 : 0) | (GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0 ? 8 : 0);
+        for (int i = 0; i < shortcuts.Length; i++)
+        {
+            var key = shortcuts[i];
+            bool down = GetAsyncKeyState(key.Key) < 0;
+            bool fire = down && !_shortcutsDown[i] && modifiers == key.Modifiers;
+            _shortcutsDown[i] = down;
+            if (fire && target.Handle != 0 && target.Foreground) pressed?.Invoke(i, capture);
+        }
     }
 
     private void Dispatch(InputAction action)

@@ -9,13 +9,13 @@ internal sealed record OverlayOptions(bool Enabled = false, bool Mini = true, bo
     int Opacity = 95, int Icon = 32, int Left = 20, int Bottom = 20,
     string[]? MiniLayers = null, string[]? LargeLayers = null, string Species = "", bool HideCollected = true,
     bool Planned = true, bool Trail = true, bool? LargeSpecial = null, bool? LargeEgg = null,
-    string[]? SpeciesSlots = null, bool ShowAllSpecies = true, string[]? TrackedLayers = null)
+    string[]? SpeciesSlots = null, bool ShowAllSpecies = true, string[]? TrackedLayers = null,
+    string CaptureKey = "Alt+V", string CycleTargetKey = "Alt+O", string TargetMode = "special")
 {
     public OverlayOptions Normalize() => this with { Size = Math.Clamp(Size, 160, 640), Range = Math.Clamp(Range, 100, 1200),
-        Icon = Math.Clamp(Icon, 16, 48), Opacity = Math.Clamp(Opacity, 30, 100), Species = "", SpeciesSlots = WikiMap.Slots(SpeciesSlots) };
+        Icon = Math.Clamp(Icon, 16, 48), Opacity = Math.Clamp(Opacity, 30, 100), Species = "", SpeciesSlots = WikiMap.Slots(SpeciesSlots),
+        TargetMode = TargetMode is "special" or "egg" or "both" or "none" ? TargetMode : "special" };
 }
-
-internal sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Scan = null, WikiPoint? Wiki = null, bool Done = false);
 
 // Keep a border around the visible square so movement normally only translates an immutable bitmap.
 internal sealed class TerrainCache
@@ -49,7 +49,8 @@ internal sealed record OverlaySample(long Window, long Capture, int Width, int H
     OverlayView View, System.Windows.Media.Imaging.BitmapSource? Terrain, OverlayPin[] Pins, OverlayOptions Options,
     RoutePlan? Plan = null, WorldPoint[]? Trail = null, WorldPoint? Target = null,
     IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
-    WorldPoint[]? CombatStops = null);
+    WorldPoint[]? CombatStops = null, OverlayPin[]? CapturePins = null, OverlayPin? Nearest = null, bool PreferTeleport = false,
+    string MapId = "");
 
 internal sealed partial class Workbench
 {
@@ -74,7 +75,7 @@ internal sealed partial class Workbench
 
     internal bool CollectPin(OverlayPin pin)
     {
-        if (pin.Scan is { } scan) return _journal.ReviewDiscovery(scan.Id, scan.MapId, "caught");
+        if (pin.Scan is { } scan) return _journal.ReviewDiscovery(scan.Id, scan.MapId, pin.Done ? "" : "caught");
         if (pin.Wiki == null) return false;
         lock (_control)
         {
@@ -85,6 +86,36 @@ internal sealed partial class Workbench
             _collected = next;
             return true;
         }
+    }
+
+    private void OverlayShortcut(int action, long capture)
+    {
+        var sample = _sample;
+        if (!_overlayOptions.Enabled || sample?.Capture != capture ||
+            sample.View is not { Large: false, Player: not null, Located: true, Dim: false }) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                lock (_control)
+                {
+                    var state = _device.Status;
+                    var current = _sample;
+                    if (_closed || !_overlayOptions.Enabled || !state.Foreground || state.CaptureId != capture ||
+                        current?.Capture != capture || current.MapId != sample.MapId ||
+                        current.View is not { Large: false, Player: not null, Located: true, Dim: false }) return;
+                    if (action == 1) SaveOverlay(_overlayOptions with { TargetMode = OverlayPin.NextMode(_overlayOptions.TargetMode) });
+                    else if (OverlayPin.Nearest(current.CapturePins ?? [], current.View.Player.Value, maxMeters: 75) is { } pin)
+                    {
+                        bool done = pin.Scan is { } scan
+                            ? Discoveries().Rows.FirstOrDefault(d => d.Id == scan.Id)?.Review == "caught"
+                            : pin.Wiki != null && _collected.Contains(pin.Wiki.Id);
+                        CollectPin(pin with { Done = done });
+                    }
+                }
+            }
+            catch (Exception error) { NoteFault(error); }
+        });
     }
 
     private async Task UpdateWiki(CancellationToken cancel)
@@ -145,11 +176,14 @@ internal sealed partial class Workbench
                     var names = WikiMap.Suggestions(SpeciesNames(), saved.Species, []).Take(WikiMap.SlotCount).ToArray();
                     saved = saved with { ShowAllSpecies = false, SpeciesSlots = names.Length > 0 ? names : [saved.Species] };
                 }
-                _overlayOptions = saved.Normalize();
+                var normalized = saved.Normalize();
+                if (normalized.Enabled) GameDevice.CheckShortcuts([normalized.CaptureKey, normalized.CycleTargetKey], _settings.Device.StopKey);
+                _overlayOptions = normalized;
             }
         }
         catch (Exception e) when (e is IOException or DataError or JsonException or UnauthorizedAccessException) { NoteFault(e); }
         BindIdle();
+        _device.ConfigureShortcuts(_overlayOptions.Enabled ? [_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey] : [], OverlayShortcut);
         if (_overlayOptions.Enabled) _overlayTask = Task.Run(ObserveOverlay);
     }
 
@@ -162,8 +196,10 @@ internal sealed partial class Workbench
             if (offset.HasValue) options = old;
             var next = options.Normalize() with { Left = reset ? 20 : offset?.X ?? old.Left,
                 Bottom = reset ? 20 : offset?.Y ?? old.Bottom };
+            if (next.Enabled) GameDevice.CheckShortcuts([next.CaptureKey, next.CycleTargetKey], _settings.Device.StopKey);
             JsonFile.Save(OverlayFile, next);
             _overlayOptions = next;
+            _device.ConfigureShortcuts(next.Enabled ? [next.CaptureKey, next.CycleTargetKey] : [], OverlayShortcut);
             if (!_engine.Active) BindIdle();
             if (next.Enabled && _overlayTask.IsCompleted) _overlayTask = Task.Run(ObserveOverlay);
         }
@@ -182,6 +218,7 @@ internal sealed partial class Workbench
         Settings? settings = null;
         long sequence = -1, capture = -1, revision = -1;
         OverlayPin[] pins = [];
+        OverlayPin[] capturePins = [];
         string? pinRegion = null;
         DateTime pinDay = default;
         WikiMap? lastMap = null;
@@ -311,7 +348,12 @@ internal sealed partial class Workbench
                         revision != _journal.DiscoveryRevision || lastMap != map || lastDone != done || wasLarge != large)
                     {
                         revision = _journal.DiscoveryRevision;
-                        var scans = Discoveries().OverlayPins(display.Atlas,
+                        var discoveries = Discoveries();
+                        capturePins = [.. discoveries.OverlayPins(display.Atlas, true, true, scanDay, source, includeCaught: true)
+                                .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")),
+                            .. (map?.Select(display.Atlas, ["kibo", "refresh_egg", "fixed_egg"], null, done, false) ?? [])
+                                .Select(p => new OverlayPin(p.Position(display.Atlas), p.Layer, Wiki: p, Done: done.Contains(p.Id)))];
+                        var scans = discoveries.OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
                             large ? options.LargeSpecial ?? options.Special : options.Special, scanDay, source);
                         var layers = (large ? options.LargeLayers : options.MiniLayers) ?? [];
@@ -358,10 +400,13 @@ internal sealed partial class Workbench
                         using var latest = _device.Acquire();
                         if (latest?.Sequence != frame.Sequence) { _sample = null; delay = 0; continue; }
                     }
+                    var nearest = view is { Large: false, Player: { } position, Located: true, Dim: false }
+                        ? OverlayPin.Nearest(capturePins, position, options.TargetMode) : null;
                     var next = view == null ? null : new OverlaySample(frame.WindowId, capture, frame.Width, frame.Height,
                         frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
                         show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
-                        show && shiny && options.Planned ? combatStops : null);
+                        show && shiny && options.Planned ? combatStops : null, capturePins, nearest,
+                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id);
                     if (previous != next) _sample = next;
                     _overlayStatus = display.MapPath == null ? "atlas.required" : patrol && options.Large ? "hud.suspended" :
                         !options.Mini && !options.Large ? "hud.none" : view == null || view.SettingsOnly ? "hud.wait" :

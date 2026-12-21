@@ -69,7 +69,7 @@ public sealed record Settings(
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
-    internal KiboSite[] Teleports { get; init; } = [];
+    public KiboSite[] Teleports { get; internal init; } = [];
     internal Lazy<TerrainGrid?>? Relief { get; init; }
     public TerrainGrid? Terrain => Relief?.Value;
     internal string? TerrainCache { get; init; }

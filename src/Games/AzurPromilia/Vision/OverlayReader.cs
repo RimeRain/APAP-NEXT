@@ -4,7 +4,7 @@ using OpenCvSharp;
 namespace Apap.Games.AzurPromilia.Vision;
 
 public sealed record OverlayView(MapFix? Map, WorldPoint? Player, double? Heading, bool Detail = false,
-    double Zoom = 1, double X = 0, double Y = 0, bool SettingsOnly = false, bool Dim = false)
+    double Zoom = 1, double X = 0, double Y = 0, bool SettingsOnly = false, bool Dim = false, bool Located = true)
 {
     public bool Large => Map != null || SettingsOnly;
 }
@@ -56,7 +56,7 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
                 return null;
             }
             var held = _pose.Read(Environment.TickCount64, live.PoseMs, live.Pose);
-            return new(null, held.Point, live.HeadingDeg, Dim: held.Dim);
+            return new(null, held.Point, live.HeadingDeg, Dim: held.Dim, Located: live.Pose != null);
         }
         ResetPose();
         if (large && _anchor != null && frame.CapturedMs >= _at &&

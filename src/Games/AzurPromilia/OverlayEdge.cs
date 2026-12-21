@@ -2,6 +2,43 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia;
 
+public sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Scan = null, WikiPoint? Wiki = null, bool Done = false)
+{
+    public bool Egg => Layer is "discovery.egg" or "refresh_egg" or "fixed_egg";
+    public bool Capturable => Egg || Layer is "discovery.special" or "kibo";
+
+    public static string NextMode(string mode) => mode switch
+    {
+        "special" => "egg", "egg" => "both", "both" => "none", _ => "special"
+    };
+
+    public static OverlayPin? Nearest(IEnumerable<OverlayPin> pins, WorldPoint player, string? mode = null,
+        double maxMeters = double.PositiveInfinity)
+    {
+        OverlayPin? nearest = null;
+        foreach (var pin in pins)
+        {
+            if (!pin.Capturable || mode != null && pin.Done) continue;
+            if (mode != null && !(mode switch
+                { "special" => pin.Layer == "discovery.special", "egg" => pin.Egg,
+                    "both" => pin.Egg || pin.Layer == "discovery.special", _ => false })) continue;
+            double meters = player.DistanceTo(pin.Position);
+            if (meters > maxMeters || !double.IsFinite(meters) || nearest != null && meters == maxMeters) continue;
+            nearest = pin;
+            maxMeters = meters;
+        }
+        return nearest;
+    }
+
+    public bool PreferTeleport(WorldPoint player, IEnumerable<KiboSite> teleports, double metersPerPixel)
+    {
+        double direct = player.DistanceTo(Position);
+        // Map interaction and loading cost roughly the time needed to fly 100 meters.
+        return teleports.Any(t => t.Teleportable &&
+            Position.DistanceTo(new(t.X * metersPerPixel, t.Y * metersPerPixel)) + 100 < direct);
+    }
+}
+
 // Display only. Never publish a retained position back to navigation or discovery.
 public sealed class OverlayPose
 {

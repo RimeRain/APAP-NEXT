@@ -29,6 +29,10 @@
 .tool-card h2 { font-size: 16px; }
 .tool-card .hud-options { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 13px; }
 .hud-options select { min-width: 100px; font-variant-numeric: tabular-nums; }
+.hud-options .hud-target select { width: auto; min-width: 0; max-width: 100%; }
+.tool-card .hud-shortcuts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.hud-shortcuts > .field { align-items: stretch; }
+.hud-shortcuts > small { grid-column: 1 / -1; }
 .hud-resources .shade { position: fixed; z-index: 10; }
 .hud-resources .dialog { width: min(560px, 100%); display: flex; flex-direction: column; max-height: 88vh; }
 .hud-resources .dialog-body { overflow: auto; min-height: 0; gap: 12px; }

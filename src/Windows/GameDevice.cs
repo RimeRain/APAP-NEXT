@@ -53,6 +53,15 @@ public sealed partial class GameDevice : IDisposable
             throw new DataError("settings.hotkeyConflict");
     }
 
+    public static void CheckShortcuts(string[] names, string stopKey)
+    {
+        var keys = names.Select(NativeInput.Shortcut).ToArray();
+        if (keys.Distinct().Count() != keys.Length || keys.Any(k => k.Key == NativeInput.Key(stopKey) ||
+            k.Key is 0x7A or 0x7B || k == (0x77, 6))) throw new DataError("hud.shortcutConflict");
+    }
+
+    public void ConfigureShortcuts(string[] names, Action<int, long> pressed) => _input.ConfigureShortcuts(names, pressed);
+
     public void Configure(DeviceOptions options, bool previewOnly = false)
     {
         lock (_slot)

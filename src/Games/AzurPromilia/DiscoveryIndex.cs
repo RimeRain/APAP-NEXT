@@ -19,8 +19,8 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
         item.Detail.EndsWith("|unknown", StringComparison.Ordinal);
 
     public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special, DateTime scanDay,
-        OverlaySource source = OverlaySource.Both) => Rows.Where(d =>
-        d.MapId == atlas.Id && string.IsNullOrEmpty(d.Review) && atlas.Contains(d.Position) &&
+        OverlaySource source = OverlaySource.Both, bool includeCaught = false) => Rows.Where(d =>
+        d.MapId == atlas.Id && (string.IsNullOrEmpty(d.Review) || includeCaught && d.Review == "caught") && atlas.Contains(d.Position) &&
         (d.Source == "manual" || ScanDay(d.Time) == scanDay) &&
         (d.Kind != "discovery.special" || source == OverlaySource.Both ||
             d.Source.StartsWith("farm_shiny:", StringComparison.Ordinal) == (source == OverlaySource.Shiny)) &&

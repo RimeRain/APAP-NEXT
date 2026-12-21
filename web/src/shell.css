@@ -41,6 +41,7 @@
 .rail-tools button { display: flex; align-items: center; gap: 3px; justify-content: center; flex: 1; padding: 6px 0; border-radius: 16px; font-size: 12px; color: var(--sub); }
 .rail-tools button:is(:hover,[aria-current]) { color: var(--green-text); background: var(--wash); }
 .rail-tools button i { margin-left: 0; }
+.rail-update button.button { gap: 6px; padding-inline: 0; }
 .folded .brand { justify-content: flex-start; padding-inline: 0; }
 .folded .brand-label { flex: none; width: var(--rail-small); justify-content: center; }
 .folded .brand-label:is(:hover, :focus-visible) .brand-logo { opacity: 0; transform: scale(.72); }
@@ -140,7 +141,7 @@ main { min-width: 0; min-height: 0; overflow: hidden; position: relative; displa
   .shell { grid-template-columns: 164px minmax(0, 1fr); }
   .shell:not(.folded) .brand { padding-inline: 8px; }
   .brand-text { font-size: 11px; }
-  .rail-tools button { flex-direction: column; }
+  .rail-tools:not(.rail-update) button { flex-direction: column; }
   .device-link span { max-width: 138px; }
   .split { grid-template-columns: minmax(0,1fr) 302px; }
 }

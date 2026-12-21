@@ -9,6 +9,8 @@ internal static class Elevation
 {
     internal static bool RelaunchIfNeeded(string root, bool explicitRoot)
     {
+        // The updater must monitor the same process that acknowledges startup.
+        if (UpdateInstaller.AwaitingStartup) return false;
         if (Environment.ProcessPath is not { } exe ||
             !string.Equals(Path.GetFileName(exe), "APAP-NEXT.exe", StringComparison.OrdinalIgnoreCase)) return false;
         string file = Path.Combine(root, "settings.json");

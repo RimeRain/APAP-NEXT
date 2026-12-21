@@ -71,11 +71,17 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "confirmUpdate": UpdateInstaller.ConfirmStartup(); return true;
+            case "setAutoCheck":
+                _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
+                return _update.Status();
             case "setPreviewUpdates":
                 _update.SetPreview(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
             case "checkUpdate":
-                await _update.CheckAsync(Build, cancel);
+                bool startup = body.TryGetProperty("startup", out var automatic) && automatic.GetBoolean();
+                try { await _update.CheckAsync(Build, cancel, startup); }
+                catch (DataError ex) when (startup) { _log.Add(ex.Key, ex.InnerException?.GetType().Name ?? ""); }
                 return _update.Status();
             case "downloadUpdate":
                 await _update.DownloadAsync(_root, cancel, body.GetProperty("source").GetString() ?? "auto");
@@ -223,7 +229,8 @@ internal sealed partial class Workbench
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
+                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = UpdateInstaller.AwaitingStartup,
+                        DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":

@@ -32,6 +32,15 @@ internal static partial class Program
         using var tied = JsonDocument.Parse(releases.RootElement.GetRawText().Replace("1.0.11", "1.0.10"));
         Check(AppUpdate.SelectRelease(tied.RootElement, new Version(1, 0, 8), true) is { Preview: false, Tag: "v1.0.10" },
             "prefer stable at equal version");
+        var same = new Version(1, 0, 10, 0);
+        var beta = tied.RootElement[3];
+        Check(AppUpdate.SelectRelease(beta, same, true, "alpha")?.Tag == "beta-v1.0.10" &&
+            AppUpdate.SelectRelease(beta, same, false, "alpha") == null, "equal number beta upgrade needs preview opt-in");
+        Check(AppUpdate.SelectRelease(beta, same, true, "rc") == null && AppUpdate.SelectRelease(beta, same, true, "beta") == null,
+            "no rollback or reinstall at equal number");
+        using var rc = JsonDocument.Parse(beta.GetRawText().Replace("beta-v", "rc-v"));
+        Check(AppUpdate.SelectRelease(rc.RootElement, same, true, "beta")?.Tag == "rc-v1.0.10" &&
+            AppUpdate.SelectRelease(tied.RootElement, same, false, "rc")?.Tag == "v1.0.10", "beta to rc to stable");
         Check(AppUpdate.MirrorPrefix(" https://mirror.example/gh ") == "https://mirror.example/gh/",
             "normalize custom mirror subdirectory");
         Check(new[] { "http://mirror.example", "https://localhost", "https://127.0.0.1", "https://user@mirror.example",

@@ -94,7 +94,8 @@ public sealed class GameLibrary
         }
         return new(VisualRoot, ModelsPath, _graph, atlas, image, NavMeshFor(atlas.Id))
         {
-            Teleports = relief.Nodes, Relief = relief.Terrain, TerrainCache = Path.Combine(_home, "cache", "localization")
+            Teleports = relief.Nodes, Relief = relief.Terrain, TerrainCache = Path.Combine(_home, "cache", "localization"),
+            BundledLocalization = Path.Combine(_content, "localization")
         };
     }
 

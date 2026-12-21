@@ -29,8 +29,8 @@ public sealed class OverlayReader(GameAssets assets, Settings settings, ReadText
     private Frame? _reference;
     private MapLocator? _locator;
     private MapLocator LocatorFor(GameAssets source) => source == assets
-        ? _locator ??= new(source.MapPath!, source.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter)
-        : _alternateLocator ??= new(source.MapPath!, source.Atlas.MetersPerPixel, 1 / settings.MiniPixelsPerMeter);
+        ? _locator ??= source.OpenLocator(settings)
+        : _alternateLocator ??= source.OpenLocator(settings);
     private string? _previous;
     private OverlayView? _anchor;
     private OverlayView? _prediction;

@@ -58,6 +58,11 @@ internal static class CameraAtlas
         Directory.CreateDirectory(output);
         using var scaled = new Mat();
         Cv2.Resize(atlas, scaled, new Size(w, h), interpolation: InterpolationFlags.Area);
+        if (cache != null)
+        {
+            using var texture = MiniSearch.Texture(scaled);
+            _ = new TerrainQuality(texture, cache, digest);
+        }
         scaled.GetArray(out byte[] raw);
         Cv2.Blur(scaled, scaled, new Size(5, 5));
         scaled.GetArray(out byte[] original);

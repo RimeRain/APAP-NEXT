@@ -138,6 +138,7 @@ internal static partial class Program
             CameraBearing.Visibility(252, 254, out _) == 0 && CameraBearing.Visibility(90, 145, out _) == 0,
             "uniform white overlay distinguishes flat background from saturation and sharp edges");
         UpdateReleases();
+        SessionLogs();
         PatrolPlanning();
         CpuScheduling();
         InteractionMatching();

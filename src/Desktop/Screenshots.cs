@@ -9,23 +9,27 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private sealed record ShotResult(int Sequence, string? File, string? Error);
-    private sealed record FeedbackMarkResult(int Sequence, bool Developer, int Count);
+    private sealed record FeedbackMarkResult(int Sequence, string? File, bool HasImage, bool Complete = true);
     private sealed record QuickCaptureItem(
         int Index,
         DateTimeOffset CapturedAt,
-        Frame Frame,
+        Frame? Frame,
         RunView State,
-        AtlasInfo Atlas,
+        DeviceStatus Device,
         double? FlightSpeed,
-        bool DeveloperMode);
+        Settings Settings,
+        RecentLog.Snapshot Snapshot);
 
     private volatile ShotResult _shot = new(0, null, null);
-    private volatile FeedbackMarkResult _feedbackMark = new(0, false, 0);
+    private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
+    private string ExportFolder => Path.Combine(_root, "records", "exports");
     private int _savingShot;
     private int _quickCaptureIndex;
     private readonly CancellationTokenSource _shotStop = new();
     private readonly Channel<QuickCaptureItem> _quickCaptures = Channel.CreateBounded<QuickCaptureItem>(
-        new BoundedChannelOptions(24) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
+        new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
+        // The latest boundary includes all preceding marks. Never queue an unbounded number of HD frames.
+        superseded => superseded.Frame?.Dispose());
     private Task _quickCaptureWriter = Task.CompletedTask;
     private string ShotFolder => Path.Combine(_root, "screenshots");
     private string QuickCaptureRoot => ResolveQuickCaptureRoot();
@@ -47,14 +51,12 @@ internal sealed partial class Workbench
 
     private void StartQuickCaptureWriter()
     {
-        _quickCaptureWriter = Task.Run(() => RunQuickCaptureWriterAsync(_shotStop.Token));
+        _quickCaptureWriter = Task.Run(RunQuickCaptureWriterAsync);
     }
 
     private void StopQuickCaptureWriter()
     {
         _quickCaptures.Writer.TryComplete();
-        while (_quickCaptures.Reader.TryRead(out var leftover))
-            leftover.Frame.Dispose();
     }
 
     private void ScreenshotShortcut()
@@ -63,94 +65,83 @@ internal sealed partial class Workbench
         ThreadPool.QueueUserWorkItem(_ => SaveScreenshot());
     }
 
-    private void QuickCaptureShortcut() => TriggerFeedbackCapture();
+    private void QuickCaptureShortcut() => Emergency(true);
 
-    private void TriggerFeedbackCapture()
+    private void TriggerFeedbackCapture(DateTimeOffset now, RunView state, Frame? live, DeviceStatus device)
     {
-        // Non-blocking F11 feedback capture: always records HD JPEG into the in-memory diagnostic ring without stopping
-        // execution; only writes full PNG + manifest.jsonl to disk when developer mode is enabled.
-        if (_shotStop.IsCancellationRequested) return;
         int index = Interlocked.Increment(ref _quickCaptureIndex);
-        var now = DateTimeOffset.Now;
-        var state = _engine.View();
-        var atlas = ResolveDiagnosticAtlas(state);
         double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-        bool dev = _settings.Developer;
-        var live = _device.Acquire();
-        if (live != null)
+        _log.Add("diagnostics.mark", $"{now:O} run={state.RunId} plugin={state.Plugin} goal={state.Live.GoalIndex}");
+        if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, device, speed, _settings, _log.MarkSession())))
         {
-            if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, atlas, speed, dev)))
-                live.Dispose();
-            return;
+            live?.Dispose();
+            _feedbackMark = new(index, null, false);
         }
-        ThreadPool.QueueUserWorkItem(_ =>
+    }
+
+    private async Task RunQuickCaptureWriterAsync()
+    {
+        await foreach (var item in _quickCaptures.Reader.ReadAllAsync().ConfigureAwait(false))
         {
             try
             {
-                var cancel = _shotStop.Token;
-                var frame = _device.CaptureOnce(_settings.Device, cancel);
-                var currentState = _engine.View();
-                var currentAtlas = ResolveDiagnosticAtlas(currentState);
-                double? currentSpeed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-                if (!_quickCaptures.Writer.TryWrite(new(index, now, frame, currentState, currentAtlas, currentSpeed, _settings.Developer)))
-                    frame.Dispose();
+                await item.Snapshot.End.ConfigureAwait(false);
+                ExportFeedback(item);
             }
-            catch (Exception) { }
-        });
+            catch (Exception ex)
+            {
+                _log.Add("diagnostics.exportFailed", ex.GetType().Name);
+                _feedbackMark = new(item.Index, null, false);
+            }
+            finally { item.Frame?.Dispose(); }
+        }
     }
 
-    private async Task RunQuickCaptureWriterAsync(CancellationToken cancel)
+    private void ExportFeedback(QuickCaptureItem item)
     {
+        var stamp = item.CapturedAt.ToOffset(TimeSpan.FromHours(8)).ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
+        var file = Path.Combine(Directory.CreateDirectory(ExportFolder).FullName, $"F11-{_log.SessionId}-{stamp}-{item.Index}.zip");
+        try { WriteFeedbackPackage(item, file); }
+        catch (Exception ex)
+        {
+            _log.Add("diagnostics.logOnly", ex.GetType().Name);
+            bool complete = _diagnostics.WritePackage(file, item.Snapshot);
+            _feedbackMark = new(item.Index, file, false, complete);
+        }
+    }
+
+    private void WriteFeedbackPackage(QuickCaptureItem item, string file)
+    {
+        var atlas = ResolveDiagnosticAtlas(item.State);
+        Diagnostics.IncidentSnapshot? shot = null;
         try
         {
-            await foreach (var item in _quickCaptures.Reader.ReadAllAsync(cancel).ConfigureAwait(false))
+            if (item.Frame is { } frame)
             {
-                try
-                {
-                    int total = _diagnostics.RecordIncidentFromFrame("user_mark", item.DeveloperMode ? "f11_dev" : "f11",
-                        item.CapturedAt, item.Frame, item.State, item.Atlas, item.FlightSpeed);
-                    if (item.DeveloperMode)
-                    {
-                        WriteQuickCapture(item, cancel);
-                    }
-                    else
-                    {
-                        var live = item.State.Live;
-                        var atlas = item.Atlas;
-                        string poseText = live.Pose is { } p && atlas.MetersPerPixel > 0
-                            ? $"({Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 1):F1},{Math.Round(atlas.Height / 2.0 - p.Y / atlas.MetersPerPixel, 1):F1})"
-                            : "none";
-                        _log.Add("dailyChests.feedbackMark", $"n{item.Index:D4} count={total} mapXY={poseText} fly={live.Flying} status={live.Status}");
-                    }
-                    _feedbackMark = new(_feedbackMark.Sequence + 1, item.DeveloperMode, total);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    _log.Add("dailyChests.captureFailed", ex.GetType().Name);
-                }
-                finally
-                {
-                    item.Frame.Dispose();
-                }
+                shot = _diagnostics.RecordIncidentFromFrame("user_mark", "f11", item.CapturedAt,
+                    frame, item.State, atlas, item.FlightSpeed);
+                if (item.Settings.Developer) WriteQuickCapture(item, frame, atlas, _shotStop.Token);
             }
         }
-        catch (OperationCanceledException) { }
-        finally
+        catch (Exception ex)
         {
-            while (_quickCaptures.Reader.TryRead(out var leftover))
-                leftover.Frame.Dispose();
+            _log.Add("diagnostics.imageFailed", ex.GetType().Name);
         }
+        var chest = item.State.Plugin == Apap.Plugins.DailyChests.DailyChestsActivity.Spec.Id
+            ? BuildDailyChestsDiagnosticSummary(item.State, item.Device) : null;
+        var packs = _library.Workshop.Items().Where(i => i.Active != "").Select(i => new { i.Id, i.Active }).ToArray();
+        bool complete = _diagnostics.Export(file, 0, item.State, item.Settings, atlas, item.Device, VersionText, packs,
+            _text, chest, item.CapturedAt, shot, item.Snapshot);
+        _feedbackMark = new(item.Index, file, shot != null, complete);
     }
 
-    private void WriteQuickCapture(QuickCaptureItem item, CancellationToken cancel)
+    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, AtlasInfo atlas, CancellationToken cancel)
     {
         string dayFolder = Path.Combine(QuickCaptureRoot, item.CapturedAt.ToString("yyyy-MM-dd"));
-        string file = $"f11_{item.CapturedAt:HHmmss_fff}_n{item.Index:D4}_{item.Frame.Width}x{item.Frame.Height}.png";
-        WriteScreenshotAs(dayFolder, file, item.Frame, cancel);
+        string file = $"f11_{item.CapturedAt:HHmmss_fff}_n{item.Index:D4}_{frame.Width}x{frame.Height}.png";
+        WriteScreenshotAs(dayFolder, file, frame, cancel);
 
         var live = item.State.Live;
-        var atlas = item.Atlas;
         double? poseMapX = live.Pose is { } p && atlas.MetersPerPixel > 0 ? Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
         double? poseMapY = live.Pose is { } p2 && atlas.MetersPerPixel > 0 ? Math.Round(atlas.Height / 2.0 - p2.Y / atlas.MetersPerPixel, 2) : null;
         double? targetMapX = live.Target is { } t && atlas.MetersPerPixel > 0 ? Math.Round(t.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
@@ -161,9 +152,9 @@ internal sealed partial class Workbench
             index = item.Index,
             file,
             capturedAt = item.CapturedAt.ToString("O"),
-            frameSequence = item.Frame.Sequence,
-            width = item.Frame.Width,
-            height = item.Frame.Height,
+            frameSequence = frame.Sequence,
+            width = frame.Width,
+            height = frame.Height,
             plugin = item.State.Plugin,
             runState = item.State.State.ToString(),
             status = live.Status,

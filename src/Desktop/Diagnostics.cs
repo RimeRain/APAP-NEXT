@@ -7,7 +7,7 @@ using OpenCvSharp;
 
 namespace Apap.Desktop;
 
-internal sealed class Diagnostics(string home, RecentLog log)
+internal sealed class Diagnostics(RecentLog log)
 {
     private const int MaxIncidentSnapshots = 15;
     private const int MaxPreviewThumbs = 3;
@@ -46,8 +46,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
     private readonly Dictionary<string, long> _lastReasonMs = new(StringComparer.Ordinal);
     private IncidentSnapshot? _pendingSweepCenter;
     private IncidentSnapshot? _lastSweepEmpty;
-    private long _frameId = -1, _lastHdFrameId = -1, _lastPreview, _lastRun, _lastRecord;
-    private DateTimeOffset _lastLog;
+    private long _frameId = -1, _lastHdFrameId = -1, _lastPreview, _lastRun;
 
     public (int Incidents, bool HasSweepEmpty) IncidentStats()
     {
@@ -121,7 +120,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
         });
     }
 
-    public int RecordIncidentFromFrame(string reason, string detail, DateTimeOffset capturedAt, Frame frame,
+    public IncidentSnapshot RecordIncidentFromFrame(string reason, string detail, DateTimeOffset capturedAt, Frame frame,
         RunView task, AtlasInfo atlas, double? flightSpeed)
     {
         var snapshot = EncodeIncident(reason, detail, capturedAt, frame, task, atlas, flightSpeed);
@@ -131,7 +130,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
             if (frame.Sequence > 0) _lastHdFrameId = frame.Sequence;
             if (_incidents.Count >= MaxIncidentSnapshots) _incidents.Dequeue();
             _incidents.Enqueue(snapshot);
-            return _incidents.Count;
+            return snapshot;
         }
     }
 
@@ -196,30 +195,40 @@ internal sealed class Diagnostics(string home, RecentLog log)
         return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
     }
 
-    public void TraceIfEnabled(bool developer)
+    public bool WritePackage(string path, RecentLog.Snapshot snapshot, Action<ZipArchive>? attachments = null)
     {
-        if (!developer || Environment.TickCount64 - _lastRecord < 1500) return;
-        _lastRecord = Environment.TickCount64;
-        var pending = log.Lines().Where(x => x.Time > _lastLog).ToArray();
-        if (pending.Length == 0) return;
-        var directory = Directory.CreateDirectory(Path.Combine(home, "diagnostics")).FullName;
-        string path = Path.Combine(directory, "events.jsonl");
-        if (File.Exists(path) && new FileInfo(path).Length > 1024 * 1024)
+        var end = snapshot.End.GetAwaiter().GetResult();
+        bool complete = end.Missing == 0;
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            for (int i = 2; i >= 0; i--)
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                string previous = i == 0 ? path : path + "." + i;
-                if (File.Exists(previous)) File.Move(previous, path + "." + (i + 1), true);
+                List<int> failed;
+                using (var session = zip.CreateEntry("logs/session.log").Open())
+                    failed = log.CopySession(session, end);
+                complete &= failed.Count == 0;
+                if (!complete)
+                {
+                    using var writer = new StreamWriter(zip.CreateEntry("logs/INCOMPLETE-recent.log").Open());
+                    writer.WriteLine($"[diagnostics.incomplete] droppedLines={end.Missing} unreadableParts={string.Join(',', failed)}");
+                    foreach (var line in snapshot.Recent) writer.WriteLine($"{line.Time:O} [{line.Key}] {line.Detail}");
+                }
+                attachments?.Invoke(zip);
             }
+            File.Move(temp, path, true);
+            log.Add(complete ? "storage.export" : "diagnostics.incomplete");
+            return complete;
         }
-        File.AppendAllLines(path, pending.Select(x => JsonSerializer.Serialize(x, JsonFile.Options)), Encoding.UTF8);
-        _lastLog = pending[^1].Time;
+        finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public void Export(string path, int images, RunView task, Settings settings, AtlasInfo atlas,
-        DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null)
+    public bool Export(string path, int images, RunView task, Settings settings, AtlasInfo atlas,
+        DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null,
+        DateTimeOffset? markedAt = null, IncidentSnapshot? markedFrame = null, RecentLog.Snapshot? snapshot = null)
     {
-        LogLine[] lines = log.ExportLines();
+        snapshot ??= log.MarkSession();
+        var lines = snapshot.Recent;
         int maxThumbs = Math.Clamp(images, 0, MaxPreviewThumbs);
         int maxIncidents = Math.Clamp(images, 0, MaxIncidentSnapshots);
         byte[][] thumbs;
@@ -231,18 +240,18 @@ internal sealed class Diagnostics(string home, RecentLog log)
                 ? _thumbs.TakeLast(maxThumbs).ToArray() : [];
             incidents = maxIncidents > 0 ? _incidents.TakeLast(maxIncidents).ToArray() : [];
             sweepEmpty = maxIncidents > 0 ? _lastSweepEmpty : null;
+            if (markedFrame != null) incidents = [markedFrame];
         }
         var body = new
         {
-            version, when = DateTimeOffset.Now, atlas, task.RunId, task.State, task.Plugin, task.RouteId,
+            version, log.SessionId, when = DateTimeOffset.Now, atlas, task.RunId, task.State, task.Plugin, task.RouteId,
             task.RouteName, task.GoalCount, task.Live, settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
-            settings.TurnPixelsPerDegree, device, packs, lines
+            settings.TurnPixelsPerDegree, settings.PreciseFlight, settings.TakeoffRise, settings.AirTeleportRise,
+            settings.SwitchParty, settings.SwitchSeconds, task.Round, task.Rounds, task.Workflow, task.MeasuredCount,
+            task.Measured, markedAt, device, packs, lines
         };
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+        return WritePackage(path, snapshot, zip =>
             {
                 var pretty = new JsonSerializerOptions(JsonFile.Options) { WriteIndented = true };
                 using (var data = zip.CreateEntry("summary.json").Open())
@@ -258,7 +267,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
                     string label = task.RouteId == "" ? text(task.RouteName) : task.RouteName;
                     writer.WriteLine($"{label} {task.Live.GoalIndex}/{task.GoalCount}");
                     writer.WriteLine($"{text(task.Live.Page)} {text(task.Live.Overlay)} {text(task.Live.Status)}");
-                    foreach (var line in lines) writer.WriteLine($"{line.Time:HH:mm:ss}  {text(line.Key)}  {line.Detail}");
+                    foreach (var line in lines) writer.WriteLine($"{line.Time:HH:mm:ss.fff}  {text(line.Key)}  {line.Detail}");
                 }
                 for (int i = 0; i < thumbs.Length; i++)
                 {
@@ -286,11 +295,7 @@ internal sealed class Diagnostics(string home, RecentLog log)
                     using var mStream = zip.CreateEntry("snapshots/hd-manifest.json").Open();
                     JsonSerializer.Serialize(mStream, manifest, pretty);
                 }
-            }
-            File.Move(temp, path, true);
-            log.Add("storage.export");
-        }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+            });
     }
 
     private static object ToManifestEntry(string file, IncidentSnapshot s) => new

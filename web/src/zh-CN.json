@@ -1090,7 +1090,10 @@
   "diagnostics.overview": "运行概览",
   "diagnostics.frames": "附带缩略图",
   "diagnostics.export": "导出诊断包",
-  "diagnostics.text": "包含版本、关键参数、任务状态及最近 80 条日志。",
+  "diagnostics.text": "包含本次启动以来的完整运行日志、版本、关键参数及任务状态。",
+  "diagnostics.openExports": "打开 F11 导出目录",
+  "diagnostics.partial": "日志不完整，已将可用日志和最近的内存记录导出至 {path}",
+  "diagnostics.retention": "启动时清理日志和 F11 自动导出包。仅保留最近 12 次启动的记录，每次记录于启动日期后第 3 天北京时间 04:00 到期。",
   "diagnostics.privacy": "缩略图可能包含游戏内的个人信息。",
   "diagnostics.dev": "开发者模式",
   "diagnostics.devNote": "开启后可记录额外诊断信息。",
@@ -1526,8 +1529,9 @@
   "dailyChests.counts": "{chests} 箱 · {points} 点",
   "dailyChests.preview": "线路预览 · {distance} km",
   "dailyChests.order": "按勾选顺序执行，可拖动调整顺序",
-  "task.captureFeedback": "标记异常",
-  "task.captureFeedbackHint": "不停机抓取当前高清画面与状态累计进内存诊断环（最多 15 张，开发者模式下同时保存 F11 原图）",
-  "task.captureFeedbackDone": "已累计记录第 {count} 张异常帧（不中断运行），跑完前往「日志」页一次导出即可",
-  "task.captureFeedbackDev": "已保存 F11 开发采样并累计第 {count} 张至诊断环"
+  "task.captureFeedback": "急停并导出",
+  "task.captureFeedbackHint": "立即停止任务并导出本次启动以来的运行日志和诊断信息，有画面时附带截图。连续触发时，等待中的请求合并至最新一次。",
+  "task.captureFeedbackDone": "已急停，日志和截图已导出至 {path}",
+  "task.captureFeedbackLogOnly": "已急停，无可用截图，运行日志已导出至 {path}",
+  "task.captureFeedbackFailed": "已急停，日志导出失败，请检查数据目录和磁盘空间。"
 }

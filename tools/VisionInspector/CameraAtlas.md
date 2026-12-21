@@ -21,4 +21,12 @@ foreach ($id in 'felis','sprout-valley') {
 
 `--camera-cache` 指定数据目录下的 `cache/localization`，省略时只做离线分析。导航加载地图时按底图摘要、缩放后尺寸和算法版本读取带校验的缓存。每格记录 radial100 的正确次数，出现任一误判则记零。`nav.cameraFusion` 日志中 `cell` 大于 18 才允许视觉参与，仍须通过实时质量与历史方向检查；其余格使用鼠标推算和稳定行进方向校正。缓存缺失、损坏或不匹配时显示 `uncalibrated`，保留实时判定。更换数据目录或小地图比例后需重新标定，比例参数为设置中每米像素数的倒数。
 
-实验不覆盖实际游戏画面中的图标、动态效果、定位失败和转向延迟，不能视为实机准确率。生成数据存放在本机，不随安装包分发。
+实验不覆盖实际游戏画面中的图标、动态效果、定位失败和转向延迟，不能视为实机准确率。
+
+## 发布内置标定与接入新地图
+
+默认比例下的 `felis`、`sprout-valley` 各随包提供一份视野置信度和一份地形定位缓存。运行时分别优先校验本机缓存，缺失或校验失败时再读包内同名文件。两处均不匹配时，视野使用实时判定，地形在本机重建。安装目录只读，不需要预先写入用户目录。
+
+1. 在本机安装目标地图，核对 `active.json` 的底图与米/像素。将上方命令的地图列表换成目标 ID，保留默认小地图比例 `0.5845`，将 `--camera-cache` 改为 `"content/games/azur-promilia/localization"`。工具生成 `camera-radial100-v1-*.bin` 和 `terrain-v1-*.bin`；报告和热力图仍放 `.work`。若算法变化，先更新相应缓存版本和 `.gitignore` 例外。
+2. 检查 `summary.json` 的 digest、尺寸和 radial100 误判统计。使用 `Get-FileHash content/games/azur-promilia/localization/*.bin` 获取文件摘要，将两个文件名和 SHA-256 加入 `tools/verify.ps1` 的 `$profiles`。只提交对应的标定文件，不打包底图或用户数据。替换底图时同步移除过期文件与校验项。
+3. 运行 `./tools/build.ps1` 校验发布目录和 ZIP。用仅有地图、没有本机缓存的数据目录验证默认比例，确认地图内部 `nav.cameraFusion` 的 `cell` 为数值，并实机复核复杂地形。更换为不匹配的底图或缩放尺寸时应回退到 `uncalibrated`。

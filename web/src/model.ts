@@ -176,7 +176,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
-  feedbackMark?: { sequence: number; developer: boolean; count: number }
+  feedbackMark?: { sequence: number; file?: string | null; hasImage: boolean; complete: boolean }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
@@ -397,11 +397,12 @@ export interface Commands {
   rollback: [ById, Work[]]
   importPack: [{ folder: boolean }, Work[] | null]
   exportPack: [Version, string | null]
-  diagnostics: [{ images: number }, string | null]
+  diagnostics: [{ images: number }, { path: string; complete: boolean } | null]
   openData: [void, boolean]
   watchPreview: [{ visible: boolean }, boolean]
   screenshot: [void, boolean]
   feedbackMark: [void, boolean]
+  openExports: [void, boolean]
   copyScreenshot: [void, boolean]
   openScreenshots: [void, boolean]
 }

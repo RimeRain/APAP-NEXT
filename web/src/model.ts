@@ -246,6 +246,8 @@ export type Home = {
   plugins: Plugin[]
   snapshot: Snapshot
   version: string
+  releaseTag?: string
+  awaitingStartup?: boolean
   dataRoot: string
   canInstallUpdate: boolean
 }
@@ -324,6 +326,7 @@ export type CursorItem = { id: string; no: string; name: string; variants: strin
 export interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
   allowPreview: boolean
+  autoCheck: boolean
   release?: { version: string; published: string; notes: string; size: number; preview: boolean; tag: string }
   sources?: string[]
   source?: string
@@ -334,13 +337,15 @@ export interface UpdateStatus {
 }
 
 export interface Commands {
-  checkUpdate: [void, UpdateStatus]
+  checkUpdate: [{ startup?: boolean }, UpdateStatus]
+  setAutoCheck: [{ enabled: boolean }, UpdateStatus]
   setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]
   downloadUpdate: [{ source: string }, UpdateStatus]
   testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number }]
   updateStatus: [void, UpdateStatus]
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
+  confirmUpdate: [void, boolean]
   openReleases: [void, boolean]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]

@@ -46,6 +46,19 @@
   max-height: 12rem;
   overflow: auto;
 }
+.update-options {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 24px;
+}
+@media (max-width: 800px) {
+  .update-options { grid-template-columns: repeat(2, max-content); }
+  .update-options small { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .update-options { grid-template-columns: 1fr; }
+}
 .update-lines {
   display: grid;
   grid-template-columns: 108px minmax(0, 1fr) auto;

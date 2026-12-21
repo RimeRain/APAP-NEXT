@@ -14,7 +14,11 @@
     <Deterministic>true</Deterministic>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Version>0.1.0</Version>
+    <ReleaseStage>alpha</ReleaseStage>
     <Company>APAP-NEXT</Company>
     <Product>APAP NEXT</Product>
   </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="ReleaseStage" Value="$(ReleaseStage)" />
+  </ItemGroup>
 </Project>

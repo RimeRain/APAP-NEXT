@@ -6,7 +6,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw '需要 Windows x64 PowerShell' }
 $root = Split-Path $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+$props = [xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)
+$version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+$stage = $props.SelectSingleNode('/Project/PropertyGroup/ReleaseStage').InnerText.Trim()
+if ($stage -cnotin 'alpha','beta','rc','stable') { throw 'Invalid ReleaseStage' }
+$releaseTag = if ($stage -ceq 'stable') { "v$version" } else { "$stage-v$version" }
 $sdk = Join-Path $env:LOCALAPPDATA 'APAP-NEXT-SDK'
 $oldPath = $env:PATH
 $oldRoot = $env:DOTNET_ROOT
@@ -44,6 +48,7 @@ try {
         Remove-Item -LiteralPath $_.FullName
     }
     Copy-Item -LiteralPath "$root/README.md" -Destination $folder
+    [IO.File]::WriteAllText("$folder/release-tag.txt", $releaseTag)
     [void][IO.Directory]::CreateDirectory("$folder/docs")
     Get-ChildItem -LiteralPath "$root/docs" -Filter '*.md' -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination "$folder/docs"
@@ -56,13 +61,13 @@ try {
         (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $rel
     }
     [IO.File]::WriteAllLines("$folder/SHA256SUMS.txt", [string[]]$hashes)
-    & "$PSScriptRoot/verify.ps1" -Path $folder
+    & "$PSScriptRoot/verify.ps1" -Path $folder -ReleaseTag $releaseTag
 
     $zip = Join-Path $out "$name.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
     $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$digest  $name.zip" + [Environment]::NewLine)
-    & "$PSScriptRoot/verify.ps1" -Path $zip
+    & "$PSScriptRoot/verify.ps1" -Path $zip -ReleaseTag $releaseTag
     Write-Host $folder
     Write-Host $zip
     Write-Host "SHA-256 $digest"

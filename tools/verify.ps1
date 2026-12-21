@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Path)
+param([Parameter(Mandatory)][string]$Path, [string]$ReleaseTag)
 
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
@@ -53,7 +53,7 @@ $required = $flightRoutes + @($profiles.Keys) + @(
     'content/games/azur-promilia/daily-chests/sprout-valley.chests.json',
     'content/games/azur-promilia/daily-chests/sprout-valley.baked.json',
     'content/games/azur-promilia/daily-chests/best.onnx',
-    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
+    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
 )
 $source = @{}
 $zip = $null
@@ -89,6 +89,10 @@ try {
     if (!($source.Keys -like 'notices/*') -or !($source.Keys -like 'web/assets/*.js')) {
         throw '缺少依赖声明或前端资源'
     }
+    $reader = [IO.StreamReader]::new((Open-ReleaseStream 'release-tag.txt'))
+    try { $tag = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
+    if ($tag -cnotmatch '^(alpha-|beta-|rc-)?v(\d+\.\d+\.\d+)$' -or ($ReleaseTag -and $tag -cne $ReleaseTag)) { throw "Invalid release tag: $tag" }
+    if ($item.PSIsContainer -and [Reflection.AssemblyName]::GetAssemblyName((Join-Path $item.FullName 'APAP-NEXT.dll')).Version.ToString(3) -ne $Matches[2]) { throw 'Release version mismatch' }
     $reader = [IO.StreamReader]::new((Open-ReleaseStream 'SHA256SUMS.txt'))
     try { $records = $reader.ReadToEnd().TrimEnd() -split '\r?\n' }
     finally { $reader.Dispose() }

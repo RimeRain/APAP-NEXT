@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { request, useActive } from './bridge'
-import type { UpdateStatus } from './model'
 import { t } from './text'
 import { Caption, Dialog, Fact, Field, report, useAction } from './ui'
 import { useWorkspace } from './workspace'
@@ -17,7 +16,7 @@ function validMirror(value: string) {
 }
 
 export function UpdatePanel() {
-  const { home, settingsEdits, savingSettings } = useWorkspace()
+  const { home, settingsEdits, savingSettings, updateStatus: status, setUpdateStatus: setStatus } = useWorkspace()
   const active = useActive()
   const { busy, run } = useAction()
   const [confirm, setConfirm] = useState(false)
@@ -28,8 +27,8 @@ export function UpdatePanel() {
   const [custom, setCustom] = useState(() => {
     try { return localStorage.getItem(mirrorKey) ?? '' } catch { return '' }
   })
-  const [status, setStatus] = useState<UpdateStatus>()
   const state = status?.state
+  const locked = !status || busy || state === 'checking' || state === 'downloading' || state === 'installing'
   const release = status?.release
   const version = release?.preview ? `${release.tag} (${t('update.preview')})` : release?.version
   const mirrors = status?.sources?.filter(host => host !== 'github.com') ?? []
@@ -37,14 +36,17 @@ export function UpdatePanel() {
   const invalid = mode === 'custom' && !validMirror(custom.trim())
   const blocked = active || !!settingsEdits || savingSettings
 
-  useEffect(() => { setResult(undefined) }, [source, release?.version])
+  const probeId = useRef(0)
+  useEffect(() => { probeId.current++; setResult(undefined) }, [source, release?.tag])
 
   function testSource() {
     void run(async () => {
       setTesting(true)
       setResult(undefined)
       try {
+        const id = ++probeId.current
         const probe = await request('testUpdateSource', { source })
+        if (id !== probeId.current) return
         setResult(probe.available ? { failed: false, text: t('update.testOk', {
           n: probe.available, total: probe.total, host: probe.host ?? '', ms: probe.latencyMs ?? 0,
         }) } : { failed: true, text: t('update.testFailed') })
@@ -52,48 +54,36 @@ export function UpdatePanel() {
     })
   }
 
-  // Only poll during a transfer or check. Reopening settings restores the host's state.
-  useEffect(() => {
-    if (state && state !== 'downloading' && state !== 'checking') return
-    let live = true
-    let timer: number
-    async function refresh() {
-      try {
-        const next = await request('updateStatus')
-        if (!live) return
-        setStatus(next)
-        if (next.state === 'downloading' || next.state === 'checking') timer = window.setTimeout(refresh, 600)
-      } catch (error) { if (live) report(error) }
-    }
-    if (state) timer = window.setTimeout(refresh, 600)
-    else void refresh()
-    return () => { live = false; window.clearTimeout(timer) }
-  }, [state])
-
   function start(command: 'checkUpdate' | 'downloadUpdate') {
     if (!status) return
     void run(async () => {
       setStatus({ ...status, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
-      try { setStatus(command === 'checkUpdate' ? await request(command) : await request(command, { source })) }
-      catch (error) { setStatus(undefined); throw error }
+      try { setStatus(command === 'checkUpdate' ? await request(command, {}) : await request(command, { source })) }
+      catch (error) { setStatus(await request('updateStatus').catch(() => status)); throw error }
     })
   }
 
-  return <section className="panel panel-section stack">
+  return <section id="software-update" className="panel panel-section stack">
     <Caption side={<button className="link" onClick={() => void request('openReleases').catch(report)}>
       {t('update.page')}
     </button>}>{t('update.title')}</Caption>
     <div className="two">
-      <Fact label={t('home.version')}>{home?.version}</Fact>
-      {release && <Fact label={t('update.latest')}>{version} · {release.published.slice(0, 10)} · {t('update.size', { size: (release.size / 1048576).toFixed(1) })}</Fact>}
+      <Fact label={t('home.version')}>{home?.releaseTag ?? home?.version}</Fact>
+      {release && <Fact label={t('update.latest')}>{version} · {release.published && `${release.published.slice(0, 10)} · `}{t('update.size', { size: (release.size / 1048576).toFixed(1) })}</Fact>}
     </div>
-    <label className="check"><input type="checkbox" checked={status?.allowPreview ?? false}
-      disabled={!status || busy || state === 'checking' || state === 'downloading' || state === 'installing'}
-      onChange={event => {
-        const enabled = event.target.checked
-        void run(async () => setStatus(await request('setPreviewUpdates', { enabled })))
-      }} />{t('update.allowPreview')}</label>
-    {status?.allowPreview && <small>{t('update.previewHelp')}</small>}
+    <div className="update-options">
+      <label className="check"><input type="checkbox" checked={status?.autoCheck ?? true} disabled={locked}
+        onChange={event => {
+          const enabled = event.target.checked
+          void run(async () => setStatus(await request('setAutoCheck', { enabled })))
+        }} />{t('update.autoCheck')}</label>
+      <label className="check"><input type="checkbox" checked={status?.allowPreview ?? false} disabled={locked}
+        onChange={event => {
+          const enabled = event.target.checked
+          void run(async () => setStatus(await request('setPreviewUpdates', { enabled })))
+        }} />{t('update.allowPreview')}</label>
+      {status?.allowPreview && <small>{t('update.previewHelp')}</small>}
+    </div>
     {state === 'current' && <small>{t(status?.allowPreview ? 'update.currentAll' : 'update.current')}</small>}
     {release?.notes && <div className="update-notes">{release.notes}</div>}
     {state !== 'downloading' && state !== 'ready' && state !== 'installing' && <div className="update-lines">
@@ -134,8 +124,11 @@ export function UpdatePanel() {
       {!!status.switches && t('update.switches', { n: status.switches })}
     </>}</small>}
     <div className="h-stack">
-      <button className="button" disabled={!state || busy || state === 'checking' || state === 'downloading' || state === 'installing'}
+      {status ? <button className="button" disabled={locked}
         onClick={() => start('checkUpdate')}>{t(state === 'checking' ? 'update.checking' : 'update.check')}</button>
+        : <button className="button" disabled={busy} onClick={() => void run(async () => {
+          setStatus(await request('updateStatus'))
+        })}>{t('common.retry')}</button>}
       {state === 'available' && <button className="button primary" disabled={busy || invalid || !source} onClick={() => start('downloadUpdate')}>{t('update.download')}</button>}
       {state === 'downloading' && release && <>
         <progress className="fill" aria-label={t('update.download')} value={status.bytes} max={release.size} />

@@ -79,7 +79,7 @@ public sealed class GroundTravel
         if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
-        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed);
+        _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator };
         _movement.OnRelease = at =>
         {
             EndMovingHold(at);
@@ -311,6 +311,7 @@ public sealed class GroundTravel
             int ms = _vertical.Pulse(at);
             if (ms > 0)
             {
+                _movement.StationaryFlight(frame, scene, here, run);
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings[_vertical.Ascending ? "jump" : "descend"], ms));
                 if (!_movement.Recovering)
                     _height?.Hold(at, ms, _vertical.Ascending ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop);

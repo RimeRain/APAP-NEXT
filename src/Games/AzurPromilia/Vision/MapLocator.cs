@@ -29,6 +29,12 @@ public sealed class MapLocator : IDisposable
     }
 
     public byte TerrainScore(WorldPoint point) => mini.TerrainScore(point);
+    internal int? CameraScore(WorldPoint point) => mini.CameraScore(point);
+
+    internal CameraBearing? Camera(Frame frame, Scene scene, WorldPoint point, double score) =>
+        scene.FrameId == frame.Sequence && scene.Page == "ap.world" && scene.Overlay == null &&
+        scene.MiniMap is { Width: > 0, Height: > 0 } area && area.Intersect(frame.Content) == area && score >= .46
+            ? mini.Camera(frame, area, point, score) : null;
 
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
         bool wide = false, CancellationToken token = default)

@@ -161,7 +161,7 @@ public sealed partial class GameSession : IDisposable
             _disengaged = true;
         }
         run.Update(run.Live with { Status = reason, Pose = null, Spatial = null, HeadingDeg = null, CameraDeg = null,
-            Confidence = 0, Prediction = null, Rejoin = null });
+            Confidence = 0, Prediction = null, Rejoin = null, Steering = null });
     }
 
     private void Lost(RunContext run, CancellationToken cancel)
@@ -248,6 +248,7 @@ public sealed partial class GameSession : IDisposable
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
+            Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
         var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
         if (delivery != DeliveryPopup.Decision.Other)

@@ -29,6 +29,9 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/OverlayRegion.cs" Link="OverlayRegion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/OverlayEdge.cs" Link="OverlayEdge.cs"/>
     <Compile Include="../src/Games/AzurPromilia/TurnCalibration.cs" Link="TurnCalibration.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/CameraBearing.cs" Link="CameraBearing.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Vision/CameraQuality.cs" Link="CameraQuality.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/MouseCourse.cs" Link="MouseCourse.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Geometry.cs" Link="Geometry.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightProgress.cs" Link="FlightProgress.cs"/>
     <Compile Include="../src/Games/AzurPromilia/NavMeshPack.cs" Link="NavMeshPack.cs"/>

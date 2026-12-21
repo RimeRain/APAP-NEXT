@@ -257,6 +257,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         bool include = withPreview && settings.ShowPreview;
         var device = _device.Status;
         string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
+        var steering = state.State == RunState.Running && live.Steering is { } view &&
+            view.CaptureId == device.CaptureId && Environment.TickCount64 - view.CapturedMs is >= 0 and <= 1000
+            ? view : null;
         object[] cleared;
         lock (_control)
         {
@@ -282,7 +285,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
             Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
                 live.Spatial is { } fix && Environment.TickCount64 - fix.CapturedMs is >= 0 and <= 1000 ? fix : null,
-            live.Mounted, live.Flying, live.HeadingDeg, live.CameraDeg,
+            live.Mounted, live.Flying, live.HeadingDeg,
+            CameraDeg = steering == null ? live.CameraDeg : steering.Degrees,
+            CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""

@@ -107,6 +107,36 @@ internal static partial class Program
         MotionChecks();
         TerrainChecks();
         OverlayPins();
+        var course = new MouseCourse();
+        Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&
+            CameraQuality.Allows(CameraQuality.Score(19, 0)) && CameraQuality.Allows(null),
+            "calibrated cells veto mistakes and require a majority; absent cache retains live checks");
+        Check(course.Observe(new(356, .8, .9), null, 30, 100) == 356 && course.Visual, "visual wins directly");
+        course.Turn(32, 4);
+        Check(course.Observe(new(12, .8, .1), null, 200, 200) == 4 && !course.Visual, "weak image uses mouse across north");
+        course.Turn(-12, 3);
+        Check(course.Observe(null, null, null, 300) == 0, "integrate turns at their actual calibration");
+        Check(course.Observe(new(90, .8, .9), null, null, 400) == 0 &&
+              course.Observe(new(90, .8, .9), null, null, 400) == 0, "one conflicting frame cannot take over");
+        Check(course.Observe(new(92, .8, .9), null, null, 500) == 92 && course.Visual, "confirmed vision resets drift");
+        Check(course.Observe(new(10, .1, 1), 96, null, 600) == 96 && !course.Visual, "stable forward arrow anchors mouse");
+        Check(course.Observe(null, null, 180, 3200) == null, "unverified mouse prediction expires");
+        course.Reset(false);
+        Check(course.Observe(null, null, 77, 3300) == 77, "reanchor clears previous heading");
+        Check(course.Source == "arrow", "initial arrow is not a mouse estimate");
+        for (long at = 3400; at <= 8400; at += 250) course.Observe(null, null, 257, at, stationaryFlight: true);
+        Check(course.Observe(null, null, 257, 8500) == 77 && course.Age(8500) == 200,
+            "stationary climb preserves the prior course despite a reversed braking arrow");
+        Check(course.Observe(new(130, .8, .9), null, null, 8600, true) == 77 &&
+            course.Observe(new(132, .8, .9), null, null, 8800, true) == 132 && course.Visual,
+            "confirmed camera changes still correct heading during a vertical hold");
+        Check(course.Observe(null, null, null, 11400, true) == null &&
+            course.Observe(null, null, null, 11500, true) == null, "capture gap cannot revive a stale bearing");
+        course.Reset(false);
+        Check(course.Observe(null, null, 180, 11600, true) == null, "stationary arrows cannot seed a bearing after reset");
+        Check(CameraBearing.Visibility(90, 92, out int cutoff) == 3 && cutoff > 95 &&
+            CameraBearing.Visibility(252, 254, out _) == 0 && CameraBearing.Visibility(90, 145, out _) == 0,
+            "uniform white overlay distinguishes flat background from saturation and sharp edges");
         UpdateReleases();
         CpuScheduling();
         InteractionMatching();

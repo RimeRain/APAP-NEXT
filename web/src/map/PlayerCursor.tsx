@@ -176,6 +176,15 @@ function DiscoveryPop() {
   </span>
 }
 
+function ViewCone({ camera }: { camera: number }) {
+  const [rotation, setRotation] = useState(camera)
+  useEffect(() => {
+    // Keep north crossings short even after several full rotations.
+    setRotation(last => camera + 360 * Math.round((last - camera) / 360))
+  }, [camera])
+  return <i className="measured-fov" style={{ transform: `rotate(${rotation}deg)` }} />
+}
+
 export function PlayerCursor({ heading, camera }: { heading?: number | null; camera?: number | null }) {
   const { cursor, item } = usePlayer()
   const angle = ((heading ?? 0) % 360 + 360) % 360
@@ -183,7 +192,7 @@ export function PlayerCursor({ heading, camera }: { heading?: number | null; cam
     {heading != null && <Arrow angle={angle} />}
   </i>
   return <i className="map-player" title={item?.name ?? t('cursor.default')}>
-    {camera != null && <i className="measured-fov" style={{ transform: 'rotate(' + camera + 'deg)' }} />}
+    {camera != null && <ViewCone camera={camera} />}
     {item ? <i className="animated-player">
       <Sprite key={cursor} id={cursor} item={item} flip={angle > 0 && angle < 180} fallback={arrow}/>
       {heading != null && <i className="cursor-bearing" style={{ transform: 'rotate(' + angle + 'deg)' }} />}

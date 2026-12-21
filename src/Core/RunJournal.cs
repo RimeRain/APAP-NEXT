@@ -96,7 +96,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             UPDATE discoveries SET note='farmShiny.hit.' || substr(note, 10) WHERE note LIKE 'farm.hit.%';
             """);
         // Existing installations keep their runs and samples. New rows carry stable route and map identities.
-        foreach (var column in new[] { "route_id", "map_id", "reason" })
+        foreach (var column in new[] { "route_id", "map_id", "reason", "timing_key" })
         {
             using var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name=$0", column);
             if ((long)check.ExecuteScalar()! == 0)
@@ -187,9 +187,22 @@ public sealed partial class RunJournal : IAsyncDisposable
             """, id, stamp, plugin, name, count, routeId, mapId, slot.Batch, slot.Index, slot.Round, slot.Retry));
     }
 
-    public void Finish(long id, string status, int next, long durationMs, string reason = "") => Enqueue(db =>
-        Execute(db, "UPDATE runs SET status=$1,goal=$2,duration=$3,reason=$4 WHERE id=$0",
-            id, status, next, durationMs, reason));
+    public void Finish(long id, string status, int next, long durationMs, string reason = "", string? timingKey = null) => Enqueue(db =>
+        Execute(db, "UPDATE runs SET status=$1,goal=$2,duration=$3,reason=$4,timing_key=$5 WHERE id=$0",
+            id, status, next, durationMs, reason, timingKey ?? ""));
+
+    public ILookup<string, long> RecentDurations(string plugin)
+    {
+        using var db = Open();
+        using var query = Query(db, """
+            SELECT timing_key,duration FROM runs WHERE plugin=$0 AND timing_key<>'' AND duration>0
+            ORDER BY id DESC LIMIT 512
+            """, plugin);
+        using var rows = query.ExecuteReader();
+        var samples = new List<(string Key, long Duration)>();
+        while (rows.Read()) samples.Add((rows.GetString(0), rows.GetInt64(1)));
+        return samples.ToLookup(sample => sample.Key, sample => sample.Duration);
+    }
 
     public void Sample(long run, TrackPoint point, long sequence) => Enqueue(db =>
         Execute(db, "INSERT INTO samples(run,x,y,pulse,seq) VALUES($0,$1,$2,$3,$4)", run, point.X, point.Y, point.Pulse ? 1 : 0, sequence));

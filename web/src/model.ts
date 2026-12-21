@@ -61,6 +61,7 @@ export type ConvertedLine = {
   route?: Route; approach?: Route; error?: string
   issue?: string; choices?: { label: string; distance: number; start: Waypoint }[]
 }
+export type PatrolDuration = { durationMs: number; samples: number }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   source: 'local' | 'builtin' | 'workshop'
   pointCount: number
@@ -374,6 +375,7 @@ export interface Commands {
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
+  patrolEstimates: [{ ids: string[] }, Record<string, PatrolDuration>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number; through?: number }, TrackPage]

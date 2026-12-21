@@ -108,6 +108,7 @@ internal static partial class Program
         TerrainChecks();
         OverlayPins();
         UpdateReleases();
+        PatrolPlanning();
         CpuScheduling();
         InteractionMatching();
         ConvertRoutes();

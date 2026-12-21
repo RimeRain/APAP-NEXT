@@ -2,8 +2,15 @@ using System.Text.Json;
 
 namespace Apap.Core;
 
-public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, bool ResumeByRoute = false);
-public readonly record struct RunSlot(long Batch, int Index, int Round, int Retry);
+public sealed record JobPlan(string Name, string MapId, Func<string> Snapshot, bool ResumeByRoute = false,
+    string? TimingKey = null);
+public readonly record struct RunSlot(long Batch, int Index, int Round, int Retry)
+{
+    public Job[] Upcoming(Job[] selection) => selection[(Index + 1)..];
+
+    public string? SampleKey(Job job, bool completed, bool paused, int reached, int total) =>
+        completed && !paused && Retry == 0 && reached == total && total > 0 ? job.Plan?.TimingKey : null;
+}
 public sealed record PlannedJob(int Index, string RouteId, string Name, string MapId, int Rounds);
 public sealed record Attempt(int Index, int Round, int Retry, HistoryRow Run);
 public sealed record RunBatch(long Id, DateTimeOffset Time, int Closed, bool Legacy, PlannedJob[] Jobs, List<Attempt> Attempts);

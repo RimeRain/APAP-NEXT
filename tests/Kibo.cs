@@ -173,6 +173,16 @@ internal static partial class Program
         Check(service.MapPage(peerBatch, 1, 1, _ => atlas).Items is [{ Habitat: null, Association: "occupied" }] &&
             service.MapPage(peerBatch, 2, 1, _ => atlas).Items is [{ Habitat: null, Association: "occupied" }],
             "a station claimed by two distinct same-day sightings is never assigned twice across pages");
+        DiscoveryMeasurement At(DiscoveryMeasurement reading, DateTimeOffset instant) =>
+            reading with { Item = reading.Item with { Time = instant } };
+        var refresh = new DateTimeOffset(2026, 12, 16, 4, 0, 0, TimeSpan.FromHours(8));
+        var separate = Batch(At(l, refresh.AddSeconds(-1)), At(r, refresh));
+        Check(service.MapPage(separate, 1, 10, _ => atlas).Items.All(item => item.Habitat?.Id == "a"),
+            "a habitat may be claimed again at 04:00");
+        var midnight = refresh.AddHours(-4);
+        var shared = Batch(At(l, midnight.AddSeconds(-1)), At(r, midnight));
+        Check(service.MapPage(shared, 1, 10, _ => atlas).Items.All(item => item.Association == "occupied"),
+            "midnight does not clear competing claims in one scan day");
         var differentDay = r with { Item = r.Item with { Time = time.AddDays(-1) } };
         var otherMap = r with { Item = r.Item with { MapId = "sprout-valley", Id = 13 } };
         var split = service.MapPage(Batch(l, differentDay, otherMap), 1, 10, key => atlas with { MapId = key });

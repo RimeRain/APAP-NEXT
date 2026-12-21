@@ -3,10 +3,10 @@ import {
   ChevronDown, ChevronRight, CircleHelp, Eye, EyeOff, FolderInput, ListOrdered, PencilLine, Play, Plus, Square,
   RefreshCw, RotateCcw, Search, Waypoints, X,
 } from 'lucide-react'
-import { useActive, useTaskActive, useRunningPlugin, useRunningRoute, useSnapshot } from '../bridge'
-import type { Atlas, Summary } from '../model'
+import { desktop, request, useActive, useTaskActive, useRunningPlugin, useRunningRoute, useSnapshot } from '../bridge'
+import type { Atlas, PatrolDuration, Summary } from '../model'
 import { Frame, ImportRoute, Progress, StateTag } from '../Jobs'
-import { mapName, t } from '../text'
+import { elapsed, mapName, t } from '../text'
 import { Blank, Field, IconButton, Numeric, Switch, report, useAction, validNumber } from '../ui'
 import { emergencyStop, useWorkspace } from '../workspace'
 import { PlanInfo } from './EditorPanel'
@@ -14,6 +14,7 @@ import type { Preview } from './usePlan'
 import { DragHandle } from '../DragHandle'
 import { sortedRoutes } from './routeOrder'
 import { PatrolReport, RemainingPatrol } from './PatrolReport'
+import { patrolTotal } from './patrolTime'
 import './patrol.css'
 import { routesFor } from '../routes'
 
@@ -140,6 +141,43 @@ function GroupHeader({ name, rows, selected, folded, disabled, onFold }: {
   </div>
 }
 
+function PatrolTime({ current, pending }: { current?: Summary; pending: Summary[] }) {
+  const { home, patrol, today } = useWorkspace()
+  const { checked, resume, rounds } = patrol
+  const ids = useMemo(() => {
+    const selected = new Set(checked.map(row => row.id))
+    if (current) selected.add(current.id)
+    return [...selected]
+  }, [checked, current])
+  const [estimates, setEstimates] = useState<Record<string, PatrolDuration>>()
+  useEffect(() => {
+    setEstimates(undefined)
+    if (!desktop || !ids.length || checked.length > 256) return
+    let live = true
+    const timer = setTimeout(() => {
+      void request('patrolEstimates', { ids }).then(result => {
+        if (live) setEstimates(result)
+      }, error => {
+        if (live) report(error)
+      })
+    }, 120)
+    return () => { live = false; clearTimeout(timer) }
+  }, [ids, checked.length, home?.settings])
+  if (!estimates) return null
+  const line = current && estimates[current.id]
+  const lines = resume ? pending : checked
+  const total = checked.length && (!resume || today.ready) ? patrolTotal(lines, rounds, estimates) : undefined
+  if (!line && !total) return null
+  return <div className="patrol-time">
+    {line && <span title={line.samples ? t('patrol.samples', { n: line.samples }) : t('patrol.roughHelp')}>
+      {t(line.samples ? 'patrol.estimatedLine' : 'patrol.roughLine')} {elapsed(line.durationMs)}
+    </span>}
+    {total && (lines.length ? <strong title={t('patrol.timeHelp', { n: lines.length, rounds, rough: total.rough })}>
+      {t(total.rough ? 'patrol.roughTotal' : 'patrol.estimatedTotal')} {elapsed(total.durationMs)}
+    </strong> : <strong>{t('patrol.allDone')}</strong>)}
+  </div>
+}
+
 export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; atlas?: Atlas; preview: Preview; routeId: string }) {
   const { home, patrol, start, starting, today, selectMap, switchingMap, selected, edit, go, enqueue } = useWorkspace()
   const { checked, toggle, rounds, setRounds, resume, setResume, query, search } = patrol
@@ -257,6 +295,7 @@ export function PatrolPanel({ atlas, preview, routeId, hover }: { hover: Hover; 
         <Switch label={t('task.resume')} checked={resume} disabled={!checked.length} onChange={setResume} />
       </div>
       {resume && <small>{t('patrol.resumeHint')}</small>}
+      {!active && <PatrolTime current={current?.previewOnly ? undefined : current} pending={pending} />}
       <div className="selection-info">
         <span title={t('patrol.orderHelp')}>{t('patrol.checked', { n: checked.length })}</span>
         {!!remote.length && <button type="button" className="patrol-other" disabled={locked} title={t('patrol.otherMap')}

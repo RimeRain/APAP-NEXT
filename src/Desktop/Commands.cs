@@ -15,7 +15,7 @@ internal sealed partial class Workbench
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
     private volatile AtlasProgress? _mapProgress;
-    private readonly AppUpdate _update = new();
+    private readonly AppUpdate _update;
     private bool _updating;
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
@@ -71,6 +71,9 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "setPreviewUpdates":
+                _update.SetPreview(body.GetProperty("enabled").GetBoolean());
+                return _update.Status();
             case "checkUpdate":
                 await _update.CheckAsync(Build, cancel);
                 return _update.Status();

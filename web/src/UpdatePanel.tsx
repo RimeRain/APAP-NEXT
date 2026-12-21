@@ -31,6 +31,7 @@ export function UpdatePanel() {
   const [status, setStatus] = useState<UpdateStatus>()
   const state = status?.state
   const release = status?.release
+  const version = release?.preview ? `${release.tag} (${t('update.preview')})` : release?.version
   const mirrors = status?.sources?.filter(host => host !== 'github.com') ?? []
   const source = mode === 'custom' ? custom.trim() : mode === 'builtin' ? mirror || mirrors[0] : mode
   const invalid = mode === 'custom' && !validMirror(custom.trim())
@@ -70,8 +71,9 @@ export function UpdatePanel() {
   }, [state])
 
   function start(command: 'checkUpdate' | 'downloadUpdate') {
+    if (!status) return
     void run(async () => {
-      setStatus({ release, sources: status?.sources, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
+      setStatus({ ...status, bytes: 0, state: command === 'checkUpdate' ? 'checking' : 'downloading' })
       try { setStatus(command === 'checkUpdate' ? await request(command) : await request(command, { source })) }
       catch (error) { setStatus(undefined); throw error }
     })
@@ -83,9 +85,16 @@ export function UpdatePanel() {
     </button>}>{t('update.title')}</Caption>
     <div className="two">
       <Fact label={t('home.version')}>{home?.version}</Fact>
-      {release && <Fact label={t('update.latest')}>{release.version} · {release.published.slice(0, 10)} · {t('update.size', { size: (release.size / 1048576).toFixed(1) })}</Fact>}
+      {release && <Fact label={t('update.latest')}>{version} · {release.published.slice(0, 10)} · {t('update.size', { size: (release.size / 1048576).toFixed(1) })}</Fact>}
     </div>
-    {state === 'current' && <small>{t('update.current')}</small>}
+    <label className="check"><input type="checkbox" checked={status?.allowPreview ?? false}
+      disabled={!status || busy || state === 'checking' || state === 'downloading' || state === 'installing'}
+      onChange={event => {
+        const enabled = event.target.checked
+        void run(async () => setStatus(await request('setPreviewUpdates', { enabled })))
+      }} />{t('update.allowPreview')}</label>
+    {status?.allowPreview && <small>{t('update.previewHelp')}</small>}
+    {state === 'current' && <small>{t(status?.allowPreview ? 'update.currentAll' : 'update.current')}</small>}
     {release?.notes && <div className="update-notes">{release.notes}</div>}
     {state !== 'downloading' && state !== 'ready' && state !== 'installing' && <div className="update-lines">
       <Field label={t('update.line')}>
@@ -143,6 +152,6 @@ export function UpdatePanel() {
       <button className="button primary" disabled={blocked || busy} onClick={() => run(async () => {
         try { await request('applyUpdate') } finally { setConfirm(false) }
       })}>{t(busy ? 'update.installing' : 'update.install')}</button>
-    </>}><p>{t('update.confirm', { version: release?.version ?? '' })}</p></Dialog>}
+    </>}><p>{t('update.confirm', { version: version ?? '' })}</p></Dialog>}
   </section>
 }

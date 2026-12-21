@@ -1,4 +1,5 @@
 {
+  "update.registryFailed": "未能同步 Windows 已安装应用中的版本号，将在下次启动时重试。",
   "diagnostics.started": "程序启动",
   "diagnostics.incomplete": "日志不完整，已附最近的内存记录",
   "diagnostics.logOnly": "诊断附件生成失败，仅导出运行日志",

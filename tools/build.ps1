@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [switch]$Installer)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -66,6 +66,26 @@ try {
     Write-Host $folder
     Write-Host $zip
     Write-Host "SHA-256 $digest"
+    if ($Installer) {
+        $compiler = @(
+            "$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe"
+            "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if (!$compiler) { throw '需要 Inno Setup 6.5 或更高版本的 ISCC.exe' }
+        $language = Join-Path (Split-Path $compiler) 'Languages/ChineseSimplified.isl'
+        if (!(Test-Path -LiteralPath $language)) {
+            $language = "$root/.work/ChineseSimplified.isl"
+            if (!(Test-Path -LiteralPath $language) -or (Get-FileHash $language).Hash -ne 'E0B0B350E2245F3C5E65586DFE43D574F6E7F06F2261149ABA284954B3FC9A8D') {
+                throw '请在 Inno Setup 的 Languages 目录安装 ChineseSimplified.isl，见 https://jrsoftware.org/files/istrans/'
+            }
+        }
+        & $compiler /Q "/DAppVersion=$version" "/DPayload=$folder" "/DLanguageFile=$language" "/O$out" "/F$name-Setup" "$PSScriptRoot/setup.iss"
+        $exe = Join-Path $out "$name-Setup.exe"
+        $hash = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$exe.sha256", "$hash  $name-Setup.exe" + [Environment]::NewLine)
+        Write-Host $exe
+    }
 }
 finally {
     $env:PATH = $oldPath

@@ -3,11 +3,32 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
 using Apap.Core;
+using Microsoft.Win32;
 
 namespace Apap.Windows;
 
 public static class UpdateInstaller
 {
+    // The ZIP updater replaces binaries without running Inno Setup. Repair only this installation's entry.
+    public static bool SyncInstalledVersion(string version)
+    {
+        if (!Published) return true;
+        const string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\APAP-NEXT_is1";
+        try
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey(key, writable: true);
+            if (entry?.GetValue("InstallLocation") is not string path ||
+                !Path.TrimEndingDirectorySeparator(path).Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+                    StringComparison.OrdinalIgnoreCase)) return true;
+            if (entry.GetValue("DisplayVersion") as string != version) entry.SetValue("DisplayVersion", version);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     public static bool Published => Path.GetFileName(Environment.ProcessPath) == "APAP-NEXT.exe" &&
         File.Exists(Path.Combine(AppContext.BaseDirectory, "SHA256SUMS.txt"));
 

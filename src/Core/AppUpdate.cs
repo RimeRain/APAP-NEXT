@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Apap.Core;
 
-public sealed record AppRelease(string Version, string Published, string Notes, long Size, string Digest, string Tag)
+public sealed record AppRelease(string Version, string Published, string Notes, long Size, string Digest, string Tag, bool Preview = false)
 {
     public string FileName => $"APAP-NEXT-{Version}-win-x64.zip";
     public string Url => $"{AppUpdate.Repository}/releases/download/{Tag}/{FileName}";
@@ -11,6 +11,7 @@ public sealed record AppRelease(string Version, string Published, string Notes, 
 public sealed partial class AppUpdate
 {
     public const string Repository = "https://github.com/xeKapw/APAP-NEXT";
+    private static readonly string[] PreviewPrefixes = ["alpha-v", "beta-v", "rc-v"];
     private static readonly HttpClient Client = new()
     {
         DefaultRequestHeaders = { { "User-Agent", "APAP-NEXT" } },
@@ -22,22 +23,55 @@ public sealed partial class AppUpdate
     private long _bytes;
     private string _state = "idle";
     private string? _zip;
+    private readonly string? _previewFile;
+    private bool _allowPreview;
+
+    public AppUpdate() { }
+
+    public AppUpdate(string root)
+    {
+        _previewFile = Path.Combine(root, "allow-preview-updates.flag");
+        _allowPreview = File.Exists(_previewFile);
+    }
+
+    public void SetPreview(bool enabled)
+    {
+        lock (_gate)
+        {
+            if (_state is "checking" or "downloading" or "installing") throw new DataError("update.busy");
+            if (_allowPreview == enabled) return;
+            if (_previewFile != null)
+            {
+                if (enabled) JsonFile.Save(_previewFile, true);
+                else File.Delete(_previewFile);
+            }
+            _allowPreview = enabled;
+            _release = null;
+            _zip = null;
+            _state = "idle";
+        }
+    }
 
     public object Status()
     {
-        lock (_gate) return new { State = _state, Release = _release, Bytes = Interlocked.Read(ref _bytes),
+        lock (_gate) return new { State = _state, AllowPreview = _allowPreview, Release = _release, Bytes = Interlocked.Read(ref _bytes),
             Sources, Source = _source, LatencyMs = _latency, BytesPerSecond = _speed, Switches = _switches };
     }
 
-    public static AppRelease? SelectRelease(JsonElement releases, Version current)
+    public static AppRelease? SelectRelease(JsonElement releases, Version current, bool allowPreview = false)
     {
         AppRelease? best = null;
+        var highest = current;
         foreach (var item in releases.EnumerateArray())
         {
-            if (item.GetProperty("draft").GetBoolean() || item.GetProperty("prerelease").GetBoolean()) continue;
-            var tag = item.GetProperty("tag_name").GetString() ?? "";
-            var text = tag.StartsWith('v') ? tag[1..] : tag;
+            if (item.GetProperty("draft").GetBoolean()) continue;
+            if (!item.TryGetProperty("tag_name", out var tagName) || tagName.GetString() is not string tag) continue;
+            var prefix = PreviewPrefixes.FirstOrDefault(p => tag.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+            bool preview = prefix != null || item.GetProperty("prerelease").GetBoolean();
+            if (preview && !allowPreview) continue;
+            var text = prefix != null ? tag[prefix.Length..] : tag.StartsWith('v') ? tag[1..] : tag;
             if (!Version.TryParse(text, out var version) || version.Build < 0 || version.ToString(3) != text || version <= current) continue;
+            if (version < highest || (version == highest && (preview || best?.Preview != true))) continue;
             var name = $"APAP-NEXT-{text}-win-x64.zip";
             var assets = item.GetProperty("assets");
             var zip = assets.EnumerateArray().FirstOrDefault(a => a.GetProperty("name").GetString() == name);
@@ -46,8 +80,8 @@ public sealed partial class AppUpdate
             var sha = digest?.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) == true ? digest[7..] : "";
             if (sha == "" && !assets.EnumerateArray().Any(a => a.GetProperty("name").GetString() == name + ".sha256")) continue;
             best = new(text, item.GetProperty("published_at").GetString() ?? "", item.GetProperty("body").GetString() ?? "",
-                zip.GetProperty("size").GetInt64(), sha, tag);
-            current = version;
+                zip.GetProperty("size").GetInt64(), sha, tag, preview);
+            highest = version;
         }
         return best;
     }
@@ -65,7 +99,7 @@ public sealed partial class AppUpdate
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             var json = await Client.GetByteArrayAsync("https://api.github.com/repos/xeKapw/APAP-NEXT/releases?per_page=30", timeout.Token);
             using var doc = JsonDocument.Parse(json);
-            var latest = SelectRelease(doc.RootElement, current);
+            var latest = SelectRelease(doc.RootElement, current, _allowPreview);
             lock (_gate)
             {
                 _release = latest;

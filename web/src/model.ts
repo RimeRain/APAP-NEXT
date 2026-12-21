@@ -322,7 +322,8 @@ type Version = ById & { version: string }
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
 export interface UpdateStatus {
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
-  release?: { version: string; published: string; notes: string; size: number }
+  allowPreview: boolean
+  release?: { version: string; published: string; notes: string; size: number; preview: boolean; tag: string }
   sources?: string[]
   source?: string
   latencyMs?: number
@@ -333,6 +334,7 @@ export interface UpdateStatus {
 
 export interface Commands {
   checkUpdate: [void, UpdateStatus]
+  setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]
   downloadUpdate: [{ source: string }, UpdateStatus]
   testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number }]
   updateStatus: [void, UpdateStatus]

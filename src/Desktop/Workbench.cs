@@ -91,9 +91,11 @@ internal sealed partial class Workbench : IAsyncDisposable
     public Workbench(string root, string content, Func<string, string> text)
     {
         _root = Directory.CreateDirectory(root).FullName;
+        _update = new AppUpdate(_root);
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
+        if (!UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
         if (File.Exists(IndexFile))
         {

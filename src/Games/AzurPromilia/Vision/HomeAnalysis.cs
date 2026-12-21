@@ -2,8 +2,35 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
+// Cache identities only. Selection, brightness, stock and queue always come from the current frame.
+internal sealed class MillLabels
+{
+    private readonly Dictionary<int, (int Recipe, PixelRect Area, byte[] Pixels)> cards = [];
+    public void Clear() => cards.Clear();
+
+    public int Match(Frame frame, int slot, PixelRect area)
+    {
+        if (!cards.TryGetValue(slot, out var card) || card.Area != area) return -1;
+        int bytes = area.Width * 4;
+        for (int y = 0; y < area.Height; y++)
+            if (!frame.Pixels.AsSpan((area.Y + y) * frame.Stride + area.X * 4, bytes)
+                .SequenceEqual(card.Pixels.AsSpan(y * bytes, bytes))) return -1;
+        return card.Recipe;
+    }
+
+    public void Remember(Frame frame, int slot, PixelRect area, int recipe)
+    {
+        int bytes = area.Width * 4;
+        byte[] copy = new byte[bytes * area.Height];
+        for (int y = 0; y < area.Height; y++)
+            frame.Pixels.AsSpan((area.Y + y) * frame.Stride + area.X * 4, bytes).CopyTo(copy.AsSpan(y * bytes));
+        cards[slot] = (recipe, area, copy);
+    }
+}
+
 internal sealed partial class ScreenAnalysis
 {
+    private bool localMill;
     private int Px(double n) => (int)Math.Round(n * scale);
     private PixelRect PointAt(int x, int y) => new(x - 1, y - 1, 2, 2);
 
@@ -107,6 +134,14 @@ internal sealed partial class ScreenAnalysis
 
     private async ValueTask HomeControls(CancellationToken token)
     {
+        if (!localMill) await HomeNavigation(token).ConfigureAwait(false);
+        if (hits.ContainsKey("hatchTitle") || hits.ContainsKey("millTitle") || Smelting)
+            await RecognizeText("queue", token).ConfigureAwait(false);
+        await ProductionControls(token).ConfigureAwait(false);
+    }
+
+    private async ValueTask HomeNavigation(CancellationToken token)
+    {
         if (Shape("guideBook") is { } guide) hits["guideBook"] = guide;
         if (Shape("kiboManage") is { } kibo && Shape("manageIcon") is { } manage)
         {
@@ -171,8 +206,10 @@ internal sealed partial class ScreenAnalysis
             if (Shape("millIcon") is { } mill) hits["mill.template"] = mill;
             Buildings();
         }
-        if (hits.ContainsKey("hatchTitle") || hits.ContainsKey("millTitle") || Smelting)
-            await RecognizeText("queue", token).ConfigureAwait(false);
+    }
+
+    private async ValueTask ProductionControls(CancellationToken token)
+    {
         if (hits.ContainsKey("hatchTitle"))
         {
             if (!hits.ContainsKey("readySlot0") && !hits.ContainsKey("idleSlot0") &&
@@ -198,12 +235,24 @@ internal sealed partial class ScreenAnalysis
             }
             string region = Smelting ? "smeltRecipes" : "recipes";
             var grid = Area(region);
-            await RecognizeText(region, token).ConfigureAwait(false);
+            PixelRect Label(int i) => new PixelRect(grid.X + Px(18 + 345 * (i % 2)), grid.Y + Px(54 + 142 * (i / 2)),
+                Px(116), Px(35)).Intersect(content);
+            var cache = localMill && !Smelting ? millLabels : null;
+            int reused = 0;
+            if (cache != null)
+                for (int i = 0; i < 7; i++)
+                {
+                    int id = cache.Match(frame, i, Label(i));
+                    if (id < 0) continue;
+                    _recipeLabels.Add((i, id));
+                    reused |= 1 << i;
+                }
+            if (_recipeLabels.Count < 7 || cache == null)
+                await RecognizeText(region, token).ConfigureAwait(false);
             for (int i = 0; i < (hits.ContainsKey("furnaceTitle") ? 4 : 7); i++)
             {
                 if (_recipeLabels.Any(label => label.Slot == i)) continue;
-                var label = new PixelRect(grid.X + Px(18 + 345 * (i % 2)), grid.Y + Px(54 + 142 * (i / 2)),
-                    Px(116), Px(35)).Intersect(content);
+                var label = Label(i);
                 if (label.Width < 4 || label.Height < 4) continue;
                 string name = await ReadCard(label, 1, token).ConfigureAwait(false);
                 HomeLine(name, label, "recipes");
@@ -215,6 +264,11 @@ internal sealed partial class ScreenAnalysis
                 if (text.Length >= 3 && text.All(c => c == text[0])) HomeLine(text[..1], label, "recipes");
             }
             var slots = MillView.RecipesBySlot(_recipeLabels);
+            if (cache != null && slots.All(id => id < 0)) cache.Clear();
+            if (cache != null)
+                for (int i = 0; i < slots.Length; i++)
+                    if ((reused & (1 << i)) == 0 && slots[i] >= 0 && Label(i) is { Width: >= 4, Height: >= 4 } label)
+                        cache.Remember(frame, i, label, slots[i]);
             int[] brightness = new int[7];
             for (int i = 0; i < 7; i++)
             {
@@ -300,13 +354,16 @@ internal sealed partial class ScreenAnalysis
                     hits["idleSlot" + i] = slot;
             }
         }
-        if (rules.Templates.TryGetValue("millCollect", out var basket) &&
-            Raster.Template(pixels, Area(basket.Rule.Area), basket.Pattern, basket.Rule, scale * 0.75) is { } ready)
+        if (MillBasket() is { } ready)
         {
             hits["readySlot"] = hits["readySlot0"] = ready;
             hits["basket0"] = Smelting ? ready : Area("millClaim");
         }
     }
+
+    internal PixelRect? MillBasket() => content.Width >= 2 && content.Height >= 2 &&
+        rules.Templates.TryGetValue("millCollect", out var basket)
+        ? Raster.Template(pixels, Area(basket.Rule.Area), basket.Pattern, basket.Rule, scale * 0.75) : null;
 
     private void Buildings()
     {

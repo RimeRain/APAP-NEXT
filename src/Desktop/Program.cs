@@ -96,7 +96,7 @@ internal sealed partial class Shell : Window
         };
     }
 
-    public void ShowProblem(string reason)
+    public void ShowProblem(string reason, bool missingWebView = false)
     {
         if (_closing.IsCancellationRequested) return;
         var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -106,6 +106,18 @@ internal sealed partial class Shell : Window
             var b = new Button { Content = T(key), Padding = new Thickness(10), Margin = new Thickness(0, 4, 0, 0) };
             b.Click += (_, _) => action();
             panel.Children.Add(b);
+        }
+        if (missingWebView)
+        {
+            Control("app.downloadWebview", () =>
+            {
+                try
+                {
+                    using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                        "https://developer.microsoft.com/microsoft-edge/webview2/#download-section") { UseShellExecute = true });
+                }
+                catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, T("app.webviewUrl")); }
+            });
         }
         Control("app.pause", _workspace.Pause);
         Control("app.stop", _workspace.Stop);

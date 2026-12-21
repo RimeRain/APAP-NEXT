@@ -94,6 +94,8 @@ public sealed class DailyChestsActivity : IActivity
     private int _walkContinuity;
 
     private int _segmentIndex;
+    private Route? _publishedRoute;
+    public event Action<RunContext, Route>? SegmentStarted;
     private int _waypointIndex;
     private GroundTravel? _travel;
     private bool _targetSet;
@@ -175,6 +177,11 @@ public sealed class DailyChestsActivity : IActivity
             return Finish(run);
 
         var segment = _segments[_segmentIndex];
+        if (!ReferenceEquals(segment.Route, _publishedRoute))
+        {
+            _publishedRoute = segment.Route;
+            SegmentStarted?.Invoke(run, segment.Route);
+        }
         if (segment.WalkApproach != null && _mode == Mode.Traveling)
             return await AdvanceWalkChainAsync(frame, segment, run, cancel).ConfigureAwait(false);
         double teleportLift = segment.DepartureLaunchLiftMeters is { } clearLift
@@ -183,7 +190,7 @@ public sealed class DailyChestsActivity : IActivity
         double groundLaunchAdjust = segment.DepartureLaunchLiftMeters is { } clearLaunch
             ? ChestFlightMath.DepartureClearGroundLaunchAdjustSeconds(clearLaunch, _flightOptions)
             : 0;
-        _travel ??= new GroundTravel(_game, _atlas, segment.Route, teleportLift, groundLaunchAdjust, allowPartySwitch: false);
+        _travel ??= GroundTravel.ForStationaryCommands(_game, _atlas, segment.Route, teleportLift, groundLaunchAdjust);
 
         if (_mode == Mode.Handoff)
         {
@@ -622,6 +629,7 @@ public sealed class DailyChestsActivity : IActivity
         _walkApproach = null;
         _travelBoss.Reset();
         _segmentIndex++;
+        _publishedRoute = null;
         _waypointIndex = 0;
         _travel = null;
         _targetSet = false;

@@ -277,7 +277,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
-            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions,
+            state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
             Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
@@ -339,7 +339,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             lock (_control)
             {
-                if (_closed || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
+                if (_closed || _updating || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
             }
             Start([new Job("hatch", AutoVisit: true)], intent, null, revisit: true);
             _log.Add("hatch.waking");
@@ -417,6 +417,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
+        if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
             job.Plugin == FarmBatch.Spec.Id ? FarmBatch.Accepts(job) :
             job.Plugin == Patrol.Spec.Id ? Patrol.Accepts(job) :
@@ -499,7 +500,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                         byMap[stored.MapId] = atlas = _library.AssetsFor(stored.MapId);
                     if (atlas.MapPath == null) throw new DataError("atlas.required");
                     var route = stored.Checked(atlas.Atlas);
-                    if (route.PreviewReason(settings.EnableSpatialFlight, () => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
+                    if (route.PreviewReason(() => (atlas.Atlas.Version, atlas.Terrain)) is { } reason)
                         throw new DataError(reason);
                     // The single gate that binds a task to a line: each task runs lines of its own purpose only.
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
@@ -558,12 +559,16 @@ internal sealed partial class Workbench : IAsyncDisposable
                     var now = DateTimeOffset.UtcNow;
                     var cycle = _chestLedger.ResolveCycleDate(now);
                     var plan = PrepareChests(job, target, cycle);
-                    return DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
+                    var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
                         calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
+                    if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
+                        chests.SegmentStarted += (run, segment) => _chestDisplay = display with
+                        { Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount };
+                    return activity;
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,
                     KiboCatalog(target.Atlas.Id).Sites.Where(s => s.Kind == "boss").ToArray());
-                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId], _journal, job.Resume,
+                return patrol ? new Patrol(session, target.Atlas, routes[job.RouteId],
                                   levelFlight: routes[job.RouteId].Flight)
                               : job.Plugin == Rewards.Spec.Id ? new Rewards(session, job.Category)
                               : job.Plugin == Harvest.Spec.Id ? new Harvest(session, buildings, _homeSchedule)
@@ -590,7 +595,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _patrolRoutes = routes;
             var queue = jobs.Select(job => (job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id)
                 && routes.TryGetValue(job.RouteId, out var route)
-                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options)) }
+                ? job with { Plan = new(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options), job.Plugin == Patrol.Spec.Id) }
                 : job).ToArray();
             generation = _hatchAlarm.NewRun();
             _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);

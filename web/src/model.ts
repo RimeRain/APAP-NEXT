@@ -15,6 +15,7 @@ export type VerticalTarget = { tolerance: number } & (
 )
 export type Waypoint = Point & {
   dwellSeconds?: number | null
+  stationaryAltitude?: boolean
   calibrateGround?: boolean
   vertical?: VerticalTarget | null
   station?: {
@@ -58,6 +59,7 @@ export type Route = {
 export type ConvertedLine = {
   name: string; mapId: string; folder: string; farm: boolean; notes: string[]
   route?: Route; approach?: Route; error?: string
+  issue?: string; choices?: { label: string; distance: number; start: Waypoint }[]
 }
 export type Summary = Pick<Route, 'id' | 'name' | 'mapId' | 'mapVersion' | 'revision' | 'spatialVersion'> & {
   source: 'local' | 'builtin' | 'workshop'
@@ -110,8 +112,6 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
-  observeAltitude?: boolean
-  enableSpatialFlight?: boolean
   preciseFlight?: boolean
   takeoffRise?: number | null
   airTeleportRise?: number | null
@@ -127,6 +127,7 @@ export type Job = {
   recipe?: number
   recipes?: number[]
   preferHighQuality?: boolean
+  millUntilEmpty?: boolean
   loop?: boolean
   rescan?: boolean
   autoVisit?: boolean
@@ -194,6 +195,7 @@ export type Snapshot = {
   goalIndex: number
   goalCount: number
   completedActions?: number
+  millProgress?: { recipe?: number | null; completed: number; total: number; occupied: number }
   remainingSeconds?: number
   round: number
   rounds: number
@@ -242,6 +244,7 @@ export type Home = {
   snapshot: Snapshot
   version: string
   dataRoot: string
+  canInstallUpdate: boolean
 }
 export type WindowItem = {
   windowId: number
@@ -315,7 +318,19 @@ type ById = { id: string }
 type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
+  release?: { version: string; published: string; notes: string; size: number }
+  bytes: number
+}
+
 export interface Commands {
+  checkUpdate: [void, UpdateStatus]
+  downloadUpdate: [void, UpdateStatus]
+  updateStatus: [void, UpdateStatus]
+  cancelUpdate: [void, boolean]
+  applyUpdate: [void, boolean]
+  openReleases: [void, boolean]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
@@ -323,6 +338,8 @@ export interface Commands {
   lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
   resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
   forgetLine: [{ id: number }, boolean]
+  readiness: [void, { runtime: boolean; display?: boolean | null }]
+  downloadRuntime: [void, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
@@ -356,6 +373,7 @@ export interface Commands {
   batchPlan: [{ id: number; slot: number }, SavedPlan | null]
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
+  patrolResults: [void, Record<string, boolean>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]
   track: [{ id: number; before?: number; through?: number }, TrackPage]

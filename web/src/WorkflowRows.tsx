@@ -9,7 +9,7 @@ import { DragHandle } from './DragHandle'
 import { mapName, t } from './text'
 import { useWorkspace } from './workspace'
 import { routesFor } from './routes'
-import { copy, insert, patrolResumeHint, patrolSelection, utilityKinds, type Row } from './workflowPlan'
+import { copy, insert, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
 export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
@@ -19,7 +19,6 @@ type Props = {
 export function Settings({ r, patch, direct, compact }: { direct?: boolean; compact?: boolean; r: Row; patch: (edit: Partial<Row>) => void }) {
   const { patrol, go, home, configure } = useWorkspace()
   const lines = r.kind === 'patrol' ? patrolSelection(r, patrol.routes, patrol.checked) : []
-  const resumeHint = patrolResumeHint(lines)
   // Special kibo found on the lines of the farm batch. An open record holds its line until it is settled.
   const records = useFoundEvents()
   const loop = r.kind === 'loop'
@@ -54,8 +53,8 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       </select>
       <button onClick={() => go('map')}>{t('wf.configure')}</button>
       <button onClick={() => configure('map')}>{t('wf.settings')}</button>{number('rounds', 0, 999)}
-      {r.route && !resumeHint && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
-      {resumeHint && <small className="wf-hint">{t(resumeHint)}</small>}
+      {r.route && check('resume', 'task.resume')}{check('confirm', 'wf.confirmPatrol')}
+      {r.route && r.resume && <small className="wf-hint">{t('patrol.resumeHint')}</small>}
       {!r.route && <small className="wf-hint">{t('wf.patrolHint')} {t(r.skip ? 'wf.skipRange' : 'wf.stopRange',
         { n: lines.length })}</small>}
     </>}
@@ -117,9 +116,13 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
           {has && (r.recipes.indexOf(n) + 1) + '. '}{t('recipe.' + n)}</label>
       })}</div>
       {number('quantity', 0, 99, 'home.quantity')}{check('high', 'home.high')}
+      <label><input type="checkbox" checked={!!r.millUntilEmpty} disabled={!!r.bindings?.rounds || !!r.binding && r.target === 'rounds'}
+        onChange={e => patch({ millUntilEmpty: e.target.checked, rounds: 1 })} />{t('home.millUntilEmpty')}</label>
+      {r.millUntilEmpty && <small className="wf-hint">{t('home.millUntilEmptyHint')}</small>}
+      {(r.bindings?.rounds || (r.binding && r.target === 'rounds')) && <small>{t('home.millBound')}</small>}
     </>}
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
-    {utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {!r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {compact ? <details>
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
@@ -163,6 +166,7 @@ export function WorkflowRows(props: Props) {
         t('wf.farmShinyLines', { n: farmShiny.checked.filter(s => !r.map || r.map === s.mapId).length }),
         t((r.loopSource ?? 'task') === 'task' ? 'wf.loopOwnShort' : 'wf.loopWorkflowShort')].join(' · ')
       : r.kind === 'mill' ? r.recipes.map(n => t('recipe.' + n)).join('、') + ' × ' + (r.quantity || t('home.max'))
+        + (r.millUntilEmpty ? ' · ' + t('home.millUntilEmpty') : '')
       : r.kind === 'smelt' ? t('smelt.summary', { n: r.orders?.filter(o => o.recipe >= 0).length ?? 0 })
       : r.kind === 'hatch' ? [r.rescan && t('home.rescanOnce'), r.autoVisit && t('home.autoVisit')].filter(Boolean).join(' · ') : ''
     return [detail, r.kind !== 'patrol' && r.rounds > 1 && t('task.roundCount', { n: r.rounds }), r.kind !== 'loop' && r.repeats > 1 && t('wf.times', { n: r.repeats }),

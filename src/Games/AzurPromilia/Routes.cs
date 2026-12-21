@@ -76,10 +76,13 @@ public sealed record FarmStation(int Seconds, int Soft, int Hard, string Mode = 
 /// </summary>
 public sealed record Waypoint(double X, double Y, WaypointKind Kind = WaypointKind.Stop,
     double Radius = 3, int Layer = 0, Travel Travel = Travel.Ground, string Interaction = "",
-    WorldPoint? Teleport = null, double? Height = null, double AltitudeSeconds = 0,
-    AltitudeMode AltitudeMode = AltitudeMode.Stop, string? BossName = null, string? BossLocale = null,
+    WorldPoint? Teleport = null, double? Height = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double AltitudeSeconds = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] AltitudeMode AltitudeMode = AltitudeMode.Stop,
+    string? BossName = null, string? BossLocale = null,
     double? Altitude = null, FarmStation? Station = null, VerticalTarget? Vertical = null, double? DwellSeconds = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CalibrateGround = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool CalibrateGround = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool StationaryAltitude = false)
 {
     [JsonIgnore]
     public WorldPoint Position => new(X, Y);
@@ -104,13 +107,13 @@ public sealed record Route(
 
     public bool CombatStop(Waypoint point) => Purpose == RoutePurpose.FarmShiny && point.Kind == WaypointKind.Stop;
 
-    // Checked XYZ files carry a compatibility flag for older, timed-only clients.
-    public bool IsPreviewOnly(bool enableSpatialFlight) => PreviewReason(enableSpatialFlight) != null;
+    [JsonIgnore] internal string? MigrationError { get; init; }
 
-    public string? PreviewReason(bool enableSpatialFlight, Func<(string Version, TerrainGrid? Terrain)>? terrain = null)
+    // Checked XYZ files carry a compatibility flag for older, timed-only clients.
+    public string? PreviewReason(Func<(string Version, TerrainGrid? Terrain)>? terrain = null)
     {
-        if (SpatialVersion == null) return PreviewOnly ? "route.previewOnly" : null;
-        if (!enableSpatialFlight) return "route.flightDisabled";
+        if (MigrationError != null) return MigrationError;
+        if (SpatialVersion == null) return PreviewOnly ? "route.previewOnly" : Flight ? "route.spatialVersion" : null;
         if (SpatialVersion != 1 || Points.Length < 2) return "route.spatialVersion";
         if (Points[0].Teleport == null) return "route.flightOrigin";
         if (Points.Any(point => point.CalibrateGround)) return "route.flightCalibration";
@@ -122,10 +125,6 @@ public sealed record Route(
 
     public bool HasFlightTerrain(TerrainGrid? terrain) => terrain != null && Points.All(point =>
         point.Vertical?.AboveGround == null || terrain.Elevation(point.Position) != null);
-
-    // Older shiny lines used a fixed transit radius regardless of the stored editor radius.
-    public double ArrivalRadius(int index) => SpatialVersion == null && Purpose == RoutePurpose.FarmShiny && index > 0
-        ? 6.5 : Points[index].Radius;
 
     /// <summary>
     /// What a line holds, without the three fields that only tell which copy it is: its id, its revision
@@ -205,6 +204,8 @@ public sealed record Route(
             if (point.DwellSeconds is { } dwell && (SpatialVersion == null || Purpose != RoutePurpose.Patrol ||
                 point.Kind != WaypointKind.Stop || i == 0 || !(dwell is >= 0 and <= 600)))
                 throw new DataError("route.dwell");
+            if (point.StationaryAltitude && (SpatialVersion == null || Purpose != RoutePurpose.Patrol || i == 0))
+                throw new DataError("route.verticalTarget");
             if (point.CalibrateGround && (SpatialVersion == null || i == 0 ||
                 point.Kind != WaypointKind.Stop || point.Travel != Travel.Air))
                 throw new DataError("route.calibrateGround");
@@ -272,7 +273,7 @@ public static class RoutePurpose
     public static bool Accepts(Route route, string plugin) => plugin switch
     {
         Patrol => route.Purpose == Patrol,
-        "farm" => route.Purpose == Patrol && route.SpatialVersion == null,
+        "farm" => route.Purpose == Patrol && !route.Flight,
         FarmShiny => route.Purpose == FarmShiny,
         _ => false,
     };

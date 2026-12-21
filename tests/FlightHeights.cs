@@ -12,6 +12,21 @@ internal static partial class Program
             "resolve clearance at the waypoint, never assume sea level for missing terrain");
         Check(speed.DurationForDistance(270, AltitudeMode.Stop, 0) == null &&
             speed.DurationForDistance(-269, AltitudeMode.Stop, 0) is < 0, "reject holds clipped by the 30s limit");
+        Check(VerticalMotion.MovingLimit(100, 120, 98, 1) == 120 &&
+            VerticalMotion.MovingLimit(120, 100, 98, 1) == 104, "climb above ridge before moving; finish descent after arrival");
+        Check(VerticalMotion.MovingLimit(120, 100, null, 1) == null &&
+            VerticalMotion.MovingLimit(100, 120, 114, 1) == null && VerticalMotion.MovingLimit(100, 101, 50, 1) == null,
+            "missing terrain, ridge or negligible change cannot start moving input");
+        Check(FlightSpeed.MovingBudget(12, 2280, 280) == 0 && FlightSpeed.MovingBudget(12, 2280, 1280) == 6 &&
+            FlightSpeed.MovingBudget(-12, 2190, 1190) == -6 && FlightSpeed.MovingBudget(-12, 2190, 3000) == -12,
+            "fast mode charges only elapsed moving time after startup, capped at the planned delta");
+        foreach (double delta in new[] { 16.89, -18.88 })
+        {
+            double seconds = speed.DurationForDistance(delta, AltitudeMode.Smooth, 0)!.Value;
+            double actual = speed.VerticalDelta(0, 0, (long)Math.Round(Math.Abs(seconds) * 1000),
+                delta > 0 ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Smooth);
+            Check(Math.Abs(actual - delta) < .01, "smooth duration and precise integration agree in both directions");
+        }
         var motion = new VerticalMotion();
         motion.Start(-.3);
         motion.Pulse(1000);
@@ -31,9 +46,14 @@ internal static partial class Program
         height.Launch(100, FlightHeight.GroundRise);
         height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);
         Check(height.Read(0).Z == 104.03, "ground launch includes the initial rise");
+        height.Reset();
+        Check(height.Read(400) is { Mode: "fast", Z: null, VerticalSpeed: 0 },
+            "short blind recovery cannot resume the previous climb or its absolute height");
+        height.Hold(450, 300, VerticalDirection.Down, AltitudeMode.Stop);
+        Check(height.Read(600) is { Mode: "fast", Z: null }, "timed descent after XY recovery stays uncalibrated");
         height.Launch(200, FlightHeight.AirArrival);
-        Check(height.Read(1500) is { Z: 201.03, DeltaZ: 1.03, Mode: "precise" },
-            "air teleport replaces ground launch and pending ascent before compensation");
+        Check(height.Read(1500) is { Z: 201.03, DeltaZ: 1.03, Mode: "precise", VerticalSpeed: 0 },
+            "air teleport alone restores precision and supersedes any pending movement before compensation");
         height.Launch(100, null);
         Check(height.Read(0) is { Z: null, Mode: "fast" }, "unknown launch rise is not zero");
         height.Launch(null, 5);

@@ -75,10 +75,6 @@ public sealed class PatrolRotation(bool enabled, double interval, string partyKe
             || !double.IsFinite(remaining) || !double.IsFinite(speed) || remaining <= target.Radius)
             return null;
 
-        // Leave room for the next Space/Ctrl press even on approach at full speed.
-        if (Math.Abs(target.AltitudeSeconds) >= .25 && remaining <= target.Radius + 1.2 * Math.Max(1, speed))
-            return null;
-
         return Next(now, scene.FrameId);
     }
 

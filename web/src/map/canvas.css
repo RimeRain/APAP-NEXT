@@ -59,8 +59,12 @@
 }
 .map-controls .icon-button { width: 32px; height: 32px; border-radius: 50%; }
 .map-controls:has(section) { z-index: 6; }
-.canvas:has(.map-top-right > button:nth-of-type(4)) .atlas-controls { max-width: calc(100% - 268px); }
-.canvas:has(.map-top-right > button:nth-of-type(5)) .atlas-controls { max-width: calc(100% - 313px); }
+.atlas-toolbar {
+  position: absolute; inset: var(--space) var(--space) auto; z-index: 4; pointer-events: none;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start;
+}
+.atlas-toolbar .atlas-controls { position: static; max-width: none; container-type: inline-size; }
+.atlas-toolbar .map-top-right { position: relative; inset: auto; pointer-events: auto; }
 .map-info { position: absolute; bottom: var(--space); left: var(--space); display: flex; align-items: center; gap: 8px; z-index: 1; pointer-events: none; }
 .map-info > span {
   display: grid; place-items: center; min-height: 29px; padding: 0 11px;
@@ -129,7 +133,12 @@
 .discovery-filters button b { color: var(--green-text); }
 .discovery-filters button[aria-pressed=true] { background: var(--wash); }
 .discovery-filters button[aria-pressed=false] { opacity: .55; text-decoration: line-through; }
-@container (max-width: 625px) {
+.discovery-filters .short-source { display: none; }
+@container (min-width: 525px) and (max-width: 610px) {
+  .discovery-filters .farmShiny span { display: none; }
+  .discovery-filters .farmShiny .short-source { display: inline; }
+}
+@container (max-width: 524px) {
   .discovery-filters button span { display: none; }
   .discovery-filters button { padding-inline: 8px; }
 }

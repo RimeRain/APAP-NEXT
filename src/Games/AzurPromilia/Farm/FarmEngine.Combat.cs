@@ -40,15 +40,15 @@ public sealed partial class FarmEngine
         _script.Clear();
         _keys.Forget();
         FinishRecoveryClimb(now);
-        _remount = _climbInFlight = false;
-        _cruiseClimbMs = _aggroStreak = _earlyStreak = 0;
-        _landZone = _located ? FarmPath.NearestCombatZone(_points, _index, _here, _settings.EarlyEngageRadiusM) : -1;
+        _remount = false;
+        _aggroStreak = _earlyStreak = 0;
+        _landZone = _located ? FarmPath.NearestCombatZone(_route, _index, _here, _settings.EarlyEngageRadiusM) : -1;
         run.Status("farmShiny.aggro");
         if (_airborne || scene.Mounted) StartLand(run, now, Next.FightOnTheWay, _landZone);
         else
         {
-            if (_xyz) EndFlight(run, now);
-            StartFight(run, now, _landZone >= 0 ? _points[_landZone].Position : _here,
+            EndFlight(run, now);
+            StartFight(run, now, _landZone >= 0 ? _route.Points[_landZone].Position : _here,
                 _mode == Mode.Travel ? _bar : null, true);
         }
         return true;
@@ -405,7 +405,7 @@ public sealed partial class FarmEngine
         {
             SpotsCleared++;
             run.Log.Add("farmShiny.spotCleared", _clearedRounds.ToString());
-            SpotCleared?.Invoke(_points[_index].Position);
+            SpotCleared?.Invoke(_route.Points[_index].Position);
         }
         else
         {
@@ -429,26 +429,12 @@ public sealed partial class FarmEngine
         // A spot cleared from a distance counts as done when the fight stayed within 8 m of it.
         if (_landZone >= 0 && _clearedRounds > 0 && _lastHere is { } here)
         {
-            double off = here.DistanceTo(_points[_landZone].Position);
+            double off = here.DistanceTo(_route.Points[_landZone].Position);
             if (off <= 8)
             {
                 _cleared.Add(_landZone);
-                SpotCleared?.Invoke(_points[_landZone].Position);
+                SpotCleared?.Invoke(_route.Points[_landZone].Position);
             }
-            if (off <= 14 && _points[_landZone].HeightM is { } fought) _lastHeight = fought;
-        }
-        int passed = FarmPath.AdvancePassed(_points, _index, _here, _cleared);
-        if (passed > _index)
-        {
-            // The height is taken to be that of the last point with a recorded height that was skipped over.
-            for (int k = passed - 1; k >= _index; k--)
-                if (_points[k].HeightM is { } skipped)
-                {
-                    _lastHeight = skipped;
-                    break;
-                }
-            _index = passed;
-            ResetPoint(now);
         }
         _mode = Mode.Travel;
         return FarmStep.Running;

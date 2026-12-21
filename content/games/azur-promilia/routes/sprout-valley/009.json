@@ -3,7 +3,7 @@
   "name": "009 怯影之翼",
   "mapId": "sprout-valley",
   "mapVersion": "1",
-  "revision": 1,
+  "revision": 2,
   "points": [
     {
       "x": 332.51756268,
@@ -19,8 +19,10 @@
       },
       "bossName": "怯影之翼",
       "bossLocale": "zh-CN",
-      "altitudeSeconds": 1.713,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 107.1,
+        "tolerance": 1
+      }
     },
     {
       "x": 331.73427736,
@@ -29,8 +31,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 114.03,
+        "tolerance": 1
+      }
     },
     {
       "x": 317.72266975,
@@ -39,8 +43,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 114.03,
+        "tolerance": 1
+      }
     },
     {
       "x": 311.2849041,
@@ -49,8 +55,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 114.03,
+        "tolerance": 1
+      }
     },
     {
       "x": 361.32575115,
@@ -59,8 +67,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": -1.411,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 114.03,
+        "tolerance": 1
+      }
     },
     {
       "x": 385.10104428,
@@ -69,8 +79,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 110.7,
+        "tolerance": 1
+      }
     },
     {
       "x": 418.5326042,
@@ -79,8 +91,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 109.4,
+        "tolerance": 1
+      }
     },
     {
       "x": 437.93502901,
@@ -89,8 +103,10 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 14.109,
-      "altitudeMode": "smooth"
+      "vertical": {
+        "z": 108.1,
+        "tolerance": 1
+      }
     },
     {
       "x": 432.56559102,
@@ -99,13 +115,18 @@
       "radius": 4,
       "layer": 0,
       "travel": "air",
-      "altitudeSeconds": 0,
-      "altitudeMode": "stop"
+      "vertical": {
+        "z": 192.51,
+        "tolerance": 1
+      }
     }
   ],
   "fences": [],
   "roads": [],
   "loop": false,
   "flight": true,
-  "previewOnly": false
+  "previewOnly": true,
+  "sourceId": "sprout-valley-009",
+  "spatialVersion": 1,
+  "purpose": "patrol"
 }

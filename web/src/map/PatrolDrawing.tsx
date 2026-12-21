@@ -27,7 +27,7 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
     })}
     {page !== 'farm' && <button className="farmShiny" type="button" aria-pressed={layers.farmShiny}
       title={t('layer.farmShiny')} aria-label={t('layer.farmShiny')} onClick={() => setLayers({ ...layers, farmShiny: !layers.farmShiny })}>
-      <Zap size={16} /><span>{t('layer.farmShiny')}</span>
+      <Zap size={16} /><span>{t('layer.farmShiny')}</span><span className="short-source">{t('kibo.farmSource')}</span>
       <b>{today.ready ? marks.filter(mark => fromFarmShiny(mark)).length : '—'}</b>
     </button>}
   </div>

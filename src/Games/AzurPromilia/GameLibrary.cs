@@ -259,7 +259,6 @@ public sealed class GameLibrary
         foreach (var (pack, directory) in Workshop.Active("route").Concat(Workshop.Active("playlist")))
             LoadRoutes(Path.Combine(directory, "routes"), RouteSource.Workshop, "workshop-" + pack.Manifest.Id);
         LoadRoutes(_routes, RouteSource.Local, "");
-        LeaveOutCoveredCopies();
         foreach (var atlas in Atlases().Where(item => item.HasImage))
         {
             string folder = Path.Combine(_home, "maps", atlas.Id);
@@ -278,6 +277,24 @@ public sealed class GameLibrary
                 _log.Add("nav.departuresInvalid", atlas.Id);
             }
         }
+        // Resolve historical boss landing coordinates before sampling the launch terrain.
+        var maps = new Dictionary<string, GameAssets>();
+        foreach (var (id, item) in _library.Where(pair => pair.Value.Route is
+            { Flight: true, SpatialVersion: null, PreviewOnly: false }).ToArray())
+        {
+            var route = item.Route;
+            try
+            {
+                if (!maps.TryGetValue(route.MapId, out var assets)) maps[route.MapId] = assets = AssetsFor(route.MapId);
+                route = FlightMigration.Upgrade(route, assets.Atlas, assets.Terrain);
+            }
+            catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException or JsonException)
+            {
+                route = route with { MigrationError = e is DataError error ? error.Key : "atlas.invalid" };
+            }
+            _library[id] = (route, item.Source, item.Path, item.Hash);
+        }
+        LeaveOutCoveredCopies();
     }
 
     private void CheckLocale(Route route)
@@ -312,7 +329,7 @@ public sealed class GameLibrary
         var identity = new HashSet<string>(StringComparer.Ordinal);
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (route, source, _, _) in _library.Values)
-            if (source == RouteSource.Local)
+            if (source == RouteSource.Local && route.MigrationError == null)
             {
                 content.Add(route.ContentKey());
                 identity.Add(route.Identity);
@@ -342,7 +359,8 @@ public sealed class GameLibrary
                 var id = source == RouteSource.Local ? Path.GetFileNameWithoutExtension(path)
                     : PackageKey(prefix, Path.GetRelativePath(folder, path));
                 if (!PackFiles.ValidName(Path.GetFileNameWithoutExtension(path))) throw new DataError("route.invalid");
-                var route = CheckStored(raw) with { Id = id, BaseHash = null };
+                var route = CheckStored(raw);
+                route = route with { Id = id, BaseHash = null };
                 if (!_library.TryAdd(id, (route, source, path, digest))) _log.Add("route.duplicate", raw.Name);
             }
             catch (Exception ex) when (ex is DataError or JsonException or IOException)
@@ -352,24 +370,23 @@ public sealed class GameLibrary
         }
     }
 
-    private sealed record ReliefNodes(KiboSite[] Teleports);
     private sealed record ReliefData(string MapId, int Width, int Height, int Cols, int Rows,
         string? Decimeters, KiboSite[]? Teleports, string? MapVersion = null);
 
     public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
         RouteConversion.Read(source, fallbackMap, id =>
         {
-            var atlas = AssetsFor(id).Atlas;
+            var assets = AssetsFor(id);
+            var atlas = assets.Atlas;
             var origins = _library.Values.Where(v => v.Source == RouteSource.Builtin && v.Route.MapId == id &&
                     v.Route.MapVersion == atlas.Version && v.Route.ClientLocale == _locale)
                 .Select(v => v.Route.Points[0]).Where(p => p.BossName != null && p.Teleport.HasValue).ToArray();
-            string path = Path.Combine(_content, "kibo", "v1", $"relief-{id}.json");
-            var nodes = File.Exists(path) ? JsonFile.Read<ReliefNodes>(path).Teleports : [];
-            return new(atlas, origins, nodes.Where(n => n.Teleportable)
-                .Select(n => new WorldPoint(n.X * atlas.MetersPerPixel, n.Y * atlas.MetersPerPixel)).ToArray());
+            var nodes = assets.Teleports;
+            return new(atlas, origins, nodes.Select(n => new WorldPoint(n.X * atlas.MetersPerPixel,
+                n.Y * atlas.MetersPerPixel)).ToArray(), assets.Terrain, nodes.Select(n => n.Label).ToArray());
         }, cancel);
 
-    public RouteSummary[] Routes(bool enableSpatialFlight = false)
+    public RouteSummary[] Routes()
     {
         var maps = new Dictionary<string, GameAssets>();
         (string, TerrainGrid?) Terrain(string id)
@@ -381,7 +398,7 @@ public sealed class GameLibrary
         {
             var route = x.Route;
             string? reason;
-            try { reason = route.PreviewReason(enableSpatialFlight, () => Terrain(route.MapId)); }
+            try { reason = route.PreviewReason(() => Terrain(route.MapId)); }
             catch (DataError error) { reason = error.Key; }
             catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
             { reason = "atlas.invalid"; }
@@ -406,7 +423,10 @@ public sealed class GameLibrary
 
     public Route Save(Route route, bool asCopy)
     {
-        var valid = route.Checked(AssetsFor(route.MapId).Atlas);
+        var assets = AssetsFor(route.MapId);
+        var valid = route.Checked(assets.Atlas);
+        if (valid.Flight && valid.SpatialVersion == null)
+            valid = FlightMigration.Upgrade(valid, assets.Atlas, assets.Terrain);
         CheckLocale(valid);
         bool existing = _library.TryGetValue(valid.Id ?? "", out var item);
         bool updating = existing && item.Source == RouteSource.Local && !asCopy;
@@ -551,11 +571,11 @@ public sealed class GameLibrary
             var config = Path.Combine(_home, "maps", info.Id, "active.json");
             var preferred = File.Exists(config) ? JsonFile.Read<LocalAtlas>(config).PreferredRoute : null;
             JsonFile.Save(config, new LocalAtlas(info, filename, preferred));
+            Reload();
             return info;
         }
         JsonFile.Save(AtlasConfig, new LocalAtlas(info, filename, PreferredRoute));
-        MapPath = string.IsNullOrEmpty(filename) ? null : Path.Combine(_atlasDirectory, filename);
-        Atlas = info;
+        Reload();
         return Atlas;
     }
 }

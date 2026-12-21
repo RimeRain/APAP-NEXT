@@ -7,9 +7,10 @@ namespace Apap.Plugins.Home;
 public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule schedule, HomeBuildings buildings,
     Action<DateTimeOffset> armVisit) : IActivity
 {
-    public static readonly PluginSpec Mill = new("mill", "task.mill", "1.1.0", ["recipes", "quantity", "preferHighQuality", "loop", "intervalSec", "rounds"], OutputField.Actions);
+    public static readonly PluginSpec Mill = new("mill", "task.mill", "1.2.0", ["recipes", "quantity", "preferHighQuality", "millUntilEmpty", "loop", "intervalSec", "rounds"], OutputField.Actions);
     public static readonly PluginSpec Hatch = new("hatch", "task.hatch", "1.2.0", ["rounds", "loop", "rescan", "autoVisit"], OutputField.Remaining, OutputField.Completion, OutputField.Visit);
     public static bool Accepts(Job job) => string.IsNullOrEmpty(job.RouteId) && !job.Resume &&
+        MillOrder.ValidMode(job) &&
         (job.Plugin == "hatch" && (!job.Loop || job.Rounds == 1) || job.Plugin == "mill" && job.Recipe is >= 0 and < 7 && job.Quantity is >= 0 and <= 99 &&
             job.IntervalSec is >= 0 and <= 86400 && (!job.Loop || job.Rounds == 1) &&
             (job.Recipes == null || job.Recipes.Length is >= 1 and <= 7 && job.Recipes.All(i => i is >= 0 and < 7) &&
@@ -22,8 +23,12 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private readonly MillOrder _order = new(job.Recipes ?? [job.Recipe]);
     private int _completed, _claimAttempts;
     private bool _monitoring;
+    private long _nextBasketProbe;
+    private bool _refreshRetry;
     private string? _originalQuality;
     private int _qualityClicks;
+    private bool _probeMinimum, _probeTail, _tailBatch;
+    private long? _shortageFrame;
     private int Recipe => _order.Current ?? throw new InvalidOperationException();
     private int _continuity, _buildings, _scrolls, _stationary, _egg, _idle, _change, _submits, _claims;
     private int _expected, _lastFree = -1;
@@ -45,6 +50,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
 
     private void Recheck()
     {
+        _order.ResetEvidence();
+        _shortageFrame = null;
         _lastObservation = _lastFree = -1;
         if (_phase == Phase.Card) _phase = Phase.Verify;
         // Re-read the slots before selecting again. Never replay a pending submission or card confirmation.
@@ -58,6 +65,11 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     private void Next(Phase phase, RunContext run, int timeout = 9000)
     {
         _phase = phase;
+        if (phase == Phase.RefreshQuality)
+        {
+            _refreshRetry = false;
+            if (job.MillUntilEmpty) timeout = 3500;
+        }
         _lastFree = -1;
         _deadline = run.NowMs + timeout;
     }
@@ -73,8 +85,21 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (_deadline == 0) _deadline = run.NowMs + 60000;
         if (_phase == Phase.Wait)
         {
-            if (run.NowMs < _deadline) return StepResult.Continue;
+            if (run.NowMs < _deadline)
+            {
+                if (!job.MillUntilEmpty || frame == null || run.NowMs < _nextBasketProbe) return StepResult.Continue;
+                _nextBasketProbe = run.NowMs + 400;
+                // A basket only wakes normal two-frame verification. Never click on a template alone.
+                if (!game.MillReady(frame)) return StepResult.Continue;
+            }
             Next(Phase.Enter, run, 30000);
+        }
+        if (_phase == Phase.RefreshQuality && run.NowMs > _deadline && job.MillUntilEmpty && !_refreshRetry)
+        {
+            _refreshRetry = true;
+            _order.ResetEvidence();
+            _deadline = run.NowMs + 5000;
+            run.Status("mill.recheck");
         }
         if (run.NowMs > _deadline)
         {
@@ -101,7 +126,9 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         var scene = await game.ObserveAsync(frame, run, cancel, awaitingReward: !_hatch && _phase == Phase.Result,
             homeTarget: Label, pendingCard: _phase == Phase.Card, pendingHatchResult: _hatch && _phase == Phase.Result,
             insideMill: !_hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave),
-            insideHatch: _hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave))
+            insideHatch: _hatch && _phase is not (Phase.Search or Phase.Return or Phase.Leave),
+            millLocal: job.MillUntilEmpty && ((_deadline - run.NowMs > 6000 && _phase is Phase.Enter or Phase.Inspect or Phase.Select or Phase.Quality or Phase.Quantity) ||
+                _phase == Phase.RefreshQuality && !_refreshRetry))
             .ConfigureAwait(false);
         if (game.BlockedReason is { } blocked) return run.Unavailable(blocked);
         if (scene == null && run.Live.Status is "mill.recheck" or "hatch.recheck") _lastFree = -1;
@@ -175,7 +202,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         int free = Enumerable.Range(0, 4).Count(i => Has("idleSlot" + i));
         // Idle slots form a suffix. Never interpret a missing middle label as a successful submission.
         if (Enumerable.Range(4 - free, free).Any(i => !Has("idleSlot" + i))) return StepResult.Continue;
-        if (_phase is Phase.Enter or Phase.Verify or Phase.Card or Phase.Result or Phase.SettleQueue)
+        if (_phase is Phase.Enter or Phase.Verify or Phase.Card or Phase.Result or Phase.SettleQueue ||
+            job.MillUntilEmpty && _phase == Phase.Inspect && _order.Current == null)
         {
             if (_lastObservation == scene.FrameId) return StepResult.Continue;
             _lastObservation = scene.FrameId;
@@ -196,6 +224,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (!_hatch && _change < 0)
             {
                 _submits++;
+                _probeMinimum = _tailBatch = false;
                 run.Log.Add("recipe." + Recipe);
                 run.Update(run.Live with { CompletedActions = ++_completed, Status = "home.scheduled" });
                 if (_originalQuality != null)
@@ -214,14 +243,24 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             if (_qualityClicks == 0 && CheckGray(scene, run)) return StepResult.Continue;
             if (!Has("selectedRecipe" + Recipe) || Has("qualityLow") == Has("qualityHigh")) return StepResult.Continue;
             string current = Has("qualityLow") ? "qualityLow" : "qualityHigh";
-            bool expectOriginal = _qualityClicks is 0 or 2;
-            if ((current == _originalQuality) != expectOriginal) return StepResult.Continue;
+            if (!MillOrder.CanRefresh(_qualityClicks, current == _originalQuality)) return StepResult.Continue;
             if (_qualityClicks < 2)
             {
-                if (game.Click(run, scene, current, 1000)) _qualityClicks++;
+                if (game.Click(run, scene, current, job.MillUntilEmpty ? 400 : 1000))
+                {
+                    _qualityClicks++;
+                    if (job.MillUntilEmpty) _deadline = run.NowMs + (_refreshRetry ? 5000 : 3500);
+                }
                 return StepResult.Continue;
             }
             run.Log.Add("mill.refreshed");
+            if (_probeMinimum && !Has("readySlot") && free == _idle)
+            {
+                if (!game.Click(run, scene, "minimum", 480)) return StepResult.Continue;
+                _expected = 1;
+                Next(Phase.Quantity, run);
+                return StepResult.Continue;
+            }
             Next(Phase.Inspect, run);
             return StepResult.Continue;
         }
@@ -244,12 +283,14 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         if (_phase == Phase.Measure) return Measure(scene, run, free);
         if (_phase == Phase.Inspect)
         {
+            if (job.MillUntilEmpty)
+                run.Update(run.Live with { MillProgress = new(_order.Current, _order.Completed, job.Recipes!.Length, 4 - free) });
             if (_monitoring && free == _idle && !Has("readySlot")) return WaitForProduction(run);
             _monitoring = false;
             _idle = free;
             if (Has("readySlot"))
             {
-                if (_claims >= 4 || _claimAttempts >= 2) return Finish(run, "home.claimPending");
+                if ((!job.MillUntilEmpty && _claims >= 4) || _claimAttempts >= 2) return Finish(run, "home.claimPending");
                 for (int i = 0; i < 4; i++)
                 {
                     if (!Has("readySlot" + i)) continue;
@@ -261,11 +302,14 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                     return StepResult.Continue;
                 }
             }
+            if (job.MillUntilEmpty && _order.Current == null)
+                return _order.Drained(free, Has("readySlot")) ? Finish(run) : WaitForProduction(run);
             if (!_hatch && _order.Current == null)
                 return job.Loop && free < 4 ? WaitForProduction(run) : Finish(run);
+            if (job.MillUntilEmpty && free == 0) return WaitForProduction(run);
             if (!_hatch && CheckGray(scene, run)) return StepResult.Continue;
             if (!_hatch && job.Loop && (free == 0 || _submits >= 4)) return WaitForProduction(run);
-            if (free == 0 || _submits >= 4) return _hatch ? SettleQueue(run) : Finish(run);
+            if (free == 0 || !job.MillUntilEmpty && _submits >= 4) return _hatch ? SettleQueue(run) : Finish(run);
             if (_hatch)
             {
                 while (_egg < 25 && !Has("egg" + _egg)) _egg++;
@@ -275,6 +319,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             else
             {
                 if (!game.Click(run, scene, "recipe" + Recipe, 600)) return StepResult.Continue;
+                _probeMinimum = _tailBatch = false;
+                _shortageFrame = null;
             }
             Next(Phase.Select, run);
             return StepResult.Continue;
@@ -304,6 +350,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             {
                 string wanted = job.PreferHighQuality ? "qualityHigh" : "qualityLow";
                 string other = job.PreferHighQuality ? "qualityLow" : "qualityHigh";
+                if (job.MillUntilEmpty && !Has(wanted) && !Has(other)) return StepResult.Continue;
                 if (Has(other) || _phase == Phase.Quality && !Has(wanted))
                 {
                     if (_phase == Phase.Select && Has(other) && !Has(wanted) && game.Click(run, scene, other, 600))
@@ -311,20 +358,58 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
                     return StepResult.Continue;
                 }
             }
-            if (Has("shortage")) return StopMill(run, "home.shortage");
+            if (_probeMinimum && (!Has("amount.1") || scene.Hits.Keys.Any(k => k.StartsWith("amount.") && k != "amount.1")))
+                return StepResult.Continue;
+            if (Has("shortage"))
+            {
+                if (!job.MillUntilEmpty || _tailBatch) return StopMill(run, "home.shortage");
+                if (!_probeMinimum)
+                {
+                    _originalQuality = Has("qualityLow") ? "qualityLow" : "qualityHigh";
+                    _qualityClicks = 0;
+                    _probeTail = job.Quantity == 0 || _phase == Phase.Quantity && _expected > 1;
+                    _probeMinimum = true;
+                    Next(Phase.RefreshQuality, run);
+                    run.Status("mill.refresh");
+                    return StepResult.Continue;
+                }
+                // Only red stock at one unit after a refresh proves exhaustion when all cards look alike.
+                _shortageFrame ??= scene.FrameId;
+                if (_shortageFrame != scene.FrameId)
+                {
+                    _order.Advance();
+                    run.Log.Add("mill.exhausted");
+                    Next(Phase.Inspect, run);
+                }
+                return StepResult.Continue;
+            }
+            if (_probeMinimum)
+            {
+                _shortageFrame = null;
+                if (_probeTail) return SelectTail(scene, run);
+                _probeMinimum = false;
+            }
             if (_phase is Phase.Select or Phase.Quality)
             {
-                game.Click(run, scene, job.Quantity == 0 ? "maximum" : "minimum", 480);
+                if (!game.Click(run, scene, job.Quantity == 0 ? "maximum" : "minimum", 480)) return StepResult.Continue;
                 _expected = 1;
                 Next(Phase.Quantity, run);
                 return StepResult.Continue;
             }
-            if (job.Quantity > 0)
+            if (_tailBatch && job.Quantity > 0)
             {
+                if (scene.Hits.Keys.Count(k => k.StartsWith("amount.")) != 1 ||
+                    !Enumerable.Range(1, job.Quantity).Any(n => Has("amount." + n))) return StepResult.Continue;
+            }
+            else if (job.Quantity > 0)
+            {
+                if (job.MillUntilEmpty && _expected > 1 && run.NowMs >= _deadline - 7000 &&
+                    !Has("amount." + _expected) && Has("amount." + (_expected - 1)))
+                    return SelectTail(scene, run);
                 if (!Has("amount." + _expected)) return StepResult.Continue;
                 if (_expected < job.Quantity)
                 {
-                    game.Click(run, scene, "plus", 330);
+                    if (!game.Click(run, scene, "plus", 330)) return StepResult.Continue;
                     _expected++;
                     Next(Phase.Quantity, run);
                     return StepResult.Continue;
@@ -336,6 +421,17 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
         else _originalQuality = Has("qualityLow") == Has("qualityHigh") ? null : Has("qualityLow") ? "qualityLow" : "qualityHigh";
         _change = -1;
         Next(_hatch ? Phase.Card : Phase.Verify, run);
+        return StepResult.Continue;
+    }
+
+    private StepResult SelectTail(Scene scene, RunContext run)
+    {
+        if (game.Click(run, scene, "maximum", 480))
+        {
+            _probeMinimum = false;
+            _tailBatch = true;
+            Next(Phase.Quantity, run);
+        }
         return StepResult.Continue;
     }
 
@@ -362,7 +458,8 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
     {
         _claims = _submits = 0;
         _monitoring = job.IntervalSec == 0 && _idle < 4;
-        run.Status("mill.monitor");
+        _nextBasketProbe = run.NowMs + 400;
+        run.Status(job.MillUntilEmpty && _order.Current == null ? "mill.draining" : "mill.monitor");
         Next(Phase.Wait, run, job.IntervalSec == 0 ? 3000 : job.IntervalSec * 1000);
         return StepResult.Continue;
     }
@@ -433,7 +530,7 @@ public sealed partial class HomeTask(GameSession game, Job job, HomeSchedule sch
             _partial = true;
         }
         _claims = _submits = _egg = 0;
-        run.Update(run.Live with { GoalIndex = ++_buildings, Status = reason ?? "home.checked" });
+        run.Update(run.Live with { GoalIndex = ++_buildings, Status = reason ?? (job.MillUntilEmpty ? "mill.finished" : "home.checked") });
         if (_targets != null) _scrolls = 0;
         if (_buildings == Count || _surveyTargets && _buildings == _targets?.Length) _scanComplete = true;
         Next(_buildings >= (_targets?.Length ?? Count) ? Phase.Return : Phase.Leave, run, 30000);

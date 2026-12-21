@@ -193,11 +193,13 @@ public sealed partial class GameSession : IDisposable
         }
     }
 
+    public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);
+
     public async ValueTask<Scene?> ObserveAsync(Frame? frame, RunContext run, CancellationToken cancel,
         bool awaitingReward = false, bool acceptTeleport = false, bool lookForInteraction = false, bool seekMap = false,
         bool inTransit = false, bool bossDetail = false, string? homeTarget = null, bool pendingCard = false,
         bool pendingHatchResult = false, bool insideMill = false, bool insideHatch = false, bool returningFromHarvest = false,
-        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false)
+        bool identifyingBuilding = false, Positioning? position = null, bool fighting = false, bool millLocal = false)
     {
         CombatViewMissing = false;
         BlockedReason = null;
@@ -232,7 +234,8 @@ public sealed partial class GameSession : IDisposable
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal).ConfigureAwait(false);
+        if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
         {

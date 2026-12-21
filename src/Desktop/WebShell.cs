@@ -72,6 +72,10 @@ internal sealed partial class Shell
                 _ = Publish();
             }
         }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            ShowProblem(T("app.missingWebview"), missingWebView: true);
+        }
         catch (Exception error)
         {
             ShowProblem(T("app.webview") + " · " + error.GetType().Name);
@@ -302,6 +306,7 @@ internal sealed partial class Shell
                 object? data = await _workspace.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }, cancel);
+            if (command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)
         {

@@ -9,10 +9,14 @@ namespace Apap.Desktop;
 
 internal sealed partial class Workbench
 {
+    // Imported by the x64 inference runtime. Accept both app-local and system deployment.
+    private static readonly string[] RuntimeFiles = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
     private string? _chosenExe;
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
     private volatile AtlasProgress? _mapProgress;
+    private readonly AppUpdate _update = new();
+    private bool _updating;
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
     {
@@ -67,6 +71,17 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "checkUpdate":
+                await _update.CheckAsync(Build, cancel);
+                return _update.Status();
+            case "downloadUpdate":
+                await _update.DownloadAsync(_root, cancel);
+                return _update.Status();
+            case "cancelUpdate": _update.Cancel(); return true;
+            case "updateStatus": return _update.Status();
+            case "openReleases":
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    AppUpdate.Repository + "/releases") { UseShellExecute = true })) return true;
             case "wikiSpecies": return SpeciesNames();
             case "updateWiki":
                 await UpdateWiki(cancel).ConfigureAwait(false);
@@ -80,6 +95,16 @@ internal sealed partial class Workbench
             case "stop":
             case "resume":
             case "ping": return Snapshot(false);
+            case "readiness":
+                return new
+                {
+                    Runtime = RuntimeFiles.All(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
+                        File.Exists(Path.Combine(Environment.SystemDirectory, name))),
+                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId)
+                };
+            case "downloadRuntime":
+                using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true })) return true;
             case "windows": return GameDevice.Windows();
             case "watchPreview": return true;
             case "screenshot": return SaveScreenshot();
@@ -93,6 +118,7 @@ internal sealed partial class Workbench
             case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
+            case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
@@ -172,17 +198,23 @@ internal sealed partial class Workbench
             string Ver() => ReadString(body, "version");
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
+            if (_updating) throw new DataError("update.busy");
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
             switch (command)
             {
+                case "applyUpdate":
+                    if (_engine.Active) throw new DataError("settings.running");
+                    _update.Install((zip, release) => UpdateInstaller.Launch(zip, release, _root, Program.Text("update.failed"), cancel));
+                    _updating = true;
+                    return true;
                 case "init":
                     return new
                     {
-                        Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(_settings.EnableSpatialFlight),
+                        Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, DataRoot = _root,
+                        Version = VersionText, DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":
@@ -195,10 +227,10 @@ internal sealed partial class Workbench
                     return SaveSettings(next);
                 case "selectMap":
                     _library.SelectMap(Id());
-                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(_settings.EnableSpatialFlight) };
+                    return new { _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes() };
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
-                case "routes": return _library.Routes(_settings.EnableSpatialFlight);
+                case "routes": return _library.Routes();
                 case "route": return _library.Get(Id(), editing: true);
                 case "saveRoute":
                     var route = Body<Route>(body.GetProperty("route"));

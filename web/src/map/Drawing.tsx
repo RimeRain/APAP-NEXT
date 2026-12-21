@@ -11,7 +11,6 @@ import { useBatchTracks } from '../batchTracks'
 import { useSnapshot } from '../bridge'
 import { pointLabel, t } from '../text'
 import type { Highlight } from '../workspace'
-import { fixedRadius } from '../routes'
 import { plannedColor } from '../routeSketch'
 import { validWaypoint, type Editor } from './useEditor'
 
@@ -291,7 +290,7 @@ export function Drawing({ map, layers, atlas, route, plan, ed, focus }: Props) {
       if (index == null || !points[index]) return
       draw(index, true)
       if (pins[index]) ring = L.circle(latLng(points[index]), {
-        radius: fixedRadius(route, index) ?? points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
+        radius: points[index].radius, color: colors.path, weight: 1.5, dashArray: '4 4', interactive: false, fillOpacity: .1,
       }).addTo(markers)
     }
     highlightPoint.current(selected)

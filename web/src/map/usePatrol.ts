@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { routesFor } from '../routes'
 import { desktop, request, useActive, useRunId } from '../bridge'
-import type { Discovery, HistoryRow, Home, Job, PageResult, Summary } from '../model'
+import type { Discovery, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
 import { message } from '../text'
 
 // 数据库按时间倒序返回。当日记录多于一页时继续读取，跨页期间新增项不能重复出现。
-async function readPages<T extends HistoryRow | Discovery>(read: (page: number) => Promise<PageResult<T>>, day: number, alive: () => boolean) {
+async function readPages<T extends Discovery>(read: (page: number) => Promise<PageResult<T>>, day: number, alive: () => boolean) {
   const items = new Map<number, T>()
   for (let page = 1; alive(); page++) {
     const chunk = await read(page)
@@ -20,15 +20,6 @@ async function readPages<T extends HistoryRow | Discovery>(read: (page: number) 
 }
 
 export type Result = 'pending' | 'success' | 'failure'
-function resultFor(rows: HistoryRow[]) {
-  const result = new Map<string, Result>()
-  for (const row of rows) {
-    // 以最近一次有结果的执行为准。旧记录缺少 ID，不能用同名路线猜测。
-    if (!row.routeId || row.plugin !== 'patrol' || result.has(row.routeId) || row.status === 'task.running') continue
-    result.set(row.routeId, row.status === 'task.done' && row.goalIndex >= row.goalCount ? 'success' : 'failure')
-  }
-  return result
-}
 export function useToday(visible: boolean, markRevision: number, allDates: boolean) {
   const active = useActive()
   const runId = useRunId()
@@ -46,13 +37,13 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     async function update() {
       const day = new Date().setHours(0, 0, 0, 0)
       try {
-        const [history, marks] = await Promise.all([
-          readPages(page => request('history', { page, size: 100 }), day, alive),
+        const [results, marks] = await Promise.all([
+          request('patrolResults'),
           readPages(page => request('discoveries', { page, size: 100 }), allDates ? 0 : day, alive),
         ])
         if (!live) return
         setRecords({
-          results: resultFor(history),
+          results: new Map<string, Result>(Object.entries(results).map(([id, ok]) => [id, ok ? 'success' : 'failure'])),
           marks: allDates ? marks.filter(mark => Date.parse(mark.time) >= day) : marks,
           archive: allDates ? marks : undefined,
         })
@@ -66,7 +57,9 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
       }
       // 结束状态有时会先于最后一笔数据库写入，短间隔补读一次。
       const midnight = new Date().setHours(24, 0, 0, 0)
-      timer = setTimeout(update, Math.min(midnight - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
+      const now = new Date()
+      const reset = now.setHours(now.getHours() < 4 ? 4 : 28, 0, 0, 0)
+      timer = setTimeout(update, Math.min(Math.min(midnight, reset) - Date.now() + 50, active ? 4000 : first && runId ? 750 : 60000))
       first = false
     }
     void update()
@@ -102,7 +95,7 @@ export function usePatrol(home?: Home) {
   }, [home, loaded])
   const [previewId, preview] = useState('')
   const [rounds, setRounds] = useState(1)
-  const [wantResume, setResume] = useState(false)
+  const [resume, setResume] = useState(false)
   const [query, search] = useState('')
   const saveFailed = useRef(false)
   useEffect(() => {
@@ -120,9 +113,8 @@ export function usePatrol(home?: Home) {
   const byId = useMemo(() => new Map(routes.map(item => [item.id, item])), [routes])
   const checked = useMemo(() => prefs.checked.map(id => byId.get(id))
     .filter((r): r is Summary => !!r && !r.previewOnly), [prefs.checked, byId])
-  const resume = wantResume && checked.some(row => !row.spatialVersion)
   function jobs(selection = checked): Job[] {
-    return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume: wantResume && !route.spatialVersion, category: 'daily' }))
+    return selection.map(route => ({ routeId: route.id, plugin: 'patrol', rounds, resume, category: 'daily' }))
   }
   function clear() {
     set(p => ({ ...p, ...clearSelection(routes, p.checked, p.hidden, previewId) }))

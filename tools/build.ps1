@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw '需要 Windows x64 PowerShell' }
 $root = Split-Path $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)).Project.PropertyGroup.Version
+$version = ([xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
 $sdk = Join-Path $env:LOCALAPPDATA 'APAP-NEXT-SDK'
 $oldPath = $env:PATH
 $oldRoot = $env:DOTNET_ROOT

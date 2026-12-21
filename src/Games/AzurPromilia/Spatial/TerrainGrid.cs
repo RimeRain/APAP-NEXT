@@ -29,6 +29,22 @@ public sealed class TerrainGrid
     private short Sample(int col, int row) =>
         BinaryPrimitives.ReadInt16LittleEndian(_decimeters.AsSpan(2 * (row * _cols + col)));
 
+    // Sample the actual departure corridor, including its endpoints, at most 5 m apart.
+    internal double? Peak(WorldPoint a, WorldPoint b)
+    {
+        double distance = a.DistanceTo(b);
+        if (!double.IsFinite(distance) || distance > 4096) return null;
+        int steps = Math.Max(1, (int)Math.Ceiling(distance / 5));
+        double peak = double.NegativeInfinity;
+        for (int i = 0; i <= steps; i++)
+        {
+            double t = (double)i / steps;
+            if (Elevation(new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t)) is not double z) return null;
+            peak = Math.Max(peak, z);
+        }
+        return peak;
+    }
+
     public double? Elevation(WorldPoint position)
     {
         var (x, y) = position;

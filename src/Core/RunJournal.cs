@@ -13,8 +13,6 @@ public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, 
     WorldPoint? FirstPoint, WorldPoint? LastPoint, string? Image = null, WorldPoint? Origin = null, bool Unlocated = false);
 public readonly record struct TrackPoint(double X, double Y, bool Pulse = false);
 public sealed record TrackPage(IReadOnlyList<TrackPoint> Points, long? Before);
-public sealed record Checkpoint(int Next, int Skipped, WorldPoint? LastPosition);
-
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
 public sealed partial class RunJournal : IAsyncDisposable
 {
@@ -47,9 +45,6 @@ public sealed partial class RunJournal : IAsyncDisposable
                 id INTEGER PRIMARY KEY, started INTEGER NOT NULL, plugin TEXT NOT NULL,
                 label TEXT NOT NULL, status TEXT NOT NULL, goal INTEGER NOT NULL DEFAULT 0,
                 total INTEGER NOT NULL, duration INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE IF NOT EXISTS progress (
-                stamp TEXT PRIMARY KEY, goal INTEGER NOT NULL, skipped INTEGER NOT NULL,
-                x REAL, y REAL, updated INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS samples (
                 id INTEGER PRIMARY KEY, run INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS runs_plugin_id ON runs(plugin,id);
@@ -189,28 +184,21 @@ public sealed partial class RunJournal : IAsyncDisposable
     public void Sample(long run, TrackPoint point, long sequence) => Enqueue(db =>
         Execute(db, "INSERT INTO samples(run,x,y,pulse,seq) VALUES($0,$1,$2,$3,$4)", run, point.X, point.Y, point.Pulse ? 1 : 0, sequence));
 
-    public void SaveProgress(long run, string stamp, Checkpoint value) => Enqueue(db =>
+    // The route badges and resume switch share the latest finished attempt in the same local scan day.
+    public Dictionary<string, bool> RouteResults(string plugin)
     {
-        using var tx = db.BeginTransaction();
-        using var cmd = Query(db, """
-            INSERT INTO progress VALUES($0,$1,$2,$3,$4,unixepoch())
-            ON CONFLICT(stamp) DO UPDATE SET goal=excluded.goal,skipped=excluded.skipped,
-                x=excluded.x,y=excluded.y,updated=excluded.updated;
-            UPDATE runs SET goal=$1 WHERE id=$5;
-            """, stamp, value.Next, value.Skipped, value.LastPosition?.X, value.LastPosition?.Y, run);
-        cmd.Transaction = tx;
-        cmd.ExecuteNonQuery();
-        tx.Commit();
-    });
-
-    public Checkpoint? ReadProgress(string stamp)
-    {
+        var start = DateTime.Now.AddHours(-4).Date.AddHours(4);
         using var db = Open();
-        using var command = Query(db, "SELECT goal,skipped,x,y FROM progress WHERE stamp=$0", stamp);
-        using var row = command.ExecuteReader();
-        if (!row.Read()) return null;
-        return new(row.GetInt32(0), row.GetInt32(1),
-            row.IsDBNull(2) ? null : new WorldPoint(row.GetDouble(2), row.GetDouble(3)));
+        using var cmd = Query(db, """
+            SELECT route_id, status, goal, total FROM runs
+            WHERE plugin=$1 AND route_id<>'' AND status<>'task.running' AND started >= $0
+            ORDER BY started DESC, id DESC
+            """, new DateTimeOffset(start).ToUnixTimeMilliseconds(), plugin);
+        using var rows = cmd.ExecuteReader();
+        var results = new Dictionary<string, bool>();
+        while (rows.Read())
+            results.TryAdd(rows.GetString(0), rows.GetString(1) == "task.done" && rows.GetInt32(2) >= rows.GetInt32(3));
+        return results;
     }
 
     public (int Count, long LastMs) Completions(string subject, DateOnly day)

@@ -22,6 +22,15 @@ public sealed class VerticalMotion
     // Space/Ctrl can still suppress a party change on the first frame after release.
     public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
 
+    // Only the portion above the entire sampled ridge may overlap forward travel.
+    internal static double? MovingLimit(double start, double goal, double? peak, double tolerance)
+    {
+        if (peak is not double z || !double.IsFinite(z)) return null;
+        double floor = z + 6;
+        if (Math.Abs(goal - start) <= tolerance || Math.Max(start, goal) - floor <= tolerance) return null;
+        return goal > start ? goal : Math.Max(goal, floor);
+    }
+
     // Zero: no stationary hold here. Null: no safe plan; never truncate a long leg.
     internal static double? Plan(FlightSpeed speed, long now, double delta, double tolerance,
         int attempts, bool climbOnly)

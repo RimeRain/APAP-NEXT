@@ -16,7 +16,7 @@ export type Row = {
   deathRetryCount?: number
   id: string; kind: Kind; enabled: boolean; repeats: number; gap: number; skip: boolean
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
-  recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean
+  recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean; millUntilEmpty?: boolean
   loopSource?: LoopSource
 }
 export type Plan = { id: string; name: string; rows: Row[] }
@@ -144,6 +144,8 @@ export function valid(data: Library): boolean {
           new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())) &&
         range(r.delay ?? 300,180,5000) && range(r.cooldown ?? 5,0,180) && range(r.dwell ?? 0,0,600))) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
+      (r.millUntilEmpty === undefined || (r.kind === 'mill' && typeof r.millUntilEmpty === 'boolean' &&
+        (!r.millUntilEmpty || (r.rounds === 1 && !r.bindings?.rounds && !(r.binding && r.target === 'rounds'))))) &&
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
       (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
@@ -182,10 +184,6 @@ export function runnable(r: Row): boolean {
 export function patrolSelection(r: Row, routes: Summary[], checked: Summary[]) {
   return r.route ? routes.filter(s => s.id === r.route) : checked.filter(s => !r.map || s.mapId === r.map)
 }
-export function patrolResumeHint(lines: Summary[]) {
-  if (!lines.some(s => s.spatialVersion)) return undefined
-  return lines.every(s => s.spatialVersion) ? 'patrol.xyzRestart' : 'patrol.mixedResume'
-}
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
   const byId = new Map(routes.map(s => [s.id, s]))
@@ -194,14 +192,6 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
   const workflow: Schedule = { plan: plan.id, name: plan.name, clock, shutdown: 0, groups: [] }
   function step(r: Row, path: Branch[]): Step {
     const inherited = r.kind === 'patrol' && !r.route ? patrol.filter(j => !r.map || byId.get(j.routeId)?.mapId === r.map) : []
-    if (r.kind === 'patrol' && (r.route ? byId.get(r.route)?.spatialVersion :
-      inherited.length && inherited.every(job => byId.get(job.routeId)?.spatialVersion))) {
-      // Old plans may bind resume in either format. Remove it before validating its source.
-      const bindings = { ...r.bindings }
-      delete bindings.resume
-      r = { ...r, bindings: Object.keys(bindings).length ? bindings : undefined,
-        ...(r.target === 'resume' && { binding: undefined, target: undefined }) }
-    }
     if ([r.binding,r.when,...r.rules ?? [],...Object.values(r.bindings ?? {})].some(rule => rule && !available.has(rule.source))) throw new Error('wf.invalidVariable')
     if (r.kind !== 'wait') available.add(r.id)
     const first = jobs.length
@@ -209,8 +199,13 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
     switch (r.kind) {
       case 'farm': {
         if (r.hard && (r.soft ?? 0) >= r.hard) throw new Error('farm.zoneError')
+        const compatible = (id: string) => {
+          const line = byId.get(id)
+          return !line || (!line.flight && !line.spatialVersion && line.purpose !== 'farm_shiny')
+        }
         const selected = r.farmRoutes?.length ? r.farmRoutes : r.route ? [r.route] : patrol
-          .filter(job => !routes.some(s => s.id === job.routeId && s.spatialVersion)).map(job => job.routeId)
+          .filter(job => compatible(job.routeId)).map(job => job.routeId)
+        if (!selected.every(compatible)) throw new Error('wf.missingRoutes')
         if (!selected.length) throw new Error('wf.noRoute')
         jobs.push(...selected.map(routeId => ({ ...base, plugin: 'farm' as const, routeId, fightSeconds: r.seconds,
           deathRetryCount:r.deathRetryCount,
@@ -231,12 +226,12 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'patrol': {
         const list: Job[] = r.route ? [{ ...base, plugin: 'patrol', routeId: r.route, resume: r.resume }] : inherited
         if (!list.length) throw new Error('wf.noRoute')
-        jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds, resume: j.resume && !byId.get(j.routeId)?.spatialVersion })))
+        jobs.push(...list.map(j => ({ ...j, rounds: r.rounds || j.rounds })))
         break
       }
       case 'mail': case 'daily': jobs.push({ ...base, category: r.kind }); break
       case 'mill': jobs.push({ ...base, plugin: 'mill', recipe: r.recipes[0], recipes: r.recipes,
-        quantity: r.quantity, preferHighQuality: r.high }); break
+        quantity: r.quantity, preferHighQuality: r.high, ...(r.millUntilEmpty && { millUntilEmpty: true, rounds: 1 }) }); break
       case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
       case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', routeId: r.route, category: r.map ?? '', resume: r.resume }); break
@@ -282,6 +277,7 @@ export function fromJob(job: Job): Row {
     deathRetryCount:job.deathRetryCount,
     smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
+    ...(job.millUntilEmpty && { millUntilEmpty: true }),
     high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan, ...(job.autoVisit && { autoVisit: true }) }
 }
 
@@ -308,7 +304,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

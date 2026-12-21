@@ -161,13 +161,19 @@ public sealed class FlightSpeed
     public double Duration(double seconds, AltitudeMode mode, long at, double extraMeters = 0) =>
         Math.Clamp(DurationCore(seconds, mode, at, extraMeters), -30, 30);
 
+    internal static double NominalDistance(double seconds, AltitudeMode mode)
+    {
+        var (rate, dead) = Parameters(mode, seconds >= 0);
+        return Math.CopySign(Math.Max(0, Math.Abs(seconds) - dead) * rate, seconds);
+    }
+
     private double DurationCore(double seconds, AltitudeMode mode, long at, double extraMeters)
     {
         lock (_gate)
         {
             if (seconds == 0 && extraMeters == 0) return 0;
             var (rate, dead) = Parameters(mode, seconds >= 0);
-            double remaining = Math.Max(0, Math.Abs(seconds) - dead) * rate + extraMeters;
+            double remaining = Math.Abs(NominalDistance(seconds, mode)) + extraMeters;
             // Preserve fine taps inside the measured startup region.
             if (remaining <= 0) return seconds;
             double elapsed = dead;
@@ -186,6 +192,15 @@ public sealed class FlightSpeed
             }
             return Math.CopySign(elapsed, seconds == 0 ? 1 : seconds);
         }
+    }
+
+    // Split a fixed moving budget without re-pricing elapsed time after a HUD speed update.
+    internal static double MovingBudget(double delta, long scheduledMs, long heldMs)
+    {
+        if (scheduledMs <= 0 || heldMs <= 0) return 0;
+        if (heldMs >= scheduledMs) return delta;
+        double dead = Parameters(AltitudeMode.Smooth, delta > 0).Dead * 1000;
+        return heldMs <= dead ? 0 : delta * (heldMs - dead) / (scheduledMs - dead);
     }
 
     // Stationary holds at panel 929 and 1026 measured about panel / 100 m/s.

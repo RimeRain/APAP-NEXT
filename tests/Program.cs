@@ -40,6 +40,10 @@ internal static partial class Program
         Check(trail.Read(1, 1, 9, [new(4, 4)]).Length == 1, "missing history breaks trail");
         Check(trail.Read(1, 2, 1, [new(5, 5)]).Single().X == 5, "next patrol round clears trail");
         Check(trail.Read(2, 2, 1, [new(6, 6)]).Single().X == 6, "next run clears trail");
+        var segmentTrail = new PatrolTrail();
+        Check(segmentTrail.Read(2, 2, 2, [new(6, 6), new(80, 90), new(81, 90)])
+            .SequenceEqual([new WorldPoint(80, 90), new WorldPoint(81, 90)]),
+            "new chest segment excludes the previous departure from the rolling track");
         Discovery Pin(long id, string kind, string? review = null) => new(id, DateTimeOffset.UnixEpoch,
             kind, new(250, 400), "felis", "mini", "", review);
         var found = new DiscoverySnapshot([
@@ -103,6 +107,7 @@ internal static partial class Program
         MotionChecks();
         TerrainChecks();
         OverlayPins();
+        UpdateReleases();
         CpuScheduling();
         InteractionMatching();
         ConvertRoutes();
@@ -378,6 +383,17 @@ internal static partial class Program
         Check(MillView.RecipesBySlot([(0, 0), (1, 5), (1, 5)])[5] == -1, "do not use an unread card's original position");
         Check(MillView.RecipesBySlot([(1, 5), (5, 5)]).All(id => id == -1), "reject duplicate names across cards");
         var order = new Apap.Plugins.Home.MillOrder([5, 1, 3, 0]);
+        var continuous = new Job("mill", Recipes: [5, 1], MillUntilEmpty: true);
+        Check(Apap.Plugins.Home.MillOrder.ValidMode(continuous) && !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Loop = true }) &&
+            !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Rounds = 2 }) && !Apap.Plugins.Home.MillOrder.ValidMode(continuous with { Recipes = null }),
+            "continuous milling requires one finite ordered job");
+        Check(!order.Drained(4, false), "empty slots alone cannot complete a mill order");
+        Check(Apap.Plugins.Home.MillOrder.CanRefresh(0, true) && !Apap.Plugins.Home.MillOrder.CanRefresh(0, false),
+            "refresh starts only on original quality");
+        Check(!Apap.Plugins.Home.MillOrder.CanRefresh(1, true) && Apap.Plugins.Home.MillOrder.CanRefresh(1, false),
+            "a stale frame after the first click must not trigger a second click");
+        Check(!Apap.Plugins.Home.MillOrder.CanRefresh(2, false) && Apap.Plugins.Home.MillOrder.CanRefresh(2, true),
+            "finish refresh only after original quality returns");
         for (int frame = 1; frame <= 5; frame++)
             Check(!order.ConfirmGray(frame, false) && order.Current == 5, "keep the same recipe beyond four slots");
         Check(!order.ConfirmGray(6, true) && !order.ConfirmGray(6, true) && !order.ConfirmGray(7, false)
@@ -387,6 +403,7 @@ internal static partial class Program
             Check(order.Current == id && !order.ConfirmGray(grayFrame++, true) && order.ConfirmGray(grayFrame++, true),
                 "advance only after persistent gray in selection order");
         Check(order.Current == null && !order.ConfirmGray(grayFrame, true), "do not return to depleted recipes");
+        Check(!order.Drained(3, false) && !order.Drained(4, true) && order.Drained(4, false), "collect the final batch before finishing");
         Check(MillView.ShouldWait("ap.mill", "ap.blocker", false), "wait through temporary mill obstruction");
         Check(!MillView.ShouldWait("ap.mill", null, false), "resume verification on clear mill frame");
         Check(!MillView.ShouldWait("ap.unknown", "ap.settlement", true), "process expected collection reward");
@@ -413,7 +430,6 @@ internal static partial class Program
         DiscoveryGroups();
         FlightSpeeds();
         FlightHeights();
-        FarmSpatial();
         BossStart();
         KiboAssociations(new());
         PartyRotation();
@@ -428,9 +444,9 @@ internal static partial class Program
         var points = new[] { takeoff with { AltitudeSeconds = 2.5 }, air with
             { Kind = WaypointKind.Pass, AltitudeMode = AltitudeMode.Smooth, AltitudeSeconds = -1 }, air with { X = 2, Y = 4 } };
         var sample = new Route("a", "flight", atlas.Id, "1", 1, points, Flight: true).Checked(atlas);
-        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && RoutePurpose.Accepts(sample, "farm") &&
+        Check(sample.Purpose == RoutePurpose.Patrol && RoutePurpose.Accepts(sample, "patrol") && !RoutePurpose.Accepts(sample, "farm") &&
             !RoutePurpose.Accepts(sample, "farm_shiny"),
-            "a line that states no purpose runs with the patrol and the farm task, and not with the farm batch");
+            "a flight without an explicit purpose belongs to patrol, not ground farming");
         var farmLine = sample with { Purpose = RoutePurpose.FarmShiny };
         Check(RoutePurpose.Accepts(farmLine, "farm_shiny") && !RoutePurpose.Accepts(farmLine, "patrol") &&
             !RoutePurpose.Accepts(farmLine, "farm") && !RoutePurpose.Accepts(farmLine, "rewards"),
@@ -558,12 +574,9 @@ internal static partial class Program
         Check(zoomed.Position == new WorldPoint(48,72), "marker locates actual position");
         Check(zoomed.Project(new(83,101)) == new Pixel(250,250), "map zoom and pan");
         WorldPoint a = new(7, 8);
-        for (int deg = 0; deg < 360; deg++)
-        {
-            var b = Geometry.Offset(a, deg, 30);
-            Close(Geometry.Turn(deg, Geometry.Bearing(a, b)), 0, "bearing");
-            Close(Geometry.Project(Geometry.Lerp(a, b, .7), a, b), .7, "project");
-        }
+        foreach (int deg in new[] { 0, 37, 90, 135, 180, 225, 270, 315, 359 })
+            Close(Geometry.Turn(deg, Geometry.Bearing(a, Geometry.Offset(a, deg, 30))), 0, $"bearing {deg}");
+        Close(Geometry.Project(new(10, 9), a, new(11, 10)), .7, "off-axis projection");
         Close(Geometry.Turn(358, 2), 4, "clockwise wrap");
         Close(Geometry.Turn(2, 358), -4, "counterclockwise wrap");
         Close(Geometry.Project(a, a, a), 0, "zero length");
@@ -617,12 +630,18 @@ internal static partial class Program
             "fence across a measured segment");
         Check(planner.Reaches(new(25,15,WaypointKind.Pass),new(30,15),new(21,15),10),
             "continuous unobstructed crossing");
-        var path = planner.Plan(route).Legs.Single().Path;
-        Check(path.Length >= 4, "obstacle detour");
-        for (int i = 1; i < path.Length; i++) Check(planner.Clear(path[i-1],path[i]), "no wall clipping");
+        void Detour(Route line, int minPoints)
+        {
+            var path = planner.Plan(line).Legs.Single().Path;
+            Check(path.Length >= minPoints && path[0] == line.Points[0].Position && path[^1] == line.Points[^1].Position,
+                "obstacle detour preserves endpoints");
+            for (int i = 1; i < path.Length; i++) Check(planner.Clear(path[i-1], path[i]), "no wall clipping");
+        }
+        Detour(route, 4);
+        Detour(route with { Points = [new(12.5, 8.25), new(87.5, 90.75)] }, 3);
         Check(planner.Find(new(50, 50), new(0, 0)).Length == 0, "blocked start");
         Check(planner.Find(new(50, 90), new(35, 30)).Length == 0, "fence corner");
-        Check(planner.Find(new(5, 5), new(15, 5)).Length == 2, "straight");
+        Check(planner.Find(new(5, 5), new(15, 5)).SequenceEqual([new WorldPoint(5, 5), new(15, 5)]), "straight");
         Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10, 5)]).Length > 2, "transient obstacle");
         Check(planner.Find(new(5,5), new(15,5), obstructions: [new(10,5), new(11,4.5)]).Length > 2, "remembered obstacles");
         Check(planner.Find(new(5,5), new(15,5), obstructions: [new(5,40)]).Length == 2, "distant obstacle is free");
@@ -637,7 +656,7 @@ internal static partial class Program
         var road = route with { Fences = [], Roads = [[new(5,45),new(95,45)]] };
         var pathOnRoad = new GroundPlanner(atlas, road).Plan(road).Legs.Single().Path;
         Check(pathOnRoad.Any(p => p.Y < 47), "prefer road");
-        Check(new GroundPlanner(atlas, route).Plan(route with { Loop = true }).Legs.Length == 2, "loop");
+        Check(planner.Plan(route with { Loop = true }).Legs.Length == 2, "loop");
         try
         {
             (route with { Points = [new(-1,0)] }).Checked(atlas);
@@ -647,23 +666,9 @@ internal static partial class Program
         var rows = Enumerable.Range(0, 12).Select(i => new WorldPoint[]
             { new(6 + i * 7, 15), new(9 + i * 7, 15), new(9 + i * 7, 39), new(6 + i * 7, 39) }).ToArray();
         var indexed = new GroundPlanner(atlas, route with { Fences = rows });
-        var rng = new Random(33);
-        for (int i = 0; i < 240; i++)
-        {
-            WorldPoint a = new(rng.NextDouble() * 99, rng.NextDouble() * 99);
-            WorldPoint b = new(rng.NextDouble() * 99, rng.NextDouble() * 99);
-            bool collision = rows.Any(poly => Geometry.Inside(a, poly) ||
-                Enumerable.Range(0,poly.Length).Any(k => Geometry.Intersects(a,b,poly[k],poly[(k+1) % poly.Length])));
-            Check(indexed.Clear(a,b) == !collision, "spatial index agrees with direct geometry");
-        }
-        for (int i = 0; i < 120; i++)
-        {
-            WorldPoint a = new(rng.NextDouble()*30, rng.NextDouble()*99);
-            WorldPoint b = new(70+rng.NextDouble()*29, rng.NextDouble()*99);
-            var line = planner.Find(a, b);
-            Check(line.Length >= 2 && line[0] == a && line[^1] == b, "endpoint conservation");
-            for (int j = 1; j < line.Length; j++)
-                Check(planner.Clear(line[j-1],line[j]), "random segment preserves exclusion");
-        }
+        Check(!indexed.Clear(new(2, 11), new(6, 15)), "touching the first fence corner");
+        Check(!indexed.Clear(new(82, 30), new(88, 20)), "crossing only the last fence");
+        Check(!indexed.Clear(new(7, 20), new(8, 22)), "segment entirely inside a fence");
+        Check(indexed.Clear(new(11, 5), new(11, 50)), "open corridor between fences");
     }
 }

@@ -178,10 +178,10 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             {
                 _noCameraSince = 0;
                 double yaw = Geometry.Turn(camera, SweepHeading);
-                if (Math.Abs(yaw) > _options.AimToleranceDeg && _window.Frames == 0)
+                if (Math.Abs(yaw) > _options.SweepAimToleranceDeg && _window.Frames == 0)
                 {
                     int turnLimit = _angle == 0 && !_recheckHeading.HasValue
-                        ? Math.Max(_options.MaxSweepTurnsPerAngle, 6)
+                        ? Math.Max(_options.MaxSweepTurnsPerAngle, 3)
                         : _options.MaxSweepTurnsPerAngle;
                     if (_angleTurns < turnLimit)
                     {
@@ -191,7 +191,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     }
                     run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0}");
                 }
-                else if (_window.Drifted(camera, _options.AimToleranceDeg))
+                else if (_window.Drifted(camera, _options.SweepAimToleranceDeg))
                 {
                     _window.Reset();
                     _ready = now + _options.SweepWindowSettleMs;
@@ -495,7 +495,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _dashDone = finished;
             _dashAwaitingSettleLog = scene.Flying && stopReason == "segment_time";
             _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
-            _confirmedAtMs = 0;
+            _confirmedAtMs = _visualCenteredAtMs = 0;
             _window.Reset();
             run.Release();
             run.Log.Add("dailyChests.dash",

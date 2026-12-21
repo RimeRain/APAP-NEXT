@@ -33,8 +33,9 @@ public sealed record ChestHandoffOptions
     public int CombatTurnSettleMs { get; init; } = 90;
     public double SweepStepDeg { get; init; } = 45;
     public bool SweepFullCircle { get; init; } = false;
-    public int MaxSweepTurnsPerAngle { get; init; } = 5;
+    public int MaxSweepTurnsPerAngle { get; init; } = 2;
     public double AimToleranceDeg { get; init; } = 5;
+    public double SweepAimToleranceDeg { get; init; } = 12.0;
     public double DashAimToleranceDeg { get; init; } = 3.0;
     public int ConfirmedBearingTtlMs { get; init; } = 2500;
     public double PreDashDropMeters { get; init; } = 0.0;
@@ -88,7 +89,7 @@ public sealed record ChestHandoffOptions
     public int TouchdownLimitMs { get; init; } = 1800;
     public int DismountSettleMs { get; init; } = 450;
     public int AirInteractFallbackMs { get; init; } = 2000;
-    public int AirInteractPromptGoneFallbackMs { get; init; } = 4500;
+    public int AirInteractPromptGoneFallbackMs { get; init; } = 7500;
     public int RewardMinYuni { get; init; } = 200;
     public string DismountKey { get; init; } = "T";
     public string SkillEKey { get; init; } = "E";
@@ -128,6 +129,8 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(SafeDismountMaxProbeMeters) || SafeDismountMaxProbeMeters is < 2.0 or > 20.0 ||
             !double.IsFinite(SafeDismountMarginMeters) || SafeDismountMarginMeters is < 0.0 or > 3.0 ||
             !double.IsFinite(DashAimToleranceDeg) || DashAimToleranceDeg <= 0 || DashAimToleranceDeg > AimToleranceDeg ||
+            !double.IsFinite(SweepAimToleranceDeg) || SweepAimToleranceDeg < AimToleranceDeg ||
+            SweepAimToleranceDeg * 2 >= SweepStepDeg || SweepStepDeg + 2 * SweepAimToleranceDeg > HorizontalFovDeg ||
             ConfirmedBearingTtlMs is < 500 or > 10000 ||
             !double.IsFinite(PreDashDropMeters) || PreDashDropMeters is < 0 or > 4.0 ||
             !double.IsFinite(PreDashMinViewpointAltMeters) || PreDashMinViewpointAltMeters is < 0.2 or > 8.0 ||
@@ -531,6 +534,11 @@ public static class ChestFlightMath
 
     public static bool ShouldAbortDismount(int dismountTries, long elapsedSinceDismountMs, int retryMs, int maxTries = 3) =>
         dismountTries >= maxTries && elapsedSinceDismountMs >= retryMs;
+
+    public static bool CanDashOnFreshVisualCenter(
+        long visualCenteredAtMs, long nowMs, int ttlMs, bool hasCamera, long lostElapsedMs, int cameraMissingFallbackMs) =>
+        !hasCamera && visualCenteredAtMs > 0 && nowMs >= visualCenteredAtMs && nowMs - visualCenteredAtMs <= ttlMs &&
+        lostElapsedMs >= cameraMissingFallbackMs;
 
     public static bool MatchesSearchBearing(WorldPoint position, WorldPoint chest, double heading,
         ChestDetectionBox box, ChestHandoffOptions options)

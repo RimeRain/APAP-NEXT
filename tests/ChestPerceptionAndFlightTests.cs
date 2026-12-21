@@ -317,16 +317,16 @@ internal static partial class Program
         try { new ChestHandoffOptions { DashMinSegments = 3, DashMaxSegments = 2 }.Validate(); } catch (DataError) { badDashSegmentsRejected = true; }
         Check(badDashSegmentsRejected, "invalid dash segment range rejected");
 
-        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractPromptGoneFallbackMs == 4500 && cfg.RewardMinYuni == 200,
-            "air interact fallback uses 2.0s when prompt stays and 4.5s when prompt disappears");
+        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractPromptGoneFallbackMs == 7500 && cfg.RewardMinYuni == 200,
+            "air interact fallback uses 2.0s when prompt stays and 7.5s when prompt disappears");
         Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 1999, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback waits 2.0s when prompt remains visible");
         Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2000, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback triggers at 2.0s when prompt remains visible");
-        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 4499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
-            "air interact fallback extends to 4.5s when prompt already vanished");
-        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 4500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
-            "air interact fallback triggers at 4.5s if no reward arrives after prompt vanished");
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
+            "air interact fallback extends to 7.5s when prompt already vanished");
+        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
+            "air interact fallback triggers at 7.5s if no reward arrives after prompt vanished");
         var vScan = ChestFlightMath.PlanWalkVisual(null, 0, 0, 0, cfg);
         Check(vScan is { Action: "turn", YawDeg: 45 }, "walk visual scan sweeps 45 deg when chest not in frame");
         Check(ChestFlightMath.PlanWalkVisual(null, cfg.WalkVisualMaxTurns, 0, 0, cfg).Action == "done",
@@ -661,12 +661,45 @@ internal static partial class Program
         revLedger.MarkSaved(revCycle, 2);
         Check(revLedger.PendingWrites().Length == 0, "current revision mark clears dirty flag");
 
-        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, and tight dash aim.
+        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, coarse sweep tolerance, and tight dash aim.
         Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
             calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
             calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
-            calOpts.DashAimToleranceDeg == 3.0 && calOpts.MaxSweepTurnsPerAngle == 5,
+            calOpts.DashAimToleranceDeg == 3.0 && calOpts.SweepAimToleranceDeg == 12.0 && calOpts.MaxSweepTurnsPerAngle == 2,
             "option A defaults configured cleanly");
+        bool badSweepTolRejected = false;
+        try { new ChestHandoffOptions { SweepAimToleranceDeg = 25.0 }.Validate(); } catch (DataError) { badSweepTolRejected = true; }
+        Check(badSweepTolRejected, "invalid SweepAimToleranceDeg exceeding FOV coverage rejected");
+        Check(!ChestFlightMath.CanDashOnFreshVisualCenter(1000, 1400, 2500, hasCamera: false, lostElapsedMs: 400, cameraMissingFallbackMs: 500),
+            "fresh visual center waits for camera fallback grace before authorizing blind dash");
+        Check(ChestFlightMath.CanDashOnFreshVisualCenter(1000, 1600, 2500, hasCamera: false, lostElapsedMs: 600, cameraMissingFallbackMs: 500),
+            "fresh visual center authorizes bounded dash when camera stays missing past grace");
+        Check(!ChestFlightMath.CanDashOnFreshVisualCenter(1000, 4000, 2500, hasCamera: false, lostElapsedMs: 600, cameraMissingFallbackMs: 500),
+            "expired visual center never authorizes blind dash");
+
+        // Late mimic pair (> 2.0s after F disappears) still triggers combat across AwaitReward, while late pure HP bar alone does not.
+        var lateSpec = new ChestCheckpointSpec(
+            WaypointIndex: 1, WaypointId: "wp-late", ChestId: "c-late", SourceId: 100999,
+            MapId: "sprout-valley", ChestPosition: new ChestPoint3D(0, 0, 100), ViewpointPosition: new WorldPoint(0, 0));
+        var latePolicy = new ChestCheckpointPolicy(new ChestCheckpointPolicyConfig());
+        latePolicy.Begin(lateSpec, 10000);
+        var lateCtx = new ChestCheckpointContext("sprout-valley", "seg-late", "route-late", 1, "wp-late", "c-late", new(0, 0), 0.1, 0, 0, true, true);
+        var lateF = new ChestPerceptionSnapshot(1, 10100, 3840, 2160, true, true, false, null, null, [], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx, lateF).Intent == ChestIntent.PressF, "late mimic test presses F");
+        var lateGone = new ChestPerceptionSnapshot(2, 10300, 3840, 2160, false, true, false, null, null, [], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 0.3 }, lateGone).Intent == ChestIntent.WaitNextFrame, "F disappears and enters AwaitReward");
+        var wildHpBar = new ChestDetectionBox(0.5, 0.35, 0.1, 0.02, 0.9);
+        var latePureHp = new ChestPerceptionSnapshot(3, 15500, 3840, 2160, false, true, false, null, null, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 5.5 }, latePureHp).Intent == ChestIntent.WaitNextFrame,
+            "pure new HP bar past 2s post-F window does not false-trigger combat");
+        var lateMimicBox = new ChestDetectionBox(0.5, 0.42, 0.14, 0.16, 0.92);
+        var lateMimic1 = new ChestPerceptionSnapshot(4, 16320, 3840, 2160, false, true, false, null, lateMimicBox, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 6.32 }, lateMimic1).Intent == ChestIntent.WaitNextFrame,
+            "first late high-confidence mimic frame arms pair detector");
+        var lateMimic2 = new ChestPerceptionSnapshot(5, 16780, 3840, 2160, false, true, false, null, lateMimicBox, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 6.78 }, lateMimic2).Intent == ChestIntent.DismountT,
+            "second late high-confidence mimic frame within 0.6s triggers combat and dismount");
+
         bool badPreDashRejected = false;
         try { new ChestHandoffOptions { PreDashDropMeters = 5.0 }.Validate(); } catch (DataError) { badPreDashRejected = true; }
         Check(badPreDashRejected, "invalid PreDashDropMeters rejected");

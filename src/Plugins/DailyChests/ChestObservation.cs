@@ -10,7 +10,7 @@ public sealed partial class ChestHandoffController
     private (double Heading, double Score)? _suspect;
     private double? _recheckHeading;
     private double? _lastBearing;
-    private long _lostAt, _confirmedAtMs;
+    private long _lostAt, _confirmedAtMs, _visualCenteredAtMs;
     private bool _mapDashUsed, _preDashDropped, _bodyAligned;
     private int _searchSide, _searchTurns, _aimTurns;
 
@@ -26,7 +26,7 @@ public sealed partial class ChestHandoffController
     private void ResetAim()
     {
         _lastBearing = null;
-        _confirmedAtMs = 0;
+        _confirmedAtMs = _visualCenteredAtMs = 0;
         _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
         _window.Reset();
     }
@@ -40,6 +40,8 @@ public sealed partial class ChestHandoffController
         ResetAim();
         if (!resetAimTurns) _aimTurns = prevAimTurns;
         _lastChestCenterX = box.CenterX;
+        if (Math.Abs((box.CenterX - .5) * _options.HorizontalFovDeg) <= _options.DashAimToleranceDeg)
+            _visualCenteredAtMs = nowMs;
         if (facing is double yaw && double.IsFinite(yaw))
         {
             _lastBearing = yaw + (box.CenterX - .5) * _options.HorizontalFovDeg;
@@ -131,11 +133,13 @@ public sealed partial class ChestHandoffController
             if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg && _aimTurns < 5)
             {
                 _aimTurns++;
+                _visualCenteredAtMs = run.NowMs;
                 ClearWait();
                 return Turn(run, visibleOffset);
             }
             if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
             _aimTurns = 0;
+            _visualCenteredAtMs = 0;
             return null;
         }
 
@@ -153,21 +157,37 @@ public sealed partial class ChestHandoffController
                     return Exit(run, Review("approach_turn_failed", run.NowMs));
                 }
                 ClearWait();
+                _visualCenteredAtMs = run.NowMs;
                 return Turn(run, offset);
             }
-            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning)
+            {
+                _visualCenteredAtMs = run.NowMs;
+                return aligning;
+            }
             _aimTurns = 0;
+            _visualCenteredAtMs = 0;
             return null;
         }
 
-        // 3. No visual box right now and no CameraDeg: wait briefly for camera/vision, then probe cleanly.
+        // 3. No visual box right now and no CameraDeg: wait briefly for camera/vision, then reuse a fresh visual centering turn if available.
         if (camOpt is not double camera)
         {
             _window.Reset();
-            if (run.NowMs - _lostAt < _options.CameraMissingFallbackMs)
+            long lostElapsed = run.NowMs - _lostAt;
+            if (lostElapsed < _options.CameraMissingFallbackMs)
             {
                 LogWait(run, run.NowMs, "approach_no_camera", scene, snap);
                 return Pending;
+            }
+            if (ChestFlightMath.CanDashOnFreshVisualCenter(
+                _visualCenteredAtMs, run.NowMs, _options.ConfirmedBearingTtlMs, hasCamera: false,
+                lostElapsed, _options.CameraMissingFallbackMs))
+            {
+                _visualCenteredAtMs = 0;
+                _aimTurns = 0;
+                run.Log.Add("dailyChests.dash", $"{_spec.ChestId} visual_center_dash_no_camera dist={distance:F1}m");
+                return null;
             }
             if (_dashSegmentsDone > 0) return TrySafeDismount(run, "no_camera_after_dash");
             return Exit(run, Review("approach_no_heading", run.NowMs));

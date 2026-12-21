@@ -28,6 +28,7 @@ $required = $flightRoutes + @(
     'content/games/azur-promilia/models/zh-CN/det.onnx', 'content/games/azur-promilia/models/zh-CN/rec.onnx',
     'content/games/azur-promilia/models/zh-CN/keys.txt',
     'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
+    'content/games/azur-promilia/icons/common/player-arrow.png',
     'content/games/azur-promilia/icons/zh-CN/combo_label_1080p.png',
     'content/games/azur-promilia/icons/zh-CN/main_guide_book_1920x1080_0_0.png',
     'content/games/azur-promilia/icons/zh-CN/home_kibo_manage_1920x1080_1776_943.png',

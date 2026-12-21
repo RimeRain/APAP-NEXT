@@ -5,29 +5,32 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static KiboSite Site(string id, double x, double y = 100, string kind = "special") =>
+        new(id, kind, "", id, x, y, 1, false, null, []);
+
     private static void DiscoveryGroups()
     {
         DateTimeOffset noon = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
         DiscoveryMeasurement Sample(long id, double x, int rank = 205, DiscoveryProof? proof = null) =>
             new(new(id, noon, "discovery.special", new(x, 100), "felis", "patrol:7", ""), rank, proof);
         static DiscoveryProof Track(string id, params string[] peers) => new(id, peers, 0, 900, null, null);
-        static long[] Ids(params DiscoveryMeasurement[] rows) => KiboResources.Group(rows).Rows.Select(d => d.Id).ToArray();
+        var service = new KiboResources();
+        long[] Ids(params DiscoveryMeasurement[] rows) => service.Group(rows).Rows.Select(d => d.Id).ToArray();
 
         var a = Sample(1, 100, 208);
         var b = Sample(2, 103);
         var reset = new DateTimeOffset(2026, 12, 16, 4, 0, 0, TimeSpan.FromHours(8));
         var beforeReset = reset.AddTicks(-1);
         Check(Ids(a, b with { Item = b.Item with { Time = beforeReset } }).Length == 1, "midnight keeps the same scan day");
-        var refreshed = KiboResources.Group([a with { Item = a.Item with { Time = beforeReset, Review = "caught" } },
+        var refreshed = service.Group([a with { Item = a.Item with { Time = beforeReset, Review = "caught" } },
             b with { Item = b.Item with { Time = reset } }]);
-        Check(refreshed.Rows.Count == 2 && refreshed.OverlayPins(new("felis"), true, true,
+        Check(refreshed.Rows is [{ Id: 2 }, { Id: 1 }] && refreshed.OverlayPins(new("felis"), true, true,
             DiscoverySnapshot.ScanDay(reset)).Single().Id == 2, "04:00 rescan survives previous collection");
         var farm = b with { Item = b.Item with { Plugin = "farm" } };
-        Check(Ids(a, farm).Length == 2, "farm evidence must survive a nearby patrol fix");
         var alert = farm with { Item = farm.Item with { Id = 15, Detail = "encounter|3|unknown" } };
-        var snapshot = KiboResources.Group([a, farm, alert]);
+        var snapshot = service.Group([a, farm, alert]);
         Check(snapshot.Rows.Count == 3 && !snapshot.Measurements.ContainsKey(15),
-            "a battle alert is independent evidence, never a habitat fix");
+            "patrol, farm and battle stay separate and the alert is not a habitat fix");
         var note = a.Item with { Detail = "discovery.near|12|7|review" };
         Check(DiscoveryCounts.Read(note) is { Key: "discovery.near", Mini: 12, World: 7, Reviewed: true },
             "localized evidence keeps independent counts");
@@ -36,7 +39,6 @@ internal static partial class Program
         Check(Ids(a, b, Sample(3, 106)).SequenceEqual([3L, 1]), "strongest anchor prevents chained merging");
         Check(Ids(a, b with { Item = b.Item with { Kind = "discovery.egg" } }).Length == 2, "egg and special");
         Check(Ids(a, b with { Item = b.Item with { MapId = "sprout-valley" } }).Length == 2, "map scope");
-        Check(Ids(a, b with { Item = b.Item with { Time = noon.AddDays(1) } }).SequenceEqual([2L, 1]), "day scope");
         Check(Ids(a, b with { Item = b.Item with { Source = "manual" } }).Length == 2, "manual entry");
         Check(Ids(a, b with { Item = b.Item with { Source = "patrol:8" } }).SequenceEqual([1L]), "same day across runs");
         var scanned = note with { Source = KiboResources.Origin(19, exploring: true) };
@@ -64,25 +66,54 @@ internal static partial class Program
         var second = Sample(50, 100, 206, revisit);
         var best = Sample(55, 100.39, 208, Track("next"));
         best = best with { Item = best.Item with { Source = "patrol:8" } };
-        var merged = KiboResources.Group([best, second, first]);
+        var merged = service.Group([best, second, first]);
         Check(merged.Rows.Single().Id == 55 && merged.IsFirstSighting(49) && !merged.IsFirstSighting(55),
             "001 stronger second lap must not split the original handoff or replay the alert");
+        KiboMap one = new("felis", "test", [Site("a", 100)]);
+        KiboMap two = one with { Sites = [Site("a", 100), Site("b", 106)] };
         Check(Ids(best, first).Length == 2 &&
-            KiboResources.Group([best, first], _ => "shared").Rows.Count == 1 &&
-            KiboResources.Group([best, first], m => m.Item.Source).Rows.Count == 2,
+            service.Group([best, first], _ => one).Rows.Count == 1 &&
+            service.Group([best, first], _ => two).Rows.Count == 2,
             "cross-lap extension needs a unique common habitat");
-        Check(KiboResources.Group([best, first with { Item = first.Item with { Review = "caught" } }],
-            _ => "shared").Rows.Single() is { Id: 49, Review: "caught" }, "preserve reviewed evidence");
-        Check(KiboResources.Group([best, second, first with { Proof = early with { Peers = ["after"] } }],
-            _ => "shared").Rows.Count == 2, "shared habitat never overrides simultaneous sightings");
+        Check(service.Group([best, first with { Item = first.Item with { Review = "caught" } }],
+            _ => one).Rows.Single() is { Id: 49, Review: "caught" }, "preserve reviewed evidence");
+        Check(service.Group([best, second, first with { Proof = early with { Peers = ["after"] } }],
+            _ => one).Rows.Count == 2, "shared habitat never overrides simultaneous sightings");
+
+        // A lone marker, first at the habitat, shifts outward as the player flies up to it.
+        var far = new DiscoveryProof("far", [], 100, 1900, new(100, 100), new(100.2, 100), Origin: new(64, 100));
+        var close = new DiscoveryProof("close", [], 3900, 10000, new(112.5, 100), new(109, 100), Origin: new(89, 100));
+        var initial = Sample(60, 100.2, 202, far);
+        var shifted = Sample(61, 111.8, 207, close);
+        DiscoverySnapshot Approach(DiscoveryMeasurement later, KiboMap? map = null) =>
+            service.Group([later, initial], _ => map ?? one);
+        var result = Approach(shifted);
+        Check(result.Rows is [{ Id: 60 }] && result.IsFirstSighting(60) && !result.IsFirstSighting(61) &&
+            service.Association(one, result, result.Rows[0]).Habitat?.Id == "a",
+            "a short isolated approach keeps the original habitat and suppresses a second count");
+        Check(service.Group([initial, shifted with { Quality = 201 }], _ => one).Rows is [{ Id: 60 }],
+            "a new low-rank observation and its higher-rank update count identically");
+        Check(Approach(shifted with { Item = shifted.Item with { Review = "caught" } }).Rows.Single().Review == "caught",
+            "keep review on the shifted observation");
+        var competing = one with { Sites = [Site("a", 100), Site("b", 127)] };
+        Check(Approach(shifted, two).Rows.Count == 2 && Approach(shifted, competing).Rows.Count == 2 &&
+            Ids(shifted, initial).Length == 2 && Approach(shifted with { Quality = 108 }).Rows.Count == 2,
+            "never join distant fixes without one unambiguous habitat");
+        var neighbor = Sample(62, 123.6, 206, close with { Track = "neighbor" });
+        Check(service.Group([shifted, neighbor, initial], _ => one).Rows.Select(d => d.Id).SequenceEqual([62L, 60L]),
+            "a shifted marker cannot bridge the habitat and a further target");
+        Check(Approach(shifted with { Proof = close with { Peers = ["other"] } }).Rows.Count == 2 &&
+            Approach(shifted with { Proof = close with { FirstMs = 1900 } }).Rows.Count == 2 &&
+            Approach(shifted with { Proof = close with { FirstMs = 5900 } }).Rows.Count == 2 &&
+            Approach(shifted with { Proof = close with { Origin = new(66, 100) } }).Rows.Count == 2 &&
+            Approach(shifted with { Item = shifted.Item with { Source = "patrol:8" } }).Rows.Count == 2,
+            "do not join peers, overlapping tracks, long gaps, stationary views or separate runs");
     }
 
     private static void KiboAssociations(KiboResources service)
     {
         const string mapId = "felis";
         DateTimeOffset time = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
-        static KiboSite Site(string id, double x, double y = 100, string kind = "special") =>
-            new(id, kind, "", id, x, y, 1, false, null, []);
         DiscoveryMeasurement Observed(long id, double x, int quality = 206, DiscoveryProof? proof = null) =>
             new(new(id, time, "discovery.special", new(x, 100), mapId, $"patrol:{id}", "measured"), quality, proof);
         static DiscoverySnapshot Batch(params DiscoveryMeasurement[] all) =>

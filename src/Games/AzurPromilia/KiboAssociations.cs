@@ -74,7 +74,8 @@ public sealed partial class KiboResources
 
     private sealed class HabitatIndex
     {
-        private const double Cell = 16;
+        private const double Separation = 6;
+        private const double Cell = MaxMarkerShift + Separation;
         private readonly string _map;
         private readonly Dictionary<(int X, int Y), List<KiboSite>> _grid = [];
         private readonly List<WorldPoint> _bosses = [];
@@ -143,8 +144,35 @@ public sealed partial class KiboResources
             bool intersected = reading.Quality is >= 102 and <= 108;
             if (!near && !intersected) return new("unverified");
 
-            // Look beyond the acceptance radius so a second site just outside it can
-            // still block the match. Eight metres plus the largest margin fits one cell.
+            var (best, first, next) = Nearest(p);
+            double radius = near ? 6 : 4;
+            if (best == null || first > (near ? 8 : 4)) return new("far");
+            var location = new WorldPoint(best.X, best.Y);
+            if (BossCompetes(p, location, first)) return new("boss");
+            bool extended = near && first > radius;
+            // Only a sustained direct track may widen the tolerance for a roaming creature.
+            // Rank 204 starts at eight direct dual-marker measurements.
+            if (extended && !(reading.Quality >= 204 &&
+                reading.Proof is { FirstPoint: { } a, LastPoint: { } b } &&
+                a.DistanceTo(b) <= 2 && a.DistanceTo(location) <= 8 && b.DistanceTo(location) <= 8))
+                return new("far");
+            double separation = extended ? Separation : 4.2;
+            if (next - first < separation) return new("ambiguous");
+            return new("matched", new(best.Id, best.Label, best.X, best.Y, first));
+        }
+
+        // Only corroborate an already matched anchor. This wider search never places a pin.
+        public bool SameHabitat(DiscoveryMeasurement original, WorldPoint shifted)
+        {
+            if (Match(original).Habitat is not { Distance: <= 2 } anchor) return false;
+            var (best, first, next) = Nearest(shifted);
+            return best?.Id == anchor.Id && first <= MaxMarkerShift && next - first >= Separation &&
+                !BossCompetes(shifted, new(anchor.X, anchor.Y), first);
+        }
+
+        private (KiboSite? Site, double First, double Next) Nearest(WorldPoint p)
+        {
+            // Search beyond the acceptance radius to include competing sites (14 + 6 m).
             var (x, y) = CellAt(p.X, p.Y);
             KiboSite? best = null;
             double first = double.PositiveInfinity, next = double.PositiveInfinity;
@@ -159,21 +187,7 @@ public sealed partial class KiboResources
                     else if (distance < next) next = distance;
                 }
             }
-
-            double radius = near ? 6 : 4;
-            if (best == null || first > (near ? 8 : 4)) return new("far");
-            var location = new WorldPoint(best.X, best.Y);
-            if (BossCompetes(p, location, first)) return new("boss");
-            bool extended = near && first > radius;
-            // Only a sustained direct track may widen the tolerance for a roaming creature.
-            // Rank 204 starts at eight direct dual-marker measurements.
-            if (extended && !(reading.Quality >= 204 &&
-                reading.Proof is { FirstPoint: { } a, LastPoint: { } b } &&
-                a.DistanceTo(b) <= 2 && a.DistanceTo(location) <= 8 && b.DistanceTo(location) <= 8))
-                return new("far");
-            double separation = extended ? 6 : 4.2;
-            if (next - first < separation) return new("ambiguous");
-            return new("matched", new(best.Id, best.Label, best.X, best.Y, first));
+            return (best, first, next);
         }
 
         private bool BossCompetes(WorldPoint p, WorldPoint site, double distance)

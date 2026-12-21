@@ -40,16 +40,7 @@ public sealed partial class KiboResources
         {
             long revision = journal.DiscoveryRevision;
             if (_snapshot != null && journal == _source && _revision == revision) return _snapshot;
-            var indexes = new Dictionary<string, HabitatIndex>();
-            string? Site(DiscoveryMeasurement obs)
-            {
-                string map = obs.Item.MapId;
-                if (catalog == null) return null;
-                if (!indexes.TryGetValue(map, out var index))
-                    indexes[map] = index = _indexes.GetValue(catalog(map), static m => new HabitatIndex(m));
-                return index.Match(obs).Habitat?.Id;
-            }
-            _snapshot = Group(journal.ReadDiscoveries().ToArray(), Site);
+            _snapshot = Group(journal.ReadDiscoveries().ToArray(), catalog);
             _source = journal;
             _revision = revision;
             return _snapshot;
@@ -80,7 +71,7 @@ public sealed partial class KiboResources
     // Attach candidates to the strongest location, never to the last attached point. In
     // particular A--B--C cannot make A and C identical by transitive radius expansion.
     private static bool Compatible(DiscoveryMeasurement item, List<DiscoveryMeasurement> group,
-        Func<DiscoveryMeasurement, string?>? site)
+        Func<DiscoveryMeasurement, string?> site)
     {
         var anchor = group[0];
         double meters = item.Item.Position.DistanceTo(anchor.Item.Position);
@@ -97,7 +88,7 @@ public sealed partial class KiboResources
         if (group.Any(prior => prior.Item.Position.DistanceTo(anchor.Item.Position) <= 4 && Handoff(item, prior))) return true;
         return meters <= 6 && item.Item.Source != anchor.Item.Source &&
             item.Proof != null && anchor.Proof != null &&
-            site?.Invoke(item) is { } id && site(anchor) == id;
+            site(item) is { } id && site(anchor) == id;
     }
 
     private static bool Handoff(DiscoveryMeasurement item, DiscoveryMeasurement anchor)
@@ -116,10 +107,37 @@ public sealed partial class KiboResources
         return p.DistanceTo(q) <= (meters <= 6 ? 6 : 2.5);
     }
 
-    // Input is ordered by measurement quality descending, then by stable record id.
-    internal static DiscoverySnapshot Group(IEnumerable<DiscoveryMeasurement> ranked,
-        Func<DiscoveryMeasurement, string?>? site = null)
+    private const double MaxMarkerShift = 14;
+
+    // During a close approach the marker can jump away from the player. More frames
+    // after that jump improve the rank but do not make the shifted fix a better anchor.
+    private static bool Reacquired(DiscoveryMeasurement original, DiscoveryMeasurement later, HabitatIndex index)
     {
+        if (original.Quality is < 201 or > 208 || later.Quality is < 201 or > 208 ||
+            original.Proof is not { Peers.Length: 0, Origin: { } start, LastPoint: { } last } a ||
+            later.Proof is not { Peers.Length: 0, Origin: { } end, FirstPoint: { } first } b ||
+            b.FirstMs - a.LastMs is not (> 0 and <= 3500)) return false;
+        var fix = original.Item.Position;
+        double distance = end.DistanceTo(fix);
+        return fix.DistanceTo(later.Item.Position) is > 6 and <= MaxMarkerShift &&
+            last.DistanceTo(fix) <= 2 && last.DistanceTo(first) <= MaxMarkerShift &&
+            start.DistanceTo(fix) >= 28 && distance <= 15 && end.DistanceTo(first) >= distance + 4 &&
+            index.SameHabitat(original, later.Item.Position);
+    }
+
+    // Input is ordered by measurement quality descending, then by stable record id.
+    internal DiscoverySnapshot Group(IEnumerable<DiscoveryMeasurement> ranked,
+        Func<string, KiboMap>? catalog = null)
+    {
+        var indexes = new Dictionary<string, HabitatIndex>();
+        HabitatIndex? Index(string map)
+        {
+            if (catalog == null) return null;
+            if (!indexes.TryGetValue(map, out var index))
+                indexes[map] = index = _indexes.GetValue(catalog(map), static m => new HabitatIndex(m));
+            return index;
+        }
+        string? Site(DiscoveryMeasurement obs) => Index(obs.Item.MapId)?.Match(obs).Habitat?.Id;
         var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
         var first = new HashSet<long>();
@@ -144,14 +162,31 @@ public sealed partial class KiboResources
             }
             var key = (day, d.MapId, d.Kind, FarmSource(d));
             if (!days.TryGetValue(key, out var groups)) days[key] = groups = [];
-            var options = groups.Where(g => Compatible(obs, g, site)).Take(2).ToArray();
+            var options = groups.Where(g => Compatible(obs, g, Site)).Take(2).ToArray();
             // A clipped bearing compatible with two measured sites cannot identify either.
             // Retain the raw row without adding a third marker between the sites.
             if (options.Length > 1 && obs.Quality < 200 && options.All(g => g[0].Quality >= 200)) continue;
             if (options.Length == 1) options[0].Add(obs);
             else groups.Add([obs]);
         }
-        foreach (var group in days.Values.SelectMany(groups => groups))
+        // Resolve isolated shifts only after normal grouping so they can never bridge two sites.
+        foreach (var ((_, map, kind, farm), groups) in days)
+        {
+            if (farm || kind != "discovery.special" || groups.Count < 2 || Index(map) is not { } index) continue;
+            var byRun = groups.SelectMany(g => g.Select(m => (Group: g, Reading: m)))
+                .ToLookup(pair => pair.Reading.Item.Source);
+            foreach (var candidate in groups)
+            {
+                if (candidate is not [var later] || !later.Item.Source.StartsWith("patrol:", StringComparison.Ordinal)) continue;
+                var prior = byRun[later.Item.Source]
+                    .Where(pair => pair.Group.Count > 0 && pair.Group != candidate && Reacquired(pair.Reading, later, index))
+                    .Select(pair => pair.Group).Distinct().Take(2).ToArray();
+                if (prior is not [var original]) continue;
+                original.Add(later);
+                candidate.Clear();
+            }
+        }
+        foreach (var group in days.Values.SelectMany(groups => groups).Where(g => g.Count > 0))
         {
             first.Add(group.Min(m => m.Item.Id));
             // Preserve the review target (including an explicit undo) when a better fix arrives.

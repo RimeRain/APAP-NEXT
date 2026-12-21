@@ -43,10 +43,12 @@ export function DiscoveryPins({ map, items, selected, events }: {
     for (const item of items) {
       const kind = markerType(item)
       const node = discoverySymbol(kind, fromFarmShiny(item))
+      const estimated = item.counts?.key === 'discovery.estimate'
+      if (estimated) node.classList.add('estimated')
       if (item.review) node.classList.add(item.review)
       const order = kind === 'special' ? 920 : 900
       const point = displayPoint(item)
-      const destination = point !== item.position ? ' · ' + t('kibo.destination') : ''
+      const destination = estimated ? ' · ' + t('find.estimate') : point !== item.position ? ' · ' + t('kibo.destination') : ''
       const title = t(item.kind) + destination + ' · ' + pointLabel(point, relief) + ' · ' + time(item.time, true)
       const marker = pin(group, point, node, '', {
         zIndexOffset: order,

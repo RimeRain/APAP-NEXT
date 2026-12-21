@@ -9,8 +9,18 @@ public sealed record HistoryRow(long Id, DateTimeOffset Time, string Plugin, str
 public sealed record Discovery(long Id, DateTimeOffset Time, string Kind, WorldPoint Position,
     string MapId, string Source, string Detail, string? Review = null, string Plugin = "");
 public sealed record ResultPage<T>(long Total, IReadOnlyList<T> Items);
+public sealed record DiscoverySpan(WorldPoint Start, WorldPoint End);
 public sealed record DiscoveryProof(string Track, string[] Peers, long FirstMs, long LastMs,
-    WorldPoint? FirstPoint, WorldPoint? LastPoint, string? Image = null, WorldPoint? Origin = null, bool Unlocated = false);
+    WorldPoint? FirstPoint, WorldPoint? LastPoint, string? Image = null, WorldPoint? Origin = null, bool Unlocated = false,
+    DiscoverySpan? Estimate = null)
+{
+    internal static DiscoveryProof? Decode(string json)
+    {
+        if (json.Length == 0) return null;
+        try { return System.Text.Json.JsonSerializer.Deserialize<DiscoveryProof>(json); }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+}
 public readonly record struct TrackPoint(double X, double Y, bool Pulse = false);
 public sealed record TrackPage(IReadOnlyList<TrackPoint> Points, long? Before);
 /// <summary>One writer. The control loop hands off only changes in progress and sparse measured samples.</summary>
@@ -248,7 +258,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         {
             using var tx = db.BeginTransaction();
             using var find = Query(db, """
-                SELECT d.id,q.rank,d.x,d.y FROM discovery_proof p
+                SELECT d.id,q.rank,d.x,d.y,p.proof FROM discovery_proof p
                 JOIN discoveries d ON p.id=d.id JOIN discovery_quality q ON d.id=q.id
                 WHERE p.track=$0 AND d.map=$1 AND d.kind=$2 AND d.origin=$3
                   AND d.time >= $4 AND d.time < $5
@@ -261,8 +271,11 @@ public sealed partial class RunJournal : IAsyncDisposable
                 {
                     id = row.GetInt64(0);
                     prior = row.GetInt32(1);
-                    // Never relocate an existing marker across the map, even with a reused track ID.
-                    if (point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10) return;
+                    // A preview is not a measured anchor. Only its own stronger fix may replace it.
+                    if (quality < prior && proof?.Estimate != null) return;
+                    if (point.DistanceTo(new(row.GetDouble(2), row.GetDouble(3))) > 10 &&
+                        !(quality > prior && proof is { Estimate: null, Unlocated: false } &&
+                          DiscoveryProof.Decode(row.GetString(4))?.Estimate != null)) return;
                 }
             if (quality > prior)
             {
@@ -285,7 +298,7 @@ public sealed partial class RunJournal : IAsyncDisposable
             tx.Commit();
             Interlocked.Increment(ref _revision);
             if (prior < 0 && proof?.Unlocated != true && (IsNewDiscovery?.Invoke(id!.Value) ?? true))
-                _log.Add(kind, $"{point.X:F1}, {point.Y:F1}");
+                _log.Add(kind, proof?.Estimate == null ? $"{point.X:F1}, {point.Y:F1}" : "");
         });
     }
 

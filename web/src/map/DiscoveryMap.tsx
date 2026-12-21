@@ -32,6 +32,7 @@ const filterTabs: readonly CategoryFilter[] = ['all', 'special', 'egg', 'manual'
 
 function itemSubtitle(item: Discovery, kind: Category, relief: Relief, allDates: boolean) {
   const parts = [time(item.time, allDates), item.unlocated ? t('find.noFix') : pointLabel(displayPoint(item), relief)]
+  if (!item.unlocated && item.counts?.key === 'discovery.estimate') parts.splice(1, 0, t('find.estimate'))
   if (kind === 'manual') {
     const note = item.detail.trim()
     if (note) parts.push(note.slice(0, 55))

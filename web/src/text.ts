@@ -18,6 +18,7 @@ export function discoveryDetail({ detail, counts, encounter, unlocated, source }
   // A mark of the farm batch says where it came from and on which channel the kibo was seen.
   if (source.startsWith('farm_shiny:')) return t('kibo.farmSource') + ' · ' + t(detail)
   if (!counts) return detail
+  if (unlocated && counts.key === 'discovery.estimate') return t('find.confirmedNoFix')
   const text = t(counts.key, { mini: counts.mini, world: counts.world })
   return counts.reviewed ? t('discovery.reviewed', { text }) : text
 }

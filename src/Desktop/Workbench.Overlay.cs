@@ -311,7 +311,7 @@ internal sealed partial class Workbench
                         revision != _journal.DiscoveryRevision || lastMap != map || lastDone != done || wasLarge != large)
                     {
                         revision = _journal.DiscoveryRevision;
-                        var scans = _kiboResources.Snapshot(_journal).OverlayPins(display.Atlas,
+                        var scans = Discoveries().OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
                             large ? options.LargeSpecial ?? options.Special : options.Special, scanDay, source);
                         var layers = (large ? options.LargeLayers : options.MiniLayers) ?? [];

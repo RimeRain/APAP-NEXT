@@ -278,6 +278,7 @@ public sealed class DiscoveryArchive(AtlasInfo atlas, double miniMetersPerPixel,
             // Keep the original track, its co-visible peers and the original local day.
             // A replay cannot turn a previously unverified suspicion into a new sighting.
             if (!_proofs.TryGetValue(track, out var proof)) continue;
+            proof = proof with { Estimate = null, Unlocated = false };
             var capture = _entries.Last(s => s.Time.Date == day && s.CapturedMs == points[^1].At);
             journal.RecordDiscovery(KiboResources.Origin(runId, exploring), fix.Kind, fix.Position, atlas.Id, fix.Detail, fix.Quality, proof, capture.Time);
             results.Add(fix with { Proof = proof });

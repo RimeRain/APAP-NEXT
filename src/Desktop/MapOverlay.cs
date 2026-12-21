@@ -274,6 +274,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             _sprites[key] = sprite;
         }
         dc.DrawImage(sprite, new Rect(center.X - size / 2, center.Y - size / 2, size, size));
+        if (item.Scan?.Detail.StartsWith("discovery.estimate|", StringComparison.Ordinal) == true)
+            dc.DrawEllipse(null, EstimateRing, center, size / 2 + 2, size / 2 + 2);
         if (!mini && group.Pins.Count > 1)
         {
             double r = (size - Math.Max(1.5, size / 14)) / 2;
@@ -337,6 +339,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         }
     }
 
+    private static readonly Pen EstimateRing = new(Brushes.Gold, 2) { DashStyle = DashStyles.Dash };
     private static readonly Pen PlannedLine = new(Brushes.Gold, 2.5) { DashStyle = DashStyles.Dash };
     private static readonly Pen ActualLine = new(Brushes.Cyan, 2.5);
     private static readonly Pen EngageRing = new(Brushes.Gold, 1) { DashStyle = DashStyles.Dash };

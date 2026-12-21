@@ -42,6 +42,39 @@ internal static partial class Program
         motion.Cancel();
         Check(!motion.Pending && motion.Pulse(1100) == 0 && motion.BlocksParty(1100),
             "early height stop cancels renewal but keeps the party switch guard");
+        motion.Start(.5);
+        Check(motion.Pulse(2000) == 300 && motion.Pulse(2250) == 250 &&
+            motion.Pulse(2499) == 1 && !motion.Settling(2499), "renewal does not settle an active ascent");
+        Check(motion.Pulse(2500) == 0 && !motion.Pending && motion.Settling(2500) &&
+            motion.Settling(3249) && !motion.Settling(3250), "stationary ascent settles for exactly 750 ms after release");
+        Check(motion.BlocksParty(2899) && !motion.BlocksParty(2900), "ascent settling does not extend the party guard");
+        motion.Start(.2);
+        motion.Pulse(4000);
+        Check(motion.Pulse(4700) == 0 && motion.Pulse(4800) == 0 && motion.Settling(4949) &&
+            !motion.Settling(4950), "late and repeated observations retain the original pulse expiry");
+        motion.Start(-.2);
+        motion.Pulse(5000);
+        Check(motion.Pulse(5200) == 0 && !motion.Settling(5200), "descent returns control immediately");
+        motion.Start(.3);
+        motion.Pulse(6000);
+        motion.Pulse(6300);
+        motion.Interrupt(6400);
+        Check(!motion.Settling(6400), "interruption clears settling even without a pending pulse");
+        motion.Start(.3);
+        motion.Pulse(7000);
+        motion.Pulse(7300);
+        motion.ResetSettling();
+        Check(!motion.Settling(7300), "a navigation reset clears the ascent deadline");
+        motion.Start(.3);
+        motion.Pulse(8000);
+        motion.Complete(8100);
+        Check(!motion.Pending && motion.Settling(8849) && !motion.Settling(8850),
+            "precise arrival settles from early key release");
+        motion.Cancel();
+        Check(!motion.Settling(8200), "cancellation clears the remaining wait");
+        motion.Start(.3);
+        motion.Complete(motion.PulseEnd);
+        Check(!motion.Settling(9000), "reaching the goal before the first pulse does not delay departure");
         var height = new FlightHeight(new FlightSpeed());
         height.Launch(100, FlightHeight.GroundRise);
         height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);

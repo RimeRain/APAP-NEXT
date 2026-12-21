@@ -3,12 +3,15 @@ namespace Apap.Games.AzurPromilia;
 /// <summary>Count only scheduled flight input. A missing observation cannot prolong a held key.</summary>
 public sealed class VerticalMotion
 {
+    internal const int AscendReleaseSettleMs = 750;
     private long? _sent;
     private long _partyAfter;
+    private long _settleUntil;
     private int _pulse;
     private int _remaining;
     public bool Pending => _remaining > 0;
     public bool Ascending { get; private set; }
+    internal long? PulseEnd => _sent + _pulse;
 
     internal static (int Milliseconds, double Meters) Adjustment(FlightSpeed speed, long now, double delta, int limitMs)
     {
@@ -21,6 +24,11 @@ public sealed class VerticalMotion
 
     // Space/Ctrl can still suppress a party change on the first frame after release.
     public bool BlocksParty(long capturedMs) => Pending || capturedMs < _partyAfter;
+
+    // Moving forward too soon after a stationary ascent adds height.
+    public bool Settling(long now) => now < _settleUntil;
+
+    internal void ResetSettling() => _settleUntil = 0;
 
     // Only the portion above the entire sampled ridge may overlap forward travel.
     internal static double? MovingLimit(double start, double goal, double? peak, double tolerance)
@@ -41,14 +49,22 @@ public sealed class VerticalMotion
 
     public void Cancel()
     {
+        ResetSettling();
         _remaining = 0;
         _sent = null;
+    }
+
+    internal void Complete(long? releasedAt)
+    {
+        Cancel();
+        if (Ascending && releasedAt is long at) _settleUntil = at + AscendReleaseSettleMs;
     }
 
     public void Start(double seconds)
     {
         if (Pending || !double.IsFinite(seconds) || Math.Abs(seconds) is <= 0 or > 30)
             throw new ArgumentOutOfRangeException(nameof(seconds));
+        ResetSettling();
         Ascending = seconds > 0;
         _remaining = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
         _sent = null;
@@ -57,7 +73,12 @@ public sealed class VerticalMotion
     // Pulses expire on the input thread, even if capture or recognition fails.
     public int Pulse(long now)
     {
-        Interrupt(now);
+        if (PulseEnd is long end)
+        {
+            Interrupt(now);
+            // A late observation must not restart the wait from the observation time.
+            if (!Pending) Complete(end);
+        }
         if (!Pending) return 0;
         _pulse = Math.Min(300, _remaining);
         _sent = now;
@@ -68,6 +89,7 @@ public sealed class VerticalMotion
     // Charge the elapsed portion once. Losing a frame cannot refund an already held key.
     public void Interrupt(long now)
     {
+        ResetSettling();
         if (_sent is not { } sent) return;
         _remaining -= (int)Math.Clamp(now - sent, 0, _pulse);
         _sent = null;

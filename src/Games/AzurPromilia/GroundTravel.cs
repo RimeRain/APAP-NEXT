@@ -93,6 +93,7 @@ public sealed class GroundTravel
 
     public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null, bool keepMotion = true)
     {
+        _vertical.ResetSettling();
         _index = index;
         _nudged = false;
         _localStop = localStop != null;
@@ -134,6 +135,7 @@ public sealed class GroundTravel
 
     private void ResetHeight()
     {
+        _vertical.ResetSettling();
         _launchGround = null;
         _height?.Reset();
     }
@@ -175,6 +177,7 @@ public sealed class GroundTravel
             .ConfigureAwait(false);
         if (_game.Discontinuity != _continuity)
         {
+            _vertical.ResetSettling();
             _launchGround = null;
             // Never replay movement samples or a half-completed interaction after combat or capture loss.
             if (_wasControlling) Reobserve();
@@ -214,6 +217,7 @@ public sealed class GroundTravel
             Reobserve();
         }
         var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
+        if (scene.Page != "ap.world" || _position.InMap) _vertical.ResetSettling();
         bool current = _game.IsCurrent(frame);
         if (state != LocationState.Measured || !current)
         {
@@ -249,7 +253,7 @@ public sealed class GroundTravel
                 bool releaseVertical = _vertical.Pending;
                 if (releaseVertical) _vertical.Interrupt(run.NowMs);
                 _movement.Halt(run, scene.Page == "ap.world", releaseAll: releaseVertical);
-                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop &&
+                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop && !_vertical.Settling(run.NowMs) &&
                     _position.RecoveryPoint is { } measured)
                     TryNudge(scene, run, target, measured);
             }
@@ -302,8 +306,10 @@ public sealed class GroundTravel
         if (Spatial && _vertical.Pending && _game.Settings.PreciseFlight && _goalZ is double goal &&
             _height?.Read(run.NowMs).Z is double z && (_vertical.Ascending ? z >= goal : z <= goal))
         {
+            // Halt interrupts the pulse. Only a hold actually scheduled needs settling.
+            long? pulseEnd = _vertical.PulseEnd;
             _movement.Halt(run, true, releaseAll: true);
-            _vertical.Cancel();
+            _vertical.Complete(pulseEnd is long end ? Math.Min(end, run.NowMs) : null);
         }
         if (_vertical.Pending && (!Spatial || _vertical.Ascending || inRadius && _atDestination))
         {
@@ -324,6 +330,7 @@ public sealed class GroundTravel
                 LogHeight(run, "end");
             }
         }
+        if (_vertical.Settling(run.NowMs)) return Arrival.Approaching;
         if (_finishAfterVertical) return Arrival.Confirmed;
         if (_arrived) return FinishFlight(target, run);
 

@@ -16,6 +16,10 @@ public sealed class MapLocator : IDisposable
 
     public MapLocator(string mapPath, double metersPerPixel, double? miniMetersPerPixel1080 = null,
         string? cacheDirectory = null)
+        : this(mapPath, metersPerPixel, miniMetersPerPixel1080, cacheDirectory, null) { }
+
+    internal MapLocator(string mapPath, double metersPerPixel, double? miniMetersPerPixel1080,
+        string? cacheDirectory, string? bundledDirectory)
     {
         var bytes = File.ReadAllBytes(mapPath);
         using var original = Cv2.ImDecode(bytes, ImreadModes.Grayscale);
@@ -25,7 +29,7 @@ public sealed class MapLocator : IDisposable
         referenceMeters = metersPerPixel / ratio;
         mini = new MiniSearch(original, metersPerPixel,
             miniMetersPerPixel1080 is > 0 ? miniMetersPerPixel1080.Value : MiniSearch.DefaultScale,
-            cacheDirectory, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+            cacheDirectory, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)), bundledDirectory);
     }
 
     public byte TerrainScore(WorldPoint point) => mini.TerrainScore(point);

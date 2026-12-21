@@ -27,7 +27,8 @@ internal sealed class MiniSearch : IDisposable
     }
     public byte TerrainScore(WorldPoint p) => quality.At(p.X / metersX, p.Y / metersY);
 
-    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale, string? cacheDirectory, string digest)
+    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale, string? cacheDirectory, string digest,
+        string? bundledDirectory)
     {
         int width = (int)Math.Round(atlas.Width * metersPerPixel / miniScale);
         int height = (int)Math.Round(atlas.Height * metersPerPixel / miniScale);
@@ -40,8 +41,9 @@ internal sealed class MiniSearch : IDisposable
         terrain = Texture(scaled);
         Cv2.Blur(scaled, scaled, new Size(5, 5));
         scaled.GetArray(out luminance);
-        quality = new TerrainQuality(terrain, cacheDirectory, digest);
-        cameraQuality = CameraQuality.Load(cacheDirectory, digest, width, height);
+        quality = new TerrainQuality(terrain, cacheDirectory, digest, bundledDirectory);
+        cameraQuality = CameraQuality.Load(cacheDirectory, digest, width, height)
+            ?? CameraQuality.Load(bundledDirectory, digest, width, height);
         Reduce(terrain, overview);
         ignore = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.White);
         Cv2.Circle(ignore, new Point(Half, Half), Half - 1, Scalar.Black, -1);
@@ -63,7 +65,7 @@ internal sealed class MiniSearch : IDisposable
         return CameraBearing.Read(luminance, terrain.Width, y * terrain.Width + x, hud, score);
     }
 
-    private static Mat Texture(Mat gray)
+    internal static Mat Texture(Mat gray)
     {
         // Local contrast removes the brightness change caused by the translucent camera cone.
         using var smooth = new Mat();

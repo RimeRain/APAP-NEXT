@@ -140,8 +140,8 @@ function captureKeyName(event: KeyboardEvent): string | undefined {
   return undefined
 }
 
-function KeyCapture({ value, onChange, hotkey = false }: {
-  value: string; onChange: (key: string) => void; hotkey?: boolean
+export function KeyCapture({ value, onChange, hotkey = false, combination = false }: {
+  value: string; onChange: (key: string) => void; hotkey?: boolean; combination?: boolean
 }) {
   const [listening, setListening] = useState(false)
   useEffect(() => {
@@ -150,11 +150,12 @@ function KeyCapture({ value, onChange, hotkey = false }: {
       event.preventDefault()
       event.stopPropagation()
       if (event.repeat) return
-      if (hotkey && event.code === 'Escape') {
+      if ((hotkey || combination) && event.code === 'Escape') {
         setListening(false)
         return
       }
       const next = captureKeyName(event)
+      if (combination && (modifierKeyNames.has(next ?? '') || event.key === 'Meta')) return
       if (!next || (hotkey && modifierKeyNames.has(next))) {
         notify(t('settings.keyUnsupported'))
         return
@@ -163,18 +164,19 @@ function KeyCapture({ value, onChange, hotkey = false }: {
         notify(t('settings.stopKeyReserved'))
         return
       }
-      onChange(next)
+      onChange(combination ? [event.ctrlKey && 'Ctrl', event.altKey && 'Alt', event.shiftKey && 'Shift',
+        event.metaKey && 'Win', next].filter(Boolean).join('+') : next)
       setListening(false)
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [listening, hotkey, onChange])
+  }, [listening, hotkey, combination, onChange])
 
   return <button type="button" className={'key-capture' + (listening ? ' listening' : '')}
     aria-pressed={listening}
     onClick={() => setListening(active => !active)}
     onBlur={() => setListening(false)}>
-    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(hotkey ? 'settings.stopKeyCancel' : 'settings.keyPress')}</span>
+    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(combination ? 'hud.shortcutPress' : hotkey ? 'settings.stopKeyCancel' : 'settings.keyPress')}</span>
       : <>
         <kbd className="key-badge">{value || t('settings.neutral')}</kbd>
         <span className="key-hint">{t('settings.keyClick')}</span>

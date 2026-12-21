@@ -47,6 +47,21 @@ internal sealed class NativeInput
         };
     }
 
+    internal static (int Key, int Modifiers) Shortcut(string? name)
+    {
+        var parts = (name ?? "").Split('+', StringSplitOptions.TrimEntries);
+        int modifiers = 0;
+        foreach (var part in parts[..^1])
+        {
+            int bit = part.ToUpperInvariant() switch { "ALT" => 1, "CTRL" or "CONTROL" => 2, "SHIFT" => 4, "WIN" or "META" => 8, _ => 0 };
+            if (bit == 0 || (modifiers & bit) != 0) throw new DataError("settings.invalidKey");
+            modifiers |= bit;
+        }
+        int key = Key(parts[^1]);
+        if (key == 0 || key is >= 0xA0 and <= 0xA5) throw new DataError("settings.invalidKey");
+        return (key, modifiers);
+    }
+
     public void Keyboard(Client target, InputChannel channel, int virtualKey, bool up)
     {
         uint code = MapVirtualKeyW((uint)virtualKey, 4); // MAPVK_VK_TO_VSC_EX

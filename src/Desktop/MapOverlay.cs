@@ -9,6 +9,7 @@ using Apap.Windows;
 using RoutePlan = Apap.Games.AzurPromilia.RoutePlan;
 using WikiMap = Apap.Games.AzurPromilia.WikiMap;
 using OverlayEdge = Apap.Games.AzurPromilia.OverlayEdge;
+using OverlayPin = Apap.Games.AzurPromilia.OverlayPin;
 
 namespace Apap.Desktop;
 
@@ -329,7 +330,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             }
             if (item.Done) { dc.Pop(); Glyph(dc, center, "✓", size * .56, Ink); }
         }
-        else if (item.Scan != null)
+        else if (item.Scan != null || item.Egg)
         {
             if (DiscoveryIcon(egg ? "egg.webp" : "special.webp") is { } icon)
             {
@@ -531,6 +532,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         }
         foreach (var group in _hits) DrawCluster(dc, group, size, mini);
         if (_edgeBins.Count > 0) DrawTracked(dc, size);
+        if (mini) DrawNearest(dc, s, w, size);
         if (!mini && _selected != null)
         {
             int index = _hits.FindIndex(hit => hit.Pins.Contains(_selected));
@@ -587,6 +589,45 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (!mini && !_through) DrawSettings(dc, w, h, s);
         if (mini && view.Dim) dc.Pop();
         dc.Pop(); dc.Pop();
+    }
+
+    private static readonly Pen NearestLine = new(Brushes.White, 2) { DashStyle = DashStyles.Dash };
+    private static readonly Pen NearestShadow = new(Ink, 4) { DashStyle = DashStyles.Dash };
+    private static readonly Brush TeleportBlue = new SolidColorBrush(Color.FromRgb(71, 173, 255));
+
+    private void DrawNearest(DrawingContext dc, OverlaySample sample, double width, double size)
+    {
+        if (sample.View is not { Player: { } player, Located: true, Dim: false }) return;
+        var mode = Text(Program.Text("hud.target." + sample.Options.TargetMode), 12, Brushes.White);
+        dc.DrawRoundedRectangle(Ink, null, new Rect(8, 8, mode.Width + 12, mode.Height + 4), 5, 5);
+        dc.DrawText(mode, new Point(14, 10));
+        if (sample.Nearest is not { } pin) return;
+        double dx = (pin.Position.X - player.X) * width / sample.Options.Range;
+        double dy = (pin.Position.Y - player.Y) * width / sample.Options.Range;
+        var edge = OverlayEdge.Project(dx, dy, width, size / 2 + 7, 24);
+        var center = new Point(width / 2, width / 2);
+        var end = new Point(center.X + (edge?.X ?? dx), center.Y + (edge?.Y ?? dy));
+        dc.DrawLine(NearestShadow, center, end);
+        dc.DrawLine(NearestLine, center, end);
+        _edgeIcon.Center = end;
+        _edgeIcon.Pins.Add(pin);
+        dc.DrawEllipse(Brushes.White, _trackRing, end, size / 2 + 2, size / 2 + 2);
+        DrawCluster(dc, _edgeIcon, size, true);
+        _edgeIcon.Pins.Clear();
+        if (edge == null && !sample.PreferTeleport) return;
+        string distance = edge != null ? player.DistanceTo(pin.Position).ToString("0") + Program.Text("hud.meters") : "";
+        string hint = sample.PreferTeleport ? Program.Text("hud.teleportHint") : "";
+        var label = Text(distance + hint, 12, Brushes.White);
+        if (hint.Length > 0)
+        {
+            label.SetForegroundBrush(TeleportBlue, distance.Length, hint.Length);
+            label.SetFontWeight(FontWeights.Bold, distance.Length, hint.Length);
+        }
+        var at = center + (end - center) * .58;
+        double left = Math.Clamp(at.X - label.Width / 2, 8, width - label.Width - 8);
+        double top = Math.Clamp(at.Y - label.Height / 2, 8, width - label.Height - 8);
+        dc.DrawRoundedRectangle(Ink, null, new Rect(left - 3, top - 2, label.Width + 6, label.Height + 4), 4, 4);
+        dc.DrawText(label, new Point(left, top));
     }
 
     private void DrawTracked(DrawingContext dc, double size)

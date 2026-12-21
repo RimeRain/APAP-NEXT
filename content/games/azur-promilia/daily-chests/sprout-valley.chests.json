@@ -351,8 +351,8 @@
     {
       "chest_id": "chest-100-100906",
       "viewpoint_override_map_xy": [
-        -1624.5,
-        35.5
+        -1673.8,
+        31.4
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",

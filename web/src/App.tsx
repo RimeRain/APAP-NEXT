@@ -120,7 +120,9 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   useEffect(() => {
     if (!feedbackMark || feedbackMark.sequence <= seenMark.current) return
     seenMark.current = feedbackMark.sequence
-    notify(t(feedbackMark.developer ? 'task.captureFeedbackDev' : 'task.captureFeedbackDone', { count: feedbackMark.count }))
+    if (!feedbackMark.file) notify(t('task.captureFeedbackFailed'))
+    else if (!feedbackMark.complete) notify(t('diagnostics.partial', { path: feedbackMark.file }))
+    else notify(t(feedbackMark.hasImage ? 'task.captureFeedbackDone' : 'task.captureFeedbackLogOnly', { path: feedbackMark.file }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'

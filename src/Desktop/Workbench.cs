@@ -93,6 +93,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         _root = Directory.CreateDirectory(root).FullName;
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
+        _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
+        LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
         if (File.Exists(IndexFile))
         {
             try
@@ -143,7 +145,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         _flightSpeed = new(_savedFlight);
         _library = new GameLibrary(_root, _content, Build, _settings.GameLocale, _log, ValidateJob);
-        _diagnostics = new(root, _log);
+        _diagnostics = new(_log);
         _journal = new(Path.Combine(_root, "records"), _log)
         {
             IsNewDiscovery = IsNewDiscovery,
@@ -159,33 +161,37 @@ internal sealed partial class Workbench : IAsyncDisposable
         LoadOverlay();
     }
 
-    private void Emergency()
+    private void Emergency() => Emergency(false);
+
+    private void Emergency(bool export)
     {
-        Frame? liveFrame = null;
-        RunView? state = null;
+        var now = DateTimeOffset.Now;
+        if (_device == null || _engine == null) return;
+        var device = _device.Status;
+        Frame? liveFrame;
+        RunView state;
         lock (_control)
         {
-            if (_engine != null)
-            {
-                state = _engine.View();
-                liveFrame = _device?.Acquire();
-            }
+            if (_closed) return;
+            state = _engine.View();
+            liveFrame = _device.Acquire();
             _intent++;
             _hatchAlarm.Cancel();
-            _engine?.Stop();
+            _engine.Stop();
             UnbindIdle();
+            _log.Add("task.emergency", export ? "F11" : "");
+            if (export)
+            {
+                TriggerFeedbackCapture(now, state, liveFrame, device);
+                return;
+            }
         }
-        if (liveFrame != null && state != null)
+        if (liveFrame != null)
         {
             double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
             _diagnostics.QueueIncidentSnapshot("emergency_stop", "f10", liveFrame, state,
                 ResolveDiagnosticAtlas(state), speed, isSweepEmpty: false, bypassThrottle: true);
         }
-        else
-        {
-            liveFrame?.Dispose();
-        }
-        _log.Add("task.emergency");
     }
 
     public void Stop()
@@ -216,6 +222,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (command == "stop") Stop();
+            else if (command == "feedbackMark") Emergency(true);
             else if (command == "pause") Pause();
             else if (command == "resume")
             {
@@ -328,7 +335,6 @@ internal sealed partial class Workbench : IAsyncDisposable
         TryHatchVisit();
         SaveHomeIndex();
         SaveTurn();
-        _diagnostics.TraceIfEnabled(_settings.Developer);
         _tiles.TrimIdle();
     }
 
@@ -656,6 +662,8 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        // Join any physical stop callback before closing its export queue. Never join under _control.
+        _device.StopInput();
         lock (_control)
         {
             if (_closed) return;
@@ -671,7 +679,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         finally
         {
             StopQuickCaptureWriter();
-            try { await _quickCaptureWriter.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+            await _quickCaptureWriter.ConfigureAwait(false);
             _tiles.Dispose();
             _device.Dispose();
             _processTuning.Dispose();
@@ -680,6 +688,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             SaveTurn(flush: true);
             _shots.Dispose();
             await _journal.DisposeAsync().ConfigureAwait(false);
+            _log.Add("diagnostics.closed");
             _log.Dispose();
         }
     }

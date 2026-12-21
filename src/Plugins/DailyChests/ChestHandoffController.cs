@@ -181,7 +181,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 if (Math.Abs(yaw) > _options.SweepAimToleranceDeg && _window.Frames == 0)
                 {
                     int turnLimit = _angle == 0 && !_recheckHeading.HasValue
-                        ? Math.Max(_options.MaxSweepTurnsPerAngle, 3)
+                        ? Math.Max(_options.MaxSweepTurnsPerAngle, _options.InitialSweepMaxTurns)
                         : _options.MaxSweepTurnsPerAngle;
                     if (_angleTurns < turnLimit)
                     {
@@ -316,7 +316,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
 
         bool walking = !scene.Flying && snap.MountHudVisible == false;
         bool located = false;
-        if (!_interacting || walking && !_landed)
+        if (!_interacting || scene.Flying || walking && !_landed)
         {
             located = Locate(frame, scene, run, cancel);
             if (located && walking) CalibrateStanding();
@@ -351,7 +351,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 run.Log.Add("dailyChests.dash",
                     $"{_spec.ChestId} stop reason=prompt seg={_dashSegmentsDone}/{_dashSegmentLimit} elapsed={(now - _dashStart) / 1000.0:F2}s");
                 if (scene.Flying)
-                    return Key(run, "backward", _options.BrakeMs, _options.PromptBrakeSettleMs);
+                    return Key(run, "backward", _options.PromptBrakeMs, _options.PromptBrakeSettleMs);
                 return Pending;
             }
             return ContinueDash(scene, located, run);
@@ -694,7 +694,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     scene.Flying, decision.Phase == ChestPhase.AwaitReward, snap.Reward.HasEvidence(),
                     snap.EnemyHpBars.Length > 0 || snap.BestMimic != null, _airInteractFallbackUsed,
                     run.NowMs - _airInteractStartMs, _options.AirInteractFallbackMs,
-                    snap.InteractPromptVisible, _options.AirInteractPromptGoneFallbackMs))
+                    snap.InteractPromptVisible, _options.AirInteractPromptGoneFallbackMs,
+                    _position.DistanceTo(Chest.ToWorld2D()), _options.AirInteractOvershootMeters,
+                    _options.AirInteractOvershootFallbackMs))
                 {
                     double pScore = (_vision as ChestPerceptionEngine)?.LastPromptScore ?? -1;
                     double dist = _position.DistanceTo(Chest.ToWorld2D());

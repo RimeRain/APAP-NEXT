@@ -317,16 +317,22 @@ internal static partial class Program
         try { new ChestHandoffOptions { DashMinSegments = 3, DashMaxSegments = 2 }.Validate(); } catch (DataError) { badDashSegmentsRejected = true; }
         Check(badDashSegmentsRejected, "invalid dash segment range rejected");
 
-        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractPromptGoneFallbackMs == 7500 && cfg.RewardMinYuni == 200,
-            "air interact fallback uses 2.0s when prompt stays and 7.5s when prompt disappears");
+        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractOvershootFallbackMs == 2500 &&
+            cfg.AirInteractOvershootMeters == 3.5 && cfg.AirInteractPromptGoneFallbackMs == 7500 &&
+            cfg.PromptBrakeMs == 140 && cfg.RewardMinYuni == 200,
+            "air interact fallback uses 2.0s prompt-visible, 2.5s overshoot (>3.5m), and 7.5s normal prompt-gone");
         Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 1999, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback waits 2.0s when prompt remains visible");
         Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2000, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback triggers at 2.0s when prompt remains visible");
-        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
-            "air interact fallback extends to 7.5s when prompt already vanished");
-        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 2.9, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "air interact fallback extends to 7.5s when prompt vanished within normal range (<=3.5m)");
+        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 2.9, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
             "air interact fallback triggers at 7.5s if no reward arrives after prompt vanished");
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 4.0, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "overshot aerial interact waits until 2.5s before early fallback");
+        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 4.0, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "overshot aerial interact (>3.5m) falls back early at 2.5s without waiting 7.5s");
         var vScan = ChestFlightMath.PlanWalkVisual(null, 0, 0, 0, cfg);
         Check(vScan is { Action: "turn", YawDeg: 45 }, "walk visual scan sweeps 45 deg when chest not in frame");
         Check(ChestFlightMath.PlanWalkVisual(null, cfg.WalkVisualMaxTurns, 0, 0, cfg).Action == "done",
@@ -665,8 +671,15 @@ internal static partial class Program
         Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
             calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
             calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
-            calOpts.DashAimToleranceDeg == 3.0 && calOpts.SweepAimToleranceDeg == 12.0 && calOpts.MaxSweepTurnsPerAngle == 2,
+            calOpts.DashAimToleranceDeg == 3.0 && calOpts.SweepAimToleranceDeg == 12.0 &&
+            calOpts.InitialSweepMaxTurns == 6 && calOpts.MaxSweepTurnsPerAngle == 2,
             "option A defaults configured cleanly");
+        bool badInitialSweepRejected = false;
+        try { new ChestHandoffOptions { InitialSweepMaxTurns = 1 }.Validate(); } catch (DataError) { badInitialSweepRejected = true; }
+        Check(badInitialSweepRejected, "invalid InitialSweepMaxTurns rejected");
+        bool badOvershootRejected = false;
+        try { new ChestHandoffOptions { AirInteractOvershootMeters = 0.5 }.Validate(); } catch (DataError) { badOvershootRejected = true; }
+        Check(badOvershootRejected, "invalid AirInteractOvershootMeters rejected");
         bool badSweepTolRejected = false;
         try { new ChestHandoffOptions { SweepAimToleranceDeg = 25.0 }.Validate(); } catch (DataError) { badSweepTolRejected = true; }
         Check(badSweepTolRejected, "invalid SweepAimToleranceDeg exceeding FOV coverage rejected");
@@ -681,6 +694,10 @@ internal static partial class Program
         var lateSpec = new ChestCheckpointSpec(
             WaypointIndex: 1, WaypointId: "wp-late", ChestId: "c-late", SourceId: 100999,
             MapId: "sprout-valley", ChestPosition: new ChestPoint3D(0, 0, 100), ViewpointPosition: new WorldPoint(0, 0));
+        Check(ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 0).ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
+            "final uncompleted chest in segment promotes to SegmentEndTeleport to skip redundant takeoff");
+        Check(ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 1).ExitPolicy == ChestExitPolicy.InPlaceTakeoff,
+            "non-final chest in segment preserves InPlaceTakeoff");
         var latePolicy = new ChestCheckpointPolicy(new ChestCheckpointPolicyConfig());
         latePolicy.Begin(lateSpec, 10000);
         var lateCtx = new ChestCheckpointContext("sprout-valley", "seg-late", "route-late", 1, "wp-late", "c-late", new(0, 0), 0.1, 0, 0, true, true);

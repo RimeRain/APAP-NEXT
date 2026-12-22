@@ -356,26 +356,32 @@
     "sproutCard": {
       "area": "sproutLabel",
       "positive": [
-        "芽吹の谷"
+        "芽吹の谷",
+        "芽吹の"
       ]
     },
     "felisCard": {
       "area": "felisLabel",
       "positive": [
-        "都市国家フリス"
+        "都市国家フリス",
+        "都市国家"
       ]
     },
     "worldTitle": {
       "area": "header",
       "positive": [
-        "世界マップ"
-      ]
+        "世界マップ",
+        "ワールドマップ"
+      ],
+      "fragment": "ワールド"
     },
     "mapSwitch": {
       "area": "changeWorld",
       "positive": [
-        "世界マップ"
-      ]
+        "世界マップ",
+        "ワールドマップ"
+      ],
+      "fragment": "ワールド"
     },
     "adventureMap": {
       "area": "header",
@@ -387,13 +393,15 @@
       "area": "activeRegion",
       "positive": [
         "都市国家フリス",
-        "フリス城"
+        "フリス城",
+        "都市国家"
       ]
     },
     "mapName.sprout-valley": {
       "area": "activeRegion",
       "positive": [
-        "芽吹の谷"
+        "芽吹の谷",
+        "芽吹の"
       ]
     },
     "atlasTitle": {
@@ -404,7 +412,8 @@
         "芽吹の谷",
         "星原マップ",
         "冒険マップ",
-        "都市国家フリス"
+        "都市国家フリス",
+        "ワールドマップ"
       ],
       "negative": [
         "探索度が",
@@ -463,7 +472,8 @@
       "positive": [
         "世界マップ",
         "マップに戻る",
-        "世界マップに戻る"
+        "世界マップに戻る",
+        "ワールドマップ"
       ],
       "negative": [
         "ゲームを終了",

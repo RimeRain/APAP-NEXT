@@ -125,8 +125,30 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
         if (!scannedTeleportArea && hits.ContainsKey("atlasTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
             await RecognizeText("changeWorld", token).ConfigureAwait(false);
+        bool regionProbe = rules.Words.TryGetValue("mapSwitch", out var entry) && entry.Fragment != null;
+        if (regionProbe && mini == null && !popup && !isHomeTarget && !hits.ContainsKey("teleport") && !hits.ContainsKey("danger") &&
+            !hits.ContainsKey("menuBadge"))
+        {
+            if ((hits.ContainsKey("adventureMap") || hits.ContainsKey("mapTools")) && !hits.ContainsKey("mapSwitch") &&
+                (scannedTeleportArea || !hits.ContainsKey("atlasTitle")))
+                await RecognizeText("changeWorld", token).ConfigureAwait(false);
+            if (!hits.ContainsKey("worldTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("adventureMap") &&
+                (hits.ContainsKey("atlasTitle") || hits.ContainsKey("mapTools") ||
+                    (previous == "ap.map" || target == "ap.map") && hits.ContainsKey("close") ||
+                    hits.ContainsKey("sproutCard") && hits.ContainsKey("felisCard")))
+            {
+                await RecognizeText("header", token).ConfigureAwait(false);
+                if (!hits.ContainsKey("worldTitle") && !hits.ContainsKey("adventureMap"))
+                {
+                    await RecognizeText("sproutLabel", token).ConfigureAwait(false);
+                    await RecognizeText("felisLabel", token).ConfigureAwait(false);
+                    if (hits.ContainsKey("sproutCard") && hits.ContainsKey("felisCard")) hits["worldTitle"] = Area("header");
+                }
+            }
+            if (hits.TryGetValue("worldTitle", out var title)) hits.TryAdd("atlasTitle", title);
+        }
         // Side arrows name the neighbouring region. Only the centred title identifies the current map.
-        if (hits.ContainsKey("mapSwitch") && !hits.ContainsKey("mapName.felis") &&
+        if ((hits.ContainsKey("mapSwitch") || regionProbe && hits.ContainsKey("adventureMap")) && !hits.ContainsKey("mapName.felis") &&
             !hits.ContainsKey("mapName.sprout-valley") && !hits.ContainsKey("teleport"))
             await RecognizeText("activeRegion", token).ConfigureAwait(false);
         if (hits.ContainsKey("worldTitle") && !hits.ContainsKey("mapSwitch") && !hits.ContainsKey("teleport"))
@@ -317,6 +339,11 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 if (!Area(condition.Area).Contains(line.Bounds.Center)) continue;
                 if (name == "teleportTitle" && Area("mapOptions").Contains(line.Bounds.Center)) continue;
                 int rank = TextMatch.Rank(text, condition.Positive, condition.Negative, condition.Exact);
+                if (rank == 0 && condition.Fragment is { Length: > 0 } fragment && line.Score >= .65 &&
+                    text.Contains(fragment, StringComparison.Ordinal) &&
+                    (name == "mapSwitch" && scope == "changeWorld" && hits.ContainsKey("adventureMap") ||
+                     name == "worldTitle" && scope == "header" && !hits.ContainsKey("adventureMap") && !hits.ContainsKey("mapSwitch")))
+                    rank = 1;
                 if (rank == 0) continue;
                 if (name is "idleSlot" or "readySlot") Slot(name, line.Bounds);
                 double score = line.Score + rank;

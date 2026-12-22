@@ -39,6 +39,8 @@ public sealed partial class GameSession : IDisposable
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
     public string TargetMap { get; }
+    internal Func<string, RegionDecision?>? NavigationPolicy { get; }
+    public ReadText ReadHudText => _vision.ReadHudText;
     private readonly KiboSite[] _teleports;
     private readonly double _metersPerPixel;
 
@@ -74,7 +76,8 @@ public sealed partial class GameSession : IDisposable
     public GameSession(Settings settings, GameAssets assets, ReadText text,
         Func<DeviceStatus> device, Action<string> startClient, bool needMap,
         Func<Scene, InputAction?>? combat = null, TurnCalibration? calibration = null,
-        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true)
+        FlightSpeed? speed = null, Func<bool>? sprint = null, bool fight = false, bool enableScanner = true,
+        Func<string, RegionDecision?>? navigation = null)
     {
         _modelRoot = assets.ModelRoot;
         Settings = settings;
@@ -83,6 +86,7 @@ public sealed partial class GameSession : IDisposable
         Hud = new(text, settings.GameLocale, sprint);
         Spatial = new(assets.Relief) { ClearPanel = Hud.ClearPanel };
         TargetMap = assets.Atlas.Id;
+        NavigationPolicy = navigation;
         _teleports = assets.Teleports;
         _metersPerPixel = assets.Atlas.MetersPerPixel;
         _device = device;
@@ -271,6 +275,12 @@ public sealed partial class GameSession : IDisposable
             Interrupt(run, "session.battle");
             _recovering = true;
             if (_combat?.Invoke(scene) is { } action) Act(run, scene, action, 100);
+            return null;
+        }
+        // An unrecognized selector is not a menu to dismiss.
+        if (position?.WaitForRegion(scene, run) == true)
+        {
+            _waitUntil = run.NowMs + 250;
             return null;
         }
         var menu = Locator == null ? MenuReturn.Action.Continue : _menu.Check(scene, run.NowMs);

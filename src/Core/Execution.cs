@@ -63,6 +63,8 @@ public sealed class RunContext
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
     internal volatile bool WasPaused;
+    internal bool ReviewRequested { get; set; }
+    public void RequestReview() => ReviewRequested = true;
 
     internal RunContext(long id, RunJournal journal, RecentLog log, Action<long, InputAction> dispatch)
     {
@@ -227,6 +229,11 @@ public sealed partial class Engine : IAsyncDisposable
     }
 
     public bool Active { get { lock (_gate) return _state is RunState.Running or RunState.Paused; } }
+    // Stop revokes input immediately, but the worker may still be recording its last outcome.
+    public Task WhenStopped()
+    {
+        lock (_gate) return _worker;
+    }
 
     public bool UsesRoute(string id)
     {
@@ -617,6 +624,7 @@ public sealed partial class Engine : IAsyncDisposable
             {
                 if (reset)
                 {
+                    run.ReviewRequested = false;
                     activity.Reset(releasedAt);
                     faultAt = null;
                     reset = false;
@@ -630,7 +638,11 @@ public sealed partial class Engine : IAsyncDisposable
                     var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
                     pulse.ThrowIfCancellationRequested();
                     consecutiveErrors = 0;
-                    if (result == StepResult.Review) Pause();
+                    if (result == StepResult.Review || run.ReviewRequested)
+                    {
+                        run.ReviewRequested = false;
+                        Pause();
+                    }
                     else if (result != StepResult.Continue) return result;
                     wait = frame == null ? 150 : 38;
                 }

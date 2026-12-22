@@ -20,30 +20,17 @@ internal sealed partial class Workbench
         Settings Settings,
         RecentLog.Snapshot Snapshot);
 
-    private sealed record AnomalyMarkItem(
-        int Index,
-        DateTimeOffset CapturedAt,
-        Frame? Frame,
-        RunView State,
-        double? FlightSpeed,
-        bool DeveloperMode);
-
     private volatile ShotResult _shot = new(0, null, null);
     private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
     private string ExportFolder => Path.Combine(_root, "records", "exports");
     private int _savingShot;
     private int _quickCaptureIndex;
-    private int _anomalyMarkIndex;
     private readonly CancellationTokenSource _shotStop = new();
     private readonly Channel<QuickCaptureItem> _quickCaptures = Channel.CreateBounded<QuickCaptureItem>(
         new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
         // The latest boundary includes all preceding marks. Never queue an unbounded number of HD frames.
         superseded => superseded.Frame?.Dispose());
-    private readonly Channel<AnomalyMarkItem> _anomalyMarks = Channel.CreateBounded<AnomalyMarkItem>(
-        new BoundedChannelOptions(16) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
-        superseded => superseded.Frame?.Dispose());
     private Task _quickCaptureWriter = Task.CompletedTask;
-    private Task _anomalyMarkWriter = Task.CompletedTask;
     private string ShotFolder => Path.Combine(_root, "screenshots");
     private string QuickCaptureRoot => ResolveQuickCaptureRoot();
 
@@ -65,13 +52,11 @@ internal sealed partial class Workbench
     private void StartQuickCaptureWriter()
     {
         _quickCaptureWriter = Task.Run(RunQuickCaptureWriterAsync);
-        _anomalyMarkWriter = Task.Run(RunAnomalyMarkWriterAsync);
     }
 
     private void StopQuickCaptureWriter()
     {
         _quickCaptures.Writer.TryComplete();
-        _anomalyMarks.Writer.TryComplete();
     }
 
     private void ScreenshotShortcut()
@@ -81,44 +66,6 @@ internal sealed partial class Workbench
     }
 
     private void QuickCaptureShortcut() => Emergency(true);
-
-    private void AnomalyMarkShortcut()
-    {
-        // Non-blocking F9 anomaly marker: captures into the in-memory diagnostic ring (and raw PNG + manifest
-        // in developer mode) without interrupting the active task or clashing with upstream F11 stop+export.
-        if (_shotStop.IsCancellationRequested) return;
-        int index = Interlocked.Increment(ref _anomalyMarkIndex);
-        var now = DateTimeOffset.Now;
-        var state = _engine.View();
-        double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-        var live = _device.Acquire();
-        if (!_anomalyMarks.Writer.TryWrite(new(index, now, live, state, speed, _settings.Developer)))
-            live?.Dispose();
-    }
-
-    private async Task RunAnomalyMarkWriterAsync()
-    {
-        var cancel = _shotStop.Token;
-        await foreach (var item in _anomalyMarks.Reader.ReadAllAsync().ConfigureAwait(false))
-        {
-            Frame? frame = item.Frame;
-            try
-            {
-                frame ??= _device.CaptureOnce(_settings.Device, cancel);
-                var atlas = ResolveDiagnosticAtlas(item.State);
-                _diagnostics.RecordIncidentFromFrame("user_mark", "f9", item.CapturedAt,
-                    frame, item.State, atlas, item.FlightSpeed);
-                if (item.DeveloperMode)
-                    WriteQuickCapture(item.Index, item.CapturedAt, item.State, frame, atlas, "f9", cancel);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                _log.Add("diagnostics.markFailed", ex.GetType().Name);
-            }
-            finally { frame?.Dispose(); }
-        }
-    }
 
     private void TriggerFeedbackCapture(DateTimeOffset now, RunView state, Frame? live, DeviceStatus device)
     {
@@ -173,7 +120,7 @@ internal sealed partial class Workbench
             {
                 shot = _diagnostics.RecordIncidentFromFrame("user_mark", "f11", item.CapturedAt,
                     frame, item.State, atlas, item.FlightSpeed);
-                if (item.Settings.Developer) WriteQuickCapture(item.Index, item.CapturedAt, item.State, frame, atlas, "f11", _shotStop.Token);
+                if (item.Settings.Developer) WriteQuickCapture(item, frame, atlas, _shotStop.Token);
             }
         }
         catch (Exception ex)
@@ -188,13 +135,13 @@ internal sealed partial class Workbench
         _feedbackMark = new(item.Index, file, shot != null, complete);
     }
 
-    private void WriteQuickCapture(int index, DateTimeOffset capturedAt, RunView state, Frame frame, AtlasInfo atlas, string prefix, CancellationToken cancel)
+    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, AtlasInfo atlas, CancellationToken cancel)
     {
-        string dayFolder = Path.Combine(QuickCaptureRoot, capturedAt.ToString("yyyy-MM-dd"));
-        string file = $"{prefix}_{capturedAt:HHmmss_fff}_n{index:D4}_{frame.Width}x{frame.Height}.png";
+        string dayFolder = Path.Combine(QuickCaptureRoot, item.CapturedAt.ToString("yyyy-MM-dd"));
+        string file = $"f11_{item.CapturedAt:HHmmss_fff}_n{item.Index:D4}_{frame.Width}x{frame.Height}.png";
         WriteScreenshotAs(dayFolder, file, frame, cancel);
 
-        var live = state.Live;
+        var live = item.State.Live;
         double? poseMapX = live.Pose is { } p && atlas.MetersPerPixel > 0 ? Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
         double? poseMapY = live.Pose is { } p2 && atlas.MetersPerPixel > 0 ? Math.Round(atlas.Height / 2.0 - p2.Y / atlas.MetersPerPixel, 2) : null;
         double? targetMapX = live.Target is { } t && atlas.MetersPerPixel > 0 ? Math.Round(t.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
@@ -202,14 +149,14 @@ internal sealed partial class Workbench
 
         var record = new
         {
-            index,
+            index = item.Index,
             file,
-            capturedAt = capturedAt.ToString("O"),
+            capturedAt = item.CapturedAt.ToString("O"),
             frameSequence = frame.Sequence,
             width = frame.Width,
             height = frame.Height,
-            plugin = state.Plugin,
-            runState = state.State.ToString(),
+            plugin = item.State.Plugin,
+            runState = item.State.State.ToString(),
             status = live.Status,
             goalIndex = live.GoalIndex,
             mapId = atlas.Id,

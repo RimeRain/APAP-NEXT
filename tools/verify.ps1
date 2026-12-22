@@ -29,6 +29,7 @@ $required = $flightRoutes + @($profiles.Keys) + @(
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
+    'content/games/azur-promilia/visual/ja-JP/daily-chests.json',
     'content/games/azur-promilia/visual/ja-JP/screens.json', 'content/games/azur-promilia/visual/ja-JP/boss-names.json',
     'content/games/azur-promilia/icons/egg.webp', 'content/games/azur-promilia/icons/special.webp',
     'content/games/azur-promilia/icons/cursor-500185.png', 'content/games/azur-promilia/icons/cursor-500360.png',

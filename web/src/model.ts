@@ -239,6 +239,8 @@ export type Snapshot = {
 }
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
 export type Home = {
+  sessionChild?: boolean
+  sessionLogin?: boolean
   cycles: Cycles
   settings: Settings
   atlas: Atlas
@@ -338,7 +340,21 @@ export interface UpdateStatus {
   bytes: number
 }
 
+export type SessionCheck = {
+  ready: boolean
+  canRepair: boolean
+  canRestore: boolean
+  items: { key: string; ok: boolean; detail?: string }[]
+  error?: string | null
+}
+
 export interface Commands {
+  sessionCheck: [void, SessionCheck]
+  sessionRepair: [void, SessionCheck]
+  sessionRestore: [void, SessionCheck]
+  sessionSwitch: [void, boolean]
+  sessionLaunch: [void, boolean]
+  sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]
   setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]

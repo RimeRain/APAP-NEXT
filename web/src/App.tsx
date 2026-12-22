@@ -10,6 +10,7 @@ import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } 
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
 import { OcrDialog } from './Readiness'
+import { SessionSwitch, SessionWindow } from './Session'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
 const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
@@ -52,6 +53,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
     <nav aria-label={t('nav.title')}>
       <div className="rail-group"><span className="group-label">{t('nav.overview')}</span>
         {item('home', 'home', House)}
+        {home?.sessionChild && item('session', 'session', Monitor)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
@@ -133,10 +135,18 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
-  const status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'
-  const indicator = status === 'device.live' ? 'good'
-    : ['device.noFrame', 'device.black'].includes(status) ? 'failed'
-      : data?.device.windowId ? 'paused' : ''
+  let status = !desktop ? 'shell.preview' : data?.device.state || 'shell.connecting'
+  if (home?.sessionChild) {
+    switch (status) {
+      case 'device.idle': status = active || starting ? 'session.waitingGame' : 'session.connected'; break
+      case 'device.missing': status = 'session.waitingGame'; break
+      case 'device.live': status = 'session.captureLive'; break
+      case 'device.noFrame': case 'device.black': status = 'session.captureError'; break
+    }
+  }
+  const indicator = ['device.live', 'session.connected', 'session.captureLive'].includes(status) ? 'good'
+    : ['device.noFrame', 'device.black', 'session.captureError'].includes(status) ? 'failed'
+      : status === 'session.waitingGame' || data?.device.windowId ? 'paused' : ''
   return <header className="topbar">
     {page === 'home' ? <div className="home-title">
       <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
@@ -147,7 +157,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     })}</small>}
-    {page === 'home' && <PaletteChoice />}
+    {page === 'home' && <><SessionSwitch /><PaletteChoice /></>}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
@@ -155,20 +165,20 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     <IconButton icon={dark ? Sun : Moon} label={t(dark ? 'shell.light' : 'shell.dark')} onClick={toggle} />
     {(page !== 'home' || active || starting || data?.hatchVisit) && <>
     <div className="divider" />
-    <button className="button compact" disabled={!active} onClick={() => {
+    {page !== 'session' && <button className="button compact" disabled={!active} onClick={() => {
       void request(paused ? 'resume' : 'pause').then(receive, report)
     }}>
       {paused ? <Play size={16} /> : <CirclePause size={16} />}{t(paused ? 'task.goOn' : 'task.pause')}
-    </button>
+    </button>}
     <button className="button compact stop" disabled={!desktop || (!!data && !active && !starting && !data.hatchVisit && !data.device.windowId && !data.device.heldCount)}
       onClick={emergencyStop} title={t('task.stopAll')}>
       <Square size={13} fill="currentColor" />{t('task.stop')}
-      {data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}
+      {home?.sessionChild ? <kbd>F10</kbd> : data?.device.hotkeyReady && home && <kbd>{home.settings.device.stopKey}</kbd>}
     </button>
     <button className="button compact" disabled={!desktop}
       onClick={() => { void request('feedbackMark').catch(report) }} title={t('task.captureFeedbackHint')}>
       <Archive size={14} />{t('task.captureFeedback')}
-      <kbd>F11</kbd>
+      {!home?.sessionChild && <kbd>F11</kbd>}
     </button>
     </>}
   </header>
@@ -212,6 +222,7 @@ function Shell() {
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
             {home?.awaitingStartup && <ConfirmStartup />}
             {page === 'home' && <Dashboard />}
+            {page === 'session' && home?.sessionChild && <SessionWindow />}
             {page === 'dailyChests' && <DailyChestsWorkspace />}
             {page === 'history' && <DiscoveryMap />}
             {page === 'workflow' && <Workflow />}

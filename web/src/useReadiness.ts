@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { request } from './bridge'
-import type { Commands } from './model'
+import type { Commands, SessionCheck } from './model'
 import { t } from './text'
 import { notify, report } from './ui'
 
-export function useReadiness(ready: boolean, dashboard: boolean) {
+export function useReadiness(ready: boolean, dashboard: boolean, child: boolean) {
+  const [session, setSession] = useState<SessionCheck | null>()
   const [revision, refresh] = useState(0)
   const [check, setCheck] = useState<Commands['readiness'][1] | null>()
   const [prompt, setPrompt] = useState<'required' | 'install'>()
@@ -12,6 +13,7 @@ export function useReadiness(ready: boolean, dashboard: boolean) {
   const installing = pending || !!check?.ocr.installing
   const polling = dashboard || !!prompt || !!check?.ocr.installing
   function recheck() {
+    setSession(undefined)
     setCheck(undefined)
     refresh(n => n + 1)
   }
@@ -29,6 +31,10 @@ export function useReadiness(ready: boolean, dashboard: boolean) {
         if (live) setCheck(old => JSON.stringify(old) === JSON.stringify(next) ? old : next)
       } catch { if (live) setCheck(null) }
       finally {
+        if (live && child && dashboard) {
+          const result = await request('sessionCheck').catch(() => null)
+          if (live) setSession(result)
+        }
         busy = false
         if (live && polling) timer = setTimeout(probe, delay)
       }
@@ -40,7 +46,7 @@ export function useReadiness(ready: boolean, dashboard: boolean) {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', probe)
     }
-  }, [ready, polling, revision])
+  }, [ready, polling, revision, child, dashboard])
 
   function handleStartError(error: unknown) {
     if (!(error instanceof Error) || error.message !== 'ocr.required') throw error
@@ -59,5 +65,5 @@ export function useReadiness(ready: boolean, dashboard: boolean) {
     } catch (error) { report(error) }
     finally { setPending(false); recheck() }
   }
-  return { check, recheck, prompt, setPrompt, installing, install, handleStartError }
+  return { check, recheck, session, prompt, setPrompt, installing, install, handleStartError }
 }

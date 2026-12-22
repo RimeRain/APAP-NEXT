@@ -24,4 +24,9 @@
     <Content Include="../../content/**/*" Link="content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Update="../../content/games/azur-promilia/routes/local/**/*" CopyToPublishDirectory="Never" />
   </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
+    <Content Include="../../.local/session/net10/apap_child_session_host.exe;../../.local/session/net10/apap_child_session_host.dll;../../.local/session/net10/apap_child_session_host.deps.json;../../.local/session/net10/apap_child_session_host.runtimeconfig.json" Condition="Exists('../../.local/session/net10/apap_child_session_host.exe')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
+  </ItemGroup>
 </Project>

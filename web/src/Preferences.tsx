@@ -8,6 +8,7 @@ import { t } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
 import { OcrLine } from './Readiness'
+import { SessionRestore } from './Session'
 import './preferences.css'
 
 const tabs = [
@@ -185,6 +186,7 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
   </button>
 }
 function Keys({ settings, update }: SectionProps) {
+  const { home } = useWorkspace()
   const { device, bindings } = settings
   return <>
     <section className="panel panel-section stack">
@@ -201,7 +203,7 @@ function Keys({ settings, update }: SectionProps) {
             </select>
           </Field>)}
         <Field label={t('settings.stop')}>
-          <KeyCapture value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />
+          {home?.sessionChild ? <span>{t('session.key')}</span> : <KeyCapture value={device.stopKey} hotkey onChange={stopKey => update({ device: { ...device, stopKey } })} />}
         </Field>
       </div>
     </section>
@@ -352,6 +354,7 @@ function General({ settings, update }: SectionProps) {
   const { run, busy } = useAction()
   return <>
     <UpdatePanel />
+    <SessionRestore />
     <section className="panel panel-section stack">
       <Caption><span className="h-stack"><Languages size={17} />{t('settings.language')}</span></Caption>
       <div className="two">

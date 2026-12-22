@@ -10,7 +10,7 @@ import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
 
-export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
@@ -23,13 +23,14 @@ function preferred(routes: Home['routes'], mapId: string, ...ids: (string | unde
 
 export function useWorkspaceState() {
   const [page, setPage] = useState<Page>('home')
+  const [sessionLogin, setSessionLogin] = useState(false)
   const [home, setHome] = useState<Home>()
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [tab, setTab] = useState<Preferences>('device')
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>()
   const ready = !!home
-  const resources = useReadiness(ready, page === 'home')
+  const resources = useReadiness(ready, page === 'home', !!home?.sessionChild)
   useEffect(() => {
     if (!ready) return
     let live = true
@@ -90,6 +91,10 @@ export function useWorkspaceState() {
       if (!live) return
       receive(data.snapshot)
       setHome(data)
+      if (data.sessionChild) {
+        setSessionLogin(!!data.sessionLogin && data.snapshot.state === 'idle' && !data.snapshot.hatchVisit)
+        setPage('session')
+      }
       setSelected(preferred(data.routes, data.atlas.id, data.snapshot.routeId, data.preferredRoute))
     }, err => { if (live) setFailure(message(err)) })
     return () => { live = false }
@@ -194,6 +199,7 @@ export function useWorkspaceState() {
     } finally { setSavingSettings(false) }
   }
   function go(next: Page) {
+    if (next !== 'session') setSessionLogin(false)
     if (next !== 'history') setHighlight(undefined)
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
   }
@@ -259,7 +265,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    updateStatus, setUpdateStatus, resources, japanese, switchJapanese,
+    updateStatus, setUpdateStatus, resources, japanese, switchJapanese, sessionLogin,
     page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,

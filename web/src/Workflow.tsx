@@ -46,6 +46,7 @@ export default function Workflow() {
   const selectable = all.filter(r => r.kind !== 'shutdown')
   const enabled = plan.rows.filter(runnable)
   const blocked = flatten(enabled, true).find(r => disabledPlugins.includes(r.kind))
+  const blockedPower = home?.sessionChild && enabled.some(r => r.kind === 'shutdown')
   const expanded = all.length > 0 && all.every(r => open.includes(r.id))
   const power = flow?.phase === 'task.shutdown'
   const current = active && flow ? all.find(r => power ? r.kind === 'shutdown' : r.id === flow.step) : undefined
@@ -179,6 +180,7 @@ export default function Workflow() {
             <button className="wf-start" disabled={locked} onClick={() => pick('')}><Plus />{t('wf.add')}</button>
           </>}</div>}
         </div>
+        {blockedPower && <span className="warning">{t('session.power')}</span>}
         {blocked && <button className="warning" onClick={() => go('plugins')}>{t('plugins.blocked', { name: t('task.' + blocked.kind) })}</button>}
         {showing && <WorkflowPicker depth={branchDepth(plan.rows,target)} rows={all} inside={target} pick={pick} add={add} />}
         {active && flow && (review || flow.left > 0) && <div className="wf-notice" role="status">
@@ -201,7 +203,7 @@ export default function Workflow() {
           <span className="fill" />
           <button disabled={locked} aria-pressed={timer} onClick={() => setTimer(!timer)}><Clock />{t('wf.timer')}</button>
           {active && flow ? <button className="wf-stop" onClick={emergencyStop}><Square size={13} fill="currentColor"/>{t(power ? 'wf.cancelPower' : 'wf.stop')}</button>
-            : <button className="wf-start" disabled={!!blocked || locked || !enabled.some(r => r.kind !== 'shutdown') || (timer && !clock)} onClick={execute}><Play size={15} fill="currentColor"/>{t(timer ? 'wf.confirmTimer' : 'wf.start')}</button>}
+            : <button className="wf-start" disabled={blockedPower || !!blocked || locked || !enabled.some(r => r.kind !== 'shutdown') || (timer && !clock)} onClick={execute}><Play size={15} fill="currentColor"/>{t(timer ? 'wf.confirmTimer' : 'wf.start')}</button>}
         </footer>
       </div>
       <aside className={info ? 'visible' : ''}>

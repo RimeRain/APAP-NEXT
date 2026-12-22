@@ -166,7 +166,7 @@ internal sealed partial class Workbench
         catch (Exception e) when (e is IOException or DataError or JsonException or UnauthorizedAccessException or OpenCvSharp.OpenCVException) { NoteFault(e); }
         try
         {
-            if (File.Exists(OverlayFile))
+            if (!_child && File.Exists(OverlayFile))
             {
                 var saved = JsonFile.Read<OverlayOptions>(OverlayFile);
                 if (saved.SpeciesSlots == null && !string.IsNullOrWhiteSpace(saved.Species))
@@ -187,6 +187,7 @@ internal sealed partial class Workbench
 
     internal void SaveOverlay(OverlayOptions options, bool reset = false, Pixel? offset = null)
     {
+        if (_child) throw new DataError("session.guard.overlay");
         lock (_control)
         {
             if (_closed) return;

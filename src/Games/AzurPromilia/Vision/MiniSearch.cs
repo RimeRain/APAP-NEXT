@@ -17,9 +17,18 @@ internal sealed class MiniSearch : IDisposable
     private readonly double metersX, metersY;
 
     private readonly TerrainQuality quality;
+    private readonly byte[] luminance;
+    private readonly CameraQuality? cameraQuality;
+    public int? CameraScore(WorldPoint p)
+    {
+        int x = (int)Math.Round(p.X / metersX), y = (int)Math.Round(p.Y / metersY);
+        return x < 50 || y < 50 || x >= terrain.Width - 50 || y >= terrain.Height - 50
+            ? 0 : cameraQuality?.At(x, y);
+    }
     public byte TerrainScore(WorldPoint p) => quality.At(p.X / metersX, p.Y / metersY);
 
-    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale, string? cacheDirectory, string digest)
+    public MiniSearch(Mat atlas, double metersPerPixel, double miniScale, string? cacheDirectory, string digest,
+        string? bundledDirectory)
     {
         int width = (int)Math.Round(atlas.Width * metersPerPixel / miniScale);
         int height = (int)Math.Round(atlas.Height * metersPerPixel / miniScale);
@@ -30,14 +39,33 @@ internal sealed class MiniSearch : IDisposable
         using var scaled = new Mat();
         Cv2.Resize(atlas, scaled, new Size(width, height), interpolation: InterpolationFlags.Area);
         terrain = Texture(scaled);
-        quality = new TerrainQuality(terrain, cacheDirectory, digest);
+        Cv2.Blur(scaled, scaled, new Size(5, 5));
+        scaled.GetArray(out luminance);
+        quality = new TerrainQuality(terrain, cacheDirectory, digest, bundledDirectory);
+        cameraQuality = CameraQuality.Load(cacheDirectory, digest, width, height)
+            ?? CameraQuality.Load(bundledDirectory, digest, width, height);
         Reduce(terrain, overview);
         ignore = new Mat(Tile, Tile, MatType.CV_8UC1, Scalar.White);
         Cv2.Circle(ignore, new Point(Half, Half), Half - 1, Scalar.Black, -1);
         Cv2.Circle(ignore, new Point(Half, Half), 12, Scalar.White, -1);
     }
 
-    private static Mat Texture(Mat gray)
+    public CameraBearing? Camera(Frame frame, PixelRect area, WorldPoint point, double score)
+    {
+        int x = (int)Math.Round(point.X / metersX), y = (int)Math.Round(point.Y / metersY);
+        if (x < 50 || y < 50 || x >= terrain.Width - 50 || y >= terrain.Height - 50) return null;
+        using var source = frame.View();
+        using var crop = source.Crop(area);
+        using var gray = crop.Gray();
+        using var normalized = new Mat();
+        Cv2.Resize(gray, normalized, new Size(Diameter, Diameter), interpolation:
+            area.Width > Diameter ? InterpolationFlags.Area : InterpolationFlags.Linear);
+        Cv2.Blur(normalized, normalized, new Size(5, 5));
+        normalized.GetArray(out byte[] hud);
+        return CameraBearing.Read(luminance, terrain.Width, y * terrain.Width + x, hud, score);
+    }
+
+    internal static Mat Texture(Mat gray)
     {
         // Local contrast removes the brightness change caused by the translucent camera cone.
         using var smooth = new Mat();

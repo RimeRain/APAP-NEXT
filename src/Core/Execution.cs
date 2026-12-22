@@ -13,6 +13,9 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     public JobPlan? Plan { get; init; }
 
     public bool AllLinesHeld(IReadOnlySet<string> held) => Lines is { Length: > 0 } && Lines.All(held.Contains);
+
+    public bool SkipCompleted(IReadOnlyDictionary<string, bool>? results) =>
+        Resume && Plan?.ResumeByRoute == true && results?.GetValueOrDefault(RouteId) == true;
 }
 public sealed record PluginSpec(string Id, string NameKey, string Version, string[] Fields, params OutputField[] Extra)
 {
@@ -34,6 +37,7 @@ public interface IActivity : IDisposable
 }
 
 public sealed record ProductionProgress(int? Recipe, int Completed, int Total, int Occupied);
+public sealed record SteeringView(double? Degrees, string Source, long CaptureId, long CapturedMs);
 
 public sealed record ProgressView(
     string Status = "task.idle", string Page = "", string Overlay = "",
@@ -41,7 +45,7 @@ public sealed record ProgressView(
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
-    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null);
+    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
@@ -58,6 +62,7 @@ public sealed class RunContext
     private long _lease;
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
+    internal volatile bool WasPaused;
 
     internal RunContext(long id, RunJournal journal, RecentLog log, Action<long, InputAction> dispatch)
     {
@@ -203,6 +208,7 @@ public sealed partial class Engine : IAsyncDisposable
     private RunState _state;
     private RunContext? _run;
     private Job[] _jobs = [];
+    private Job[] _upcoming = [];
     private int _index;
     private string _label = "";
     private int _count;
@@ -257,7 +263,7 @@ public sealed partial class Engine : IAsyncDisposable
             long count = 0;
             return new(_run?.Id ?? 0, _state, job?.Plugin ?? (_flow == null ? "" : "wait"), job?.Lines?.FirstOrDefault() ?? job?.RouteId ?? "",
                 job == null ? "" : _label, job == null ? 0 : _count,
-                _round, job?.Rounds ?? 0, includeQueue && Active && _flow == null ? _jobs[(_index + 1)..] : [],
+                _round, job?.Rounds ?? 0, includeQueue && Active && _flow == null ? _upcoming : [],
                 live, job == null || !includeTrack ? [] : _run?.Track(out count, _run.Id == knownRun ? knownCount : -1) ?? [], count, _flow);
         }
     }
@@ -276,6 +282,7 @@ public sealed partial class Engine : IAsyncDisposable
             // Zero rounds loops without an end; validation allows it only where it is meaningful.
             _jobs = jobs.Select(j => j with { Rounds = j.Rounds == 0 ? 0 : Math.Clamp(j.Rounds, 1, 999) }).ToArray();
             _index = 0;
+            _upcoming = [];
             _flow = progress;
             _round = 1;
             _label = "";
@@ -329,6 +336,7 @@ public sealed partial class Engine : IAsyncDisposable
         {
             if (_state != RunState.Running) return;
             _state = RunState.Paused;
+            if (_run != null) _run.WasPaused = true;
             ReleaseLocked();
             _log.Add("task.paused");
         }
@@ -401,10 +409,9 @@ public sealed partial class Engine : IAsyncDisposable
         {
             await _journal.FlushAsync(lifetime).ConfigureAwait(false);
             results = _journal.RouteResults(resume.Plugin);
-            selection = selection.Where(job => !SkipGreen(job)).ToArray();
+            selection = selection.Where(job => !job.SkipCompleted(results)).ToArray();
             if (selection.Length < end - first) _log.Add("task.resumeSkipped", (end - first - selection.Length).ToString());
         }
-        bool SkipGreen(Job job) => job is { Plan.ResumeByRoute: true, Resume: true } && results?.GetValueOrDefault(job.RouteId) == true;
         using var scope = selection.Length > 0 ? _journal.BeginBatch(batch, selection) : null;
         bool partial = false, completed = selection.Length == 0;
         int slotIndex = 0;
@@ -416,7 +423,7 @@ public sealed partial class Engine : IAsyncDisposable
             while (leader.Lines != null && next < end && jobs[next].Lines != null &&
                 jobs[next].Plugin == leader.Plugin && jobs[next].Rounds == leader.Rounds &&
                 jobs[next].IntervalSec == leader.IntervalSec) next++;
-            if (SkipGreen(leader)) continue;
+            if (leader.SkipCompleted(results)) continue;
             int firstSlot = slotIndex;
             slotIndex += next - startIndex;
             var pending = Enumerable.Range(startIndex, next - startIndex).ToList();
@@ -432,17 +439,19 @@ public sealed partial class Engine : IAsyncDisposable
                         lifetime.ThrowIfCancellationRequested();
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
                         var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send) { Plugin = job.Plugin };
+                        var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
                         {
                             lifetime.ThrowIfCancellationRequested();
                             _run = run;
+                            run.WasPaused = _state == RunState.Paused;
                             _index = index;
+                            _upcoming = flow == null ? slot.Upcoming(selection) : [];
                             _round = round;
                             _label = "";
                             _count = 0;
                         }
                         var startedAt = DateTimeOffset.UtcNow;
-                        var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         long start = run.NowMs;
                         string result = "task.stopped";
                         bool began = false;
@@ -506,7 +515,8 @@ public sealed partial class Engine : IAsyncDisposable
                             _journal.RecordModule(entry);
                             report?.Invoke(entry, retry < limit && result is "task.failed" or "task.unavailable");
                             _journal.Finish(run.Id, result, run.Live.GoalIndex, elapsed,
-                                result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "");
+                                result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "",
+                                slot.SampleKey(job, ok, run.WasPaused, run.Live.GoalIndex, goalCount));
                             _log.Add(result);
                         }
                         if (result is "task.failed" or "task.unavailable")

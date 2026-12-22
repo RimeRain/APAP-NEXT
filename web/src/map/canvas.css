@@ -116,8 +116,12 @@
 .measured-heading { display: block; width: 21px; height: 21px; }
 .measured-pin .measured-heading { position: absolute; inset: 2px; width: 24px; height: 24px; }
 .measured-fov {
-  position: absolute; inset: -40px; z-index: -1; clip-path: polygon(50% 50%, 3% 0, 97% 0);
+  position: absolute; inset: -40px; z-index: -1;
+  clip-path: polygon(50% 50%, 0 8.045%, 0 0, 100% 0, 100% 8.045%);
   background: radial-gradient(#f59e0b7a, #f59e0b00 67%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .measured-fov { transition: transform 160ms ease-out; }
 }
 .discovery-icon { width: 18px; height: 18px; object-fit: contain; flex: none; }
 .discovery-filters {
@@ -148,6 +152,7 @@
   box-shadow: 0 2px 6px #0005; font-weight: 800; transition: transform 150ms, box-shadow 150ms;
 }
 .discovery-pin:not(.illustrated)::before { content: '!'; }
+.map-symbol .discovery-pin.estimated { outline: 2px dashed #f59e0b; outline-offset: 2px; }
 .discovery-pin.egg:not(.illustrated)::before { content: '◇'; }
 .discovery-pin img { display: none; pointer-events: none; object-fit: contain; max-width: none; }
 .discovery-pin.illustrated img { display: block; width: 22px; height: 22px; }

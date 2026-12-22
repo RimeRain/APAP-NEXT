@@ -49,6 +49,32 @@ internal static partial class Program
         var left = Sample(1, 100, 208, Track("l", "r"));
         var right = Sample(2, 101, 207, Track("r"));
         Check(Ids(left, right).Length == 2, "co-visible tracks stay independent");
+        var span = PatrolEstimate.Bearing(new("felis"), new(40, 100), 1, 0, .5845, 73);
+        Check(span.Start.X < 100 && span.End.X is > 113 and < 120, "3D distance bounds a bearing without becoming planar distance");
+        var pending = Sample(31, 85, 1, Track("rim") with { Estimate = span });
+        pending = pending with { Item = pending.Item with { Detail = "discovery.estimate|7|6" } };
+        var sites = new KiboMap("felis", "v1", [Site("target", 100), Site("far", 140)]);
+        var preview = service.MapPage(service.Group([pending], _ => sites), 1, 10, _ => sites);
+        Check(preview.Items is [{ Position.X: 100, Habitat: null, Counts.Key: "discovery.estimate" }],
+            "one feasible habitat yields a labelled preview without a measured association");
+        var ambiguous = sites with { Sites = [Site("target", 100), Site("other", 110)] };
+        Check(service.Group([pending], _ => ambiguous).Rows.Single().Position.X == 85, "preserve ambiguity on one ray");
+        var crossing = Sample(32, 100, 1, Track("cross") with { FirstMs = 13000, LastMs = 16000,
+            Estimate = new(new(100, 60), new(100, 130)) });
+        Check(service.Group([pending, crossing], _ => ambiguous).Rows is [{ Position.X: 100 }] &&
+            service.Group([pending, crossing with { Proof = crossing.Proof! with { Peers = ["rim"] } }], _ => ambiguous).Rows.Count == 2,
+            "a second bearing resolves one shared site without merging co-visible tracks");
+        Check(Ids(pending, pending with { Item = pending.Item with { Id = 35, Source = "patrol:8" } }).Length == 2,
+            "coincident display midpoints alone cannot merge unrelated sightings");
+        var precise = Sample(33, 101, 205, Track("measured") with { FirstMs = 3200, LastMs = 4200 });
+        Check(Ids(precise, pending).SequenceEqual([33L]) && Ids(precise, precise with {
+            Item = precise.Item with { Id = 34, Position = new(110, 100) } }, pending).Length == 3,
+            "only an unambiguous short handoff can replace a distant preview");
+        var outside = pending with { Proof = pending.Proof! with { Unlocated = true } };
+        var outsideBatch = service.Group([outside]);
+        Check(service.MapPage(outsideBatch, 1, 10, _ => sites).Items is [{ Unlocated: true }] &&
+            outsideBatch.OverlayPins(new("felis"), true, true, DiscoverySnapshot.ScanDay(noon)).Length == 0,
+            "out-of-map confirmation stays in the list without a player-position pin");
         var image = Track("img") with { Image = "identical", Origin = new(92, 96) };
         Check(Ids(a with { Proof = image }, Sample(3, 350, 201, image with { Origin = new(342, 96) }))
             .SequenceEqual([1L]), "one view cannot substantiate remote coordinates");
@@ -147,6 +173,16 @@ internal static partial class Program
         Check(service.MapPage(peerBatch, 1, 1, _ => atlas).Items is [{ Habitat: null, Association: "occupied" }] &&
             service.MapPage(peerBatch, 2, 1, _ => atlas).Items is [{ Habitat: null, Association: "occupied" }],
             "a station claimed by two distinct same-day sightings is never assigned twice across pages");
+        DiscoveryMeasurement At(DiscoveryMeasurement reading, DateTimeOffset instant) =>
+            reading with { Item = reading.Item with { Time = instant } };
+        var refresh = new DateTimeOffset(2026, 12, 16, 4, 0, 0, TimeSpan.FromHours(8));
+        var separate = Batch(At(l, refresh.AddSeconds(-1)), At(r, refresh));
+        Check(service.MapPage(separate, 1, 10, _ => atlas).Items.All(item => item.Habitat?.Id == "a"),
+            "a habitat may be claimed again at 04:00");
+        var midnight = refresh.AddHours(-4);
+        var shared = Batch(At(l, midnight.AddSeconds(-1)), At(r, midnight));
+        Check(service.MapPage(shared, 1, 10, _ => atlas).Items.All(item => item.Association == "occupied"),
+            "midnight does not clear competing claims in one scan day");
         var differentDay = r with { Item = r.Item with { Time = time.AddDays(-1) } };
         var otherMap = r with { Item = r.Item with { MapId = "sprout-valley", Id = 13 } };
         var split = service.MapPage(Batch(l, differentDay, otherMap), 1, 10, key => atlas with { MapId = key });

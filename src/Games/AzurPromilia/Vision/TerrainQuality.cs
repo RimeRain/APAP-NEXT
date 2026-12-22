@@ -10,14 +10,15 @@ internal sealed class TerrainQuality
     private readonly int columns;
     private readonly byte[] cells;
 
-    public TerrainQuality(Mat texture, string? directory, string digest)
+    public TerrainQuality(Mat texture, string? directory, string digest, string? bundledDirectory = null)
     {
         columns = (texture.Width + Step - 1) / Step;
         int rows = (texture.Height + Step - 1) / Step;
-        string? file = directory == null ? null : Path.Combine(directory,
-            $"terrain-v1-{digest}-{texture.Width}x{texture.Height}.bin");
+        string key = $"terrain-v1-{digest}-{texture.Width}x{texture.Height}.bin";
+        string? file = directory == null ? null : Path.Combine(directory, key);
         cells = new byte[columns * rows];
         if (file != null && Read(file)) return;
+        if (bundledDirectory != null && Read(Path.Combine(bundledDirectory, key))) return;
         Array.Clear(cells);
         Build(texture, rows);
         if (file != null) Save(file);

@@ -23,9 +23,13 @@ function Export() {
       </select>
     </Field>
     <button className="button primary" disabled={!desktop || busy} onClick={() => run(async () => {
-      const path = await request('diagnostics', { images })
-      if (path) notify(t('common.exported', { path }))
+      const result = await request('diagnostics', { images })
+      if (result) notify(t(result.complete ? 'common.exported' : 'diagnostics.partial', { path: result.path }))
     })}><Archive size={16} />{t('diagnostics.export')}</button>
+    <button className="button" disabled={!desktop || busy} onClick={() => run(() => request('openExports'))}>
+      <FolderOpen size={16} />{t('diagnostics.openExports')}
+    </button>
+    <small>{t('diagnostics.retention')}</small>
     <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')} disabled={!home || busy || active || savingSettings}
       checked={!!home?.settings.developer} onChange={developer => {
         if (home) void run(() => saveSettings({ ...home.settings, developer }))
@@ -138,6 +142,7 @@ function Overview() {
         <Fact label={t('task.pose')}>{pointLabel(data?.pose)}</Fact>
         <Fact label={t('task.direction')}>{angle(data?.headingDeg)}</Fact>
         <Fact label={t('task.camera')}>{angle(data?.cameraDeg)}</Fact>
+        <Fact label={t('diagnostics.cameraSource')}>{data?.cameraSource && t('diagnostics.camera.' + data.cameraSource)}</Fact>
         <Fact label={t('task.confidence')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
         <Fact label={t('diagnostics.hotkey')}>{device && (device.hotkeyReady ? home?.settings.device.stopKey : t('diagnostics.noKey'))}</Fact>
       </div>

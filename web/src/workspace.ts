@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { desktop, receive, request } from './bridge'
-import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan } from './model'
+import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan, UpdateStatus } from './model'
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
@@ -26,6 +26,38 @@ export function useWorkspaceState() {
   const [failure, setFailure] = useState('')
   const [attempt, retry] = useState(0)
   const [tab, setTab] = useState<Preferences>('device')
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>()
+  const ready = !!home
+  useEffect(() => {
+    if (!ready) return
+    let live = true
+    async function startup() {
+      try {
+        const initial = await request('updateStatus')
+        if (!live) return
+        if (initial.state !== 'idle') { setUpdateStatus(initial); return }
+        if (initial.autoCheck) setUpdateStatus({ ...initial, state: 'checking' })
+        const checked = await request('checkUpdate', { startup: true }).catch(() => initial)
+        if (live) setUpdateStatus(checked)
+      } catch { /* The settings panel offers a manual retry if the host is unavailable. */ }
+    }
+    void startup()
+    return () => { live = false }
+  }, [ready])
+  // Recover the host's final state even when the WebView that started the request was reloaded.
+  useEffect(() => {
+    if (updateStatus?.state !== 'checking' && updateStatus?.state !== 'downloading') return
+    let live = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await request('updateStatus')
+        if (live) setUpdateStatus(current => current === updateStatus ? next : current)
+      } catch {
+        if (live) setUpdateStatus(current => current === updateStatus ? undefined : current)
+      }
+    }, 600)
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [updateStatus])
   const [settingsEdits, setSettingsEdits] = useState<Partial<Settings>>()
   const [savingSettings, setSavingSettings] = useState(false)
   const [historyTab, setHistoryTab] = useState<HistoryTab>('history')
@@ -208,6 +240,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
+    updateStatus, setUpdateStatus,
     page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,

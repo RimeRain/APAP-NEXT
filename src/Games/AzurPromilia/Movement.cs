@@ -9,6 +9,9 @@ public enum DriveResult { Moving, Arrived, Blocked, NoPath, Reanchor, TimedOut, 
 /// <summary>Closed-loop ground steering. Only measured points advance the path cursor.</summary>
 public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalibration calibration, FlightSpeed flightSpeed)
 {
+    internal MapLocator? Locator { get; init; }
+    private long _nextBearingLog;
+    private readonly MouseCourse _course = new();
     private PathCursor? _path;
     private WorldPoint? _previous;
     private WorldPoint? _lastForward;
@@ -18,7 +21,6 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private long _lastProgress;
     private double _speed = settings.MoveMetersPerSecond;
     private double? _beforeTurn;
-    private double? _expectedCamera;
     private int _turnsWithoutMotion;
     private int _lastTurn;
     private double? _travelHeading;
@@ -66,9 +68,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _pulseUntil = _turnUntil = _recoveryUntil = _unorientedAt = _lastAt = _lastProgress = _replanAt = 0;
         // Braking at an airborne bend can reverse the arrow and expose a false camera cone.
         // Keep a bearing only if the incoming displacement independently agreed with it.
-        if (!keepBearing || _travelHeading is not { } travel || _expectedCamera is not { } camera ||
-            Math.Abs(Geometry.Turn(camera, travel)) >= 21)
-            _expectedCamera = null;
+        _course.Reset(keepBearing && _travelHeading is { } travel && _course.Angle is { } camera &&
+            Math.Abs(Geometry.Turn(camera, travel)) < 21);
         _beforeTurn = _travelHeading = null;
         _turnsWithoutMotion = 0;
         _speed = settings.MoveMetersPerSecond;
@@ -119,6 +120,27 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         _path = line.Length > 1 ? new PathCursor(line) : null;
         _replanAt = run.NowMs;
         run.Update(run.Live with { Rejoin = line, Prediction = null });
+    }
+
+    private CameraBearing? ReadCamera(Frame frame, Scene scene, WorldPoint p, RunContext run, out int? score)
+    {
+        score = Locator?.CameraScore(p);
+        return CameraQuality.Allows(score) ? Locator?.Camera(frame, scene, p, run.Live.Confidence) : null;
+    }
+
+    private void Publish(Frame frame, RunContext run, double? facing)
+    {
+        var view = new SteeringView(facing, facing.HasValue ? _course.Source : "lost", frame.CaptureId, frame.CapturedMs);
+        run.Update(run.Live with { Steering = view });
+    }
+
+    internal void StationaryFlight(Frame frame, Scene scene, WorldPoint p, RunContext run)
+    {
+        if (_moving || _script.Busy || !scene.Flying || frame.CapturedMs < _turnUntil) return;
+        _beforeTurn = null;
+        var visual = ReadCamera(frame, scene, p, run, out _);
+        var facing = _course.Observe(visual, null, null, frame.CapturedMs, stationaryFlight: true);
+        Publish(frame, run, facing);
     }
 
     public DriveResult Advance(Frame frame, Scene scene, Waypoint target, WorldPoint p, bool canContinue,
@@ -240,47 +262,21 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         }
 
         if (frame.CapturedMs < _turnUntil) return DriveResult.Moving;
-        if (_beforeTurn is { } prior)
+        var visual = ReadCamera(frame, scene, p, run, out var cameraScore);
+        // While holding forward, the character catches up with the camera. Braking reverses the arrow.
+        double? settled = _moving && now - _forwardSince > 950 && now - _turnUntil > 500 &&
+            now - _lastProgress < 420 && _travelHeading is { } travel && scene.HeadingDeg is { } arrow &&
+            Math.Abs(Geometry.Turn(arrow, travel)) < 22 ? arrow : null;
+        double? facing = _course.Observe(visual, settled, scene.HeadingDeg, frame.CapturedMs);
+        Publish(frame, run, facing);
+        if (_beforeTurn is { } prior && _course.Visual && facing is { } measured)
         {
-            double? afterTurn = scene.CameraDeg ?? (_moving ? scene.HeadingDeg : null);
-            if (afterTurn is { } measuredDeg)
-            {
-                double observed = Geometry.Turn(prior, measuredDeg);
-                bool learning = calibration.Estimate.Learned == null;
-                if (calibration.Observe(_lastTurn, observed))
-                {
-                    _expectedCamera = measuredDeg;
-                    if (learning && calibration.Estimate.Learned != null)
-                        run.Log.Add("nav.yawCalibrated", $"ppd={calibration.PixelsPerDegree:F2}");
-                }
-            }
-            _beforeTurn = null;
+            bool learning = calibration.Estimate.Learned == null;
+            if (calibration.Observe(_lastTurn, Geometry.Turn(prior, measured)) && learning &&
+                calibration.Estimate.Learned != null)
+                run.Log.Add("nav.yawCalibrated", $"ppd={calibration.PixelsPerDegree:F2}");
         }
-        double? facing = scene.CameraDeg;
-        // A terrain edge crossing the translucent cone may jump between two bearings on a stationary frame.
-        // Carry the last commanded bearing over a weak cone. Only measured motion can correct it.
-        if (_expectedCamera is { } expected)
-        {
-            if (facing is { } observedCamera && Math.Abs(Geometry.Turn(expected, observedCamera)) < 21)
-                _expectedCamera = observedCamera;
-            else
-            {
-                facing = expected;
-                // After forward motion settles, the arrow and observed displacement must agree.
-                // Do not trust the reversed arrow during a brake or the animation of a turn.
-                if (_moving && now - _forwardSince > 950 && now - _turnUntil > 500 &&
-                    now - _lastProgress < 420 && _travelHeading is { } travel && scene.HeadingDeg is { } arrow &&
-                    Math.Abs(Geometry.Turn(arrow, travel)) < 22)
-                    facing = _expectedCamera = arrow;
-            }
-        }
-        else
-        {
-            if (scene.Flying && !_moving && facing is { } cone && scene.HeadingDeg is { } arrow &&
-                Math.Abs(Geometry.Turn(arrow, cone)) > 100)
-                facing = arrow;
-            facing = _expectedCamera = facing ?? scene.HeadingDeg ?? _travelHeading;
-        }
+        _beforeTurn = null;
         if (facing == null)
         {
             if (_unorientedAt == 0) _unorientedAt = now;
@@ -290,6 +286,12 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return now - _unorientedAt > 2200 ? DriveResult.Reanchor : DriveResult.Moving;
         }
         _unorientedAt = 0;
+        if (now >= _nextBearingLog)
+        {
+            _nextBearingLog = now + 2000;
+            string source = _course.Source;
+            run.Log.Add("nav.cameraFusion", $"source={source} cell={cameraScore?.ToString() ?? "uncalibrated"} ageMs={_course.Age(frame.CapturedMs)} map={visual?.Angle:F1} prior={visual?.Prior:F2} live={visual?.Live:F2} steering={facing.Value:F1}");
+        }
         double direction = Geometry.Bearing(p, aim);
         double yaw = Geometry.Turn(facing.Value, direction);
         bool aimed = precise && aim.DistanceTo(goal) < .01 &&
@@ -308,10 +310,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 run.Status("nav.heading");
                 return DriveResult.Reanchor;
             }
-            _beforeTurn = scene.CameraDeg is { } before && Math.Abs(Geometry.Turn(facing.Value, before)) < 21
-                ? before : null;
-            _expectedCamera = (facing.Value + _lastTurn / calibration.PixelsPerDegree + 360) % 360;
+            _beforeTurn = _course.Visual ? facing : null;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
+            _course.Turn(_lastTurn, calibration.PixelsPerDegree);
+            Publish(frame, run, _course.Angle);
             _turnUntil = now + 190;
             run.Status("nav.turn");
             return DriveResult.Moving;

@@ -9,6 +9,37 @@ public sealed record KiboSite(string Id, string Kind, string Category, string La
     int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species);
 public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
 
+internal static class PatrolEstimate
+{
+    // A 3D distance is only an upper bound on the planar distance. Keep the feasible
+    // segment so a later measurement can replace the preview without inheriting its error.
+    public static DiscoverySpan Bearing(AtlasInfo atlas, WorldPoint origin, double x, double y,
+        double scale, int? range)
+    {
+        double near = 58 * scale, far = 175;
+        if (range is { } meters && meters >= near)
+            far = Math.Min(far, meters + Math.Max(3, meters * .05));
+        double Edge(double pos, double axis, double limit) => axis == 0 ? double.PositiveInfinity :
+            ((axis > 0 ? limit - .001 : 0) - pos) / axis;
+        far = Math.Min(far, Math.Min(Edge(origin.X, x, atlas.Width * atlas.MetersPerPixel),
+            Edge(origin.Y, y, atlas.Height * atlas.MetersPerPixel)));
+        WorldPoint At(double d) => new(origin.X + x * d, origin.Y + y * d);
+        return new(At(near), At(Math.Max(near, far)));
+    }
+
+    public static bool Corroborates(DiscoveryProof a, DiscoveryProof b, WorldPoint site)
+    {
+        if (a.Track == b.Track || a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true ||
+            a.Estimate is not { } ray || b.Estimate is not { } other ||
+            ray.Start == ray.End || other.Start == other.End ||
+            Math.Max(a.FirstMs, b.FirstMs) - Math.Min(a.LastMs, b.LastMs) is not (>= 0 and <= 20000) ||
+            Geometry.Distance(site, other.Start, other.End) > 3) return false;
+        // Two almost parallel rim sightings cannot resolve a competing habitat farther along the ray.
+        double angle = Math.Abs(Geometry.Turn(Geometry.Bearing(ray.Start, ray.End), Geometry.Bearing(other.Start, other.End)));
+        return angle is >= 20 and <= 160;
+    }
+}
+
 public sealed record KiboAnchor(string Id, string Label, double X, double Y, double Distance);
 public sealed record KiboAssociation(string? Association, KiboAnchor? Habitat = null)
 {
@@ -22,7 +53,7 @@ public sealed record DiscoveryCounts(string Key, int Mini, int World, bool Revie
     {
         if (KiboResources.RunId(item) == null) return null;
         var parts = item.Detail.Split('|');
-        if (parts is not [("discovery.near" or "discovery.bearings"), _, _, ..] ||
+        if (parts is not [("discovery.near" or "discovery.bearings" or "discovery.estimate"), _, _, ..] ||
             parts.Length > 4 || parts.Length == 4 && parts[3] != "review" ||
             !int.TryParse(parts[1], out int mini) || !int.TryParse(parts[2], out int world)) return null;
         return new(parts[0], mini, world, parts.Length == 4);
@@ -67,7 +98,7 @@ public sealed partial class KiboResources
             }
             items.Add(new(item.Id, item.Time, item.Kind, item.Position, item.MapId, item.Source,
                 item.Detail, match.Habitat, match.Association, DiscoveryCounts.Read(item), item.Review,
-                FarmSource(item), Encounter(item), Encounter(item) && item.Detail.EndsWith("|unknown", StringComparison.Ordinal)));
+                FarmSource(item), Encounter(item), snapshot.Unlocated(item)));
         }
         return new(rows.Count, items);
     }
@@ -123,7 +154,7 @@ public sealed partial class KiboResources
                 var match = Match(reading);
                 decisions[id] = match;
                 if (match.Habitat is not { } site) continue;
-                var key = (item.Time.LocalDateTime.Date, site.Id, FarmSource(item));
+                var key = (DiscoverySnapshot.ScanDay(item.Time), site.Id, FarmSource(item));
                 if (!claims.TryGetValue(key, out var ids)) claims[key] = ids = [];
                 ids.Add(id);
             }
@@ -137,6 +168,7 @@ public sealed partial class KiboResources
 
         public KiboAssociation Match(DiscoveryMeasurement reading)
         {
+            if (reading.Proof?.Estimate != null) return KiboAssociation.None;
             var p = reading.Item.Position;
             if (_grid.Count == 0) return new("unavailable");
             if (!double.IsFinite(p.X) || !double.IsFinite(p.Y)) return new("unverified");
@@ -159,6 +191,23 @@ public sealed partial class KiboResources
             double separation = extended ? Separation : 4.2;
             if (next - first < separation) return new("ambiguous");
             return new("matched", new(best.Id, best.Label, best.X, best.Y, first));
+        }
+
+        public WorldPoint? UniqueSite(DiscoveryProof preview, IEnumerable<DiscoveryProof> sameRun)
+        {
+            var span = preview.Estimate!;
+            var candidates = new List<WorldPoint>();
+            foreach (var sites in _grid.Values)
+            foreach (var site in sites)
+            {
+                var point = new WorldPoint(site.X, site.Y);
+                if (Geometry.Distance(point, span.Start, span.End) > 4) continue;
+                if (BossCompetes(point, point, 0)) return null;
+                candidates.Add(point);
+            }
+            if (candidates.Count > 1)
+                candidates.RemoveAll(p => !sameRun.Any(other => PatrolEstimate.Corroborates(preview, other, p)));
+            return candidates is [var unique] ? unique : null;
         }
 
         // Only corroborate an already matched anchor. This wider search never places a pin.

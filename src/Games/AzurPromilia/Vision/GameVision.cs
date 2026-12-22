@@ -12,6 +12,7 @@ public sealed class GameVision : IDisposable
     private LineReader? model;
     private bool modelLoaded;
     private readonly MillLabels millLabels = new();
+    private readonly ArrowTemplates? arrows;
 
     internal bool MillReady(Frame frame)
     {
@@ -23,6 +24,11 @@ public sealed class GameVision : IDisposable
         PageGraph? graph = null, string ocrEngine = "windows")
     {
         rules = ScreenRules.Load(visualRoot, locale);
+        string arrowFile = Path.Combine(visualRoot, "..", "icons", "common", "player-arrow.png");
+        if (!File.Exists(arrowFile))
+            arrowFile = Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "icons", "common", "player-arrow.png");
+        // The bundled crop points south.
+        arrows = ArrowTemplates.Open(arrowFile, 180);
         this.readText = readText;
         this.modelRoot = modelRoot;
         this.graph = graph;
@@ -46,7 +52,7 @@ public sealed class GameVision : IDisposable
         token.ThrowIfCancellationRequested();
         bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
         if (!local) millLabels.Clear();
-        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null);
+        using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null, arrows);
         return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive).ConfigureAwait(false);
     }
 
@@ -56,6 +62,7 @@ public sealed class GameVision : IDisposable
     public void Dispose()
     {
         model?.Dispose();
+        arrows?.Dispose();
         rules.Dispose();
     }
 }

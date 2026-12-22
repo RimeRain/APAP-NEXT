@@ -56,7 +56,7 @@ function DiscoveryPreview({ item, expanded }: { item: Discovery; expanded: boole
           : <><ImageOff size={18}/><small>{t(detail || failure ? 'find.noShot' : 'common.loading')}</small></>}
       </div>
       <div className="point-summary">
-        <strong>{t(item.encounter ? 'find.playerPose' : 'find.miniProof')}</strong>
+        <strong>{t(item.encounter ? 'find.playerPose' : item.counts?.key === 'discovery.estimate' ? 'find.estimate' : 'find.miniProof')}</strong>
         <small>{time(item.time, true)}</small>
         <code>{pointLabel(displayPoint(item), relief)}</code>
         <small>{[observations && t('find.observations', { n: observations }),

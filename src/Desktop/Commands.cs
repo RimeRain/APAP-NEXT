@@ -15,7 +15,7 @@ internal sealed partial class Workbench
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
     private volatile AtlasProgress? _mapProgress;
-    private readonly AppUpdate _update = new();
+    private readonly AppUpdate _update;
     private bool _updating;
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
@@ -71,12 +71,23 @@ internal sealed partial class Workbench
     {
         switch (command)
         {
+            case "confirmUpdate": UpdateInstaller.ConfirmStartup(); return true;
+            case "setAutoCheck":
+                _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
+                return _update.Status();
+            case "setPreviewUpdates":
+                _update.SetPreview(body.GetProperty("enabled").GetBoolean());
+                return _update.Status();
             case "checkUpdate":
-                await _update.CheckAsync(Build, cancel);
+                bool startup = body.TryGetProperty("startup", out var automatic) && automatic.GetBoolean();
+                try { await _update.CheckAsync(Build, cancel, startup); }
+                catch (DataError ex) when (startup) { _log.Add(ex.Key, ex.InnerException?.GetType().Name ?? ""); }
                 return _update.Status();
             case "downloadUpdate":
-                await _update.DownloadAsync(_root, cancel);
+                await _update.DownloadAsync(_root, cancel, body.GetProperty("source").GetString() ?? "auto");
                 return _update.Status();
+            case "testUpdateSource":
+                return await _update.TestSourceAsync(body.GetProperty("source").GetString() ?? "auto", cancel);
             case "cancelUpdate": _update.Cancel(); return true;
             case "updateStatus": return _update.Status();
             case "openReleases":
@@ -108,7 +119,8 @@ internal sealed partial class Workbench
             case "windows": return GameDevice.Windows();
             case "watchPreview": return true;
             case "screenshot": return SaveScreenshot();
-            case "feedbackMark": TriggerFeedbackCapture(); return true;
+            case "feedbackMark": return true; // Already stopped and queued by ReceiveControl.
+            case "openExports": GameDevice.OpenDirectory(Directory.CreateDirectory(ExportFolder).FullName); return true;
             case "copyScreenshot": return await CopyScreenshot(cancel).ConfigureAwait(false);
             case "openScreenshots": GameDevice.OpenDirectory(Directory.CreateDirectory(ShotFolder).FullName); return true;
             case "openData": GameDevice.OpenDirectory(_root); return true;
@@ -119,6 +131,9 @@ internal sealed partial class Workbench
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
+            case "patrolEstimates":
+                await _journal.FlushAsync(cancel).ConfigureAwait(false);
+                break;
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
@@ -214,7 +229,8 @@ internal sealed partial class Workbench
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
+                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = UpdateInstaller.AwaitingStartup,
+                        DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":
@@ -231,6 +247,25 @@ internal sealed partial class Workbench
                 case "chooseMap": return file == null ? null : _library.ImportMap(file, Scale(), Ver());
                 case "calibrate": return _library.Calibrate(Scale(), Ver());
                 case "routes": return _library.Routes();
+                case "patrolEstimates":
+                {
+                    var ids = Body<string[]>(body.GetProperty("ids"));
+                    if (ids.Length > 257 || ids.Any(string.IsNullOrWhiteSpace)) throw new DataError("error.queue");
+                    var history = _journal.RecentDurations(Patrol.Spec.Id);
+                    var estimates = new Dictionary<string, PatrolDuration>();
+                    var maps = new Dictionary<string, GameAssets>();
+                    double panel = _flightSpeed.Effective(Environment.TickCount64);
+                    foreach (string id in ids.Distinct())
+                    {
+                        var line = _library.Get(id);
+                        if (!RoutePurpose.Accepts(line, Patrol.Spec.Id)) continue;
+                        if (!maps.TryGetValue(line.MapId, out var assets)) maps[line.MapId] = assets = _library.AssetsFor(line.MapId);
+                        if (line.PreviewReason(() => (assets.Atlas.Version, assets.Terrain)) != null) continue;
+                        estimates[id] = PatrolDuration.For(line, _settings.PreciseFlight, history,
+                            _settings.MoveMetersPerSecond, panel, line.SpatialVersion == null ? null : assets.Terrain);
+                    }
+                    return estimates;
+                }
                 case "route": return _library.Get(Id(), editing: true);
                 case "saveRoute":
                     var route = Body<Route>(body.GetProperty("route"));
@@ -295,11 +330,12 @@ internal sealed partial class Workbench
                         var packs = workshop.Items().Where(i => i.Active != "").Select(i => new { i.Id, i.Active });
                         var runView = _engine.View();
                         var devStatus = _device.Status;
-                        _diagnostics.Export(file, body.GetProperty("images").GetInt32(), runView,
+                        bool complete = _diagnostics.Export(file, body.GetProperty("images").GetInt32(), runView,
                             _settings, ResolveDiagnosticAtlas(runView), devStatus, VersionText, packs, _text,
                             BuildDailyChestsDiagnosticSummary(runView, devStatus));
+                        return new { path = file, complete };
                     }
-                    return file;
+                    return null;
                 case "workshop":
                     if (!body.GetProperty("refresh").GetBoolean()) return workshop.Items();
                     if (_engine.Active) throw new DataError("settings.running");

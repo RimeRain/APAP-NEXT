@@ -69,12 +69,13 @@ public sealed record Settings(
 public sealed record GameAssets(string VisualRoot, string? ModelRoot, PageGraph Pages,
     AtlasInfo Atlas, string? MapPath, NavMeshPack? NavMesh = null)
 {
-    internal KiboSite[] Teleports { get; init; } = [];
+    public KiboSite[] Teleports { get; internal init; } = [];
     internal Lazy<TerrainGrid?>? Relief { get; init; }
     public TerrainGrid? Terrain => Relief?.Value;
     internal string? TerrainCache { get; init; }
+    internal string? BundledLocalization { get; init; }
 
     public Vision.MapLocator OpenLocator(Settings settings) =>
         new(MapPath ?? throw new DataError("atlas.required"), Atlas.MetersPerPixel,
-            1 / settings.MiniPixelsPerMeter, TerrainCache);
+            1 / settings.MiniPixelsPerMeter, TerrainCache, BundledLocalization);
 }

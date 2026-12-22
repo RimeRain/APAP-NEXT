@@ -1,18 +1,27 @@
 ﻿#Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Path)
+param([Parameter(Mandatory)][string]$Path, [string]$ReleaseTag)
 
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
 $discoveryProfile = 'content/games/azur-promilia/visual/common/discovery/profile-v1.bin'
 $discoveryHash = '21f060fd9242db062cc5682419952d588a8997738abe559d5de24adca202a658'
+$localization = 'content/games/azur-promilia/localization'
+$felis = 'EA5449881CBCAEED984B33C8639D6C0A76D7515630E461275F6AAC455583E9EF-3593x3593.bin'
+$sprout = 'AB9DF3D2CEA05F9A2D3511E6E2F9AF1B3307CDC0BA7E068315433E5FF0E95D4B-3593x3593.bin'
+$profiles = @{
+    "$localization/camera-radial100-v1-$felis" = '9DC213BA1B82544DCE1F8D9E1654B93D238230D6F4A6C4A0028C3FB5B6908368'
+    "$localization/terrain-v1-$felis" = '7BFD8042CEDA972E67749C4D17FD536AB197B53F69907293BDA6F0AC75AE888F'
+    "$localization/camera-radial100-v1-$sprout" = '38614F0BC6FE35697BAA0D8DFDA53C20C7B2E26D82C0EFA3DF58AB1BE96DFEFC'
+    "$localization/terrain-v1-$sprout" = '0B2219E36255FCCF9A0F4F26C9AF0AD43FF5433BB5D64EADDF8F54C3A4F3C800'
+}
 # Lines that ship on one machine only: the folder is left out of the repository, see .gitignore.
 $localLines = '^content/games/azur-promilia/routes/local/[A-Za-z0-9._-]+\.json$'
 $flightRoutes = @(
     1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
     1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
 )
-$required = $flightRoutes + @(
+$required = $flightRoutes + @($profiles.Keys) + @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
     'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll',
@@ -28,6 +37,7 @@ $required = $flightRoutes + @(
     'content/games/azur-promilia/models/zh-CN/det.onnx', 'content/games/azur-promilia/models/zh-CN/rec.onnx',
     'content/games/azur-promilia/models/zh-CN/keys.txt',
     'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
+    'content/games/azur-promilia/icons/common/player-arrow.png',
     'content/games/azur-promilia/icons/zh-CN/combo_label_1080p.png',
     'content/games/azur-promilia/icons/zh-CN/main_guide_book_1920x1080_0_0.png',
     'content/games/azur-promilia/icons/zh-CN/home_kibo_manage_1920x1080_1776_943.png',
@@ -43,7 +53,7 @@ $required = $flightRoutes + @(
     'content/games/azur-promilia/daily-chests/sprout-valley.chests.json',
     'content/games/azur-promilia/daily-chests/sprout-valley.baked.json',
     'content/games/azur-promilia/daily-chests/best.onnx',
-    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'SHA256SUMS.txt'
+    'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
 )
 $source = @{}
 $zip = $null
@@ -79,6 +89,10 @@ try {
     if (!($source.Keys -like 'notices/*') -or !($source.Keys -like 'web/assets/*.js')) {
         throw '缺少依赖声明或前端资源'
     }
+    $reader = [IO.StreamReader]::new((Open-ReleaseStream 'release-tag.txt'))
+    try { $tag = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
+    if ($tag -cnotmatch '^(alpha-|beta-|rc-)?v(\d+\.\d+\.\d+)$' -or ($ReleaseTag -and $tag -cne $ReleaseTag)) { throw "Invalid release tag: $tag" }
+    if ($item.PSIsContainer -and [Reflection.AssemblyName]::GetAssemblyName((Join-Path $item.FullName 'APAP-NEXT.dll')).Version.ToString(3) -ne $Matches[2]) { throw 'Release version mismatch' }
     $reader = [IO.StreamReader]::new((Open-ReleaseStream 'SHA256SUMS.txt'))
     try { $records = $reader.ReadToEnd().TrimEnd() -split '\r?\n' }
     finally { $reader.Dispose() }
@@ -97,13 +111,14 @@ try {
             ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes -and $name -cnotmatch $localLines) -or
             (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr -and !$isBundledDailyChestsModel) -or
             ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and !$isBundledDailyChestsConfig -and !$isBundledDailyChestsTemplate -and $name -cnotmatch $localLines) -or
-            ($name -like '*.bin' -and $name -cne $discoveryProfile) -or
+            ($name -like '*.bin' -and $name -cne $discoveryProfile -and $name -cnotin $profiles.Keys) -or
             ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait -and !$isBundledDailyChestsTemplate)) {
             throw "包含发布范围外的数据 $name"
         }
         $stream = Open-ReleaseStream $name
         try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
         finally { $stream.Dispose() }
+        if ($profiles.ContainsKey($name) -and $actual -ne $profiles[$name]) { throw "定位缓存与发布版本不符 $name" }
         if ($expected -ne $actual) { throw "校验失败 $name" }
         if ($name -eq $discoveryProfile -and $actual -ne $discoveryHash) { throw "发现图标特征与发布版本不符 $name" }
     }

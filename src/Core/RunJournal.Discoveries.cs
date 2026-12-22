@@ -29,13 +29,8 @@ public sealed partial class RunJournal
             var d = new Discovery(r.GetInt64(0), Local(r.GetInt64(1)), r.GetString(2),
                 new(r.GetDouble(3), r.GetDouble(4)), r.GetString(5), r.GetString(6), r.GetString(7),
                 r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? "" : r.GetString(11));
-            if (caught.Contains(d.Source)) d = d with { Review = Caught };
-            DiscoveryProof? proof = null;
-            if (!r.IsDBNull(9) && r.GetString(9) is { Length: > 0 } json)
-            {
-                try { proof = System.Text.Json.JsonSerializer.Deserialize<DiscoveryProof>(json); }
-                catch (System.Text.Json.JsonException) { /* A damaged proof cannot extend the radius. */ }
-            }
+            if (d.Review == null && caught.Contains(d.Source)) d = d with { Review = Caught };
+            var proof = r.IsDBNull(9) ? null : DiscoveryProof.Decode(r.GetString(9));
             yield return new(d, r.GetInt32(8), proof);
         }
     }

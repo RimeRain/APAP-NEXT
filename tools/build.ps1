@@ -1,12 +1,16 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [switch]$Installer)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw '需要 Windows x64 PowerShell' }
 $root = Split-Path $PSScriptRoot
-$version = ([xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+$props = [xml](Get-Content -LiteralPath "$root/Directory.Build.props" -Raw)
+$version = $props.SelectSingleNode('/Project/PropertyGroup/Version').InnerText.Trim()
+$stage = $props.SelectSingleNode('/Project/PropertyGroup/ReleaseStage').InnerText.Trim()
+if ($stage -cnotin 'alpha','beta','rc','stable') { throw 'Invalid ReleaseStage' }
+$releaseTag = if ($stage -ceq 'stable') { "v$version" } else { "$stage-v$version" }
 $sdk = Join-Path $env:LOCALAPPDATA 'APAP-NEXT-SDK'
 $oldPath = $env:PATH
 $oldRoot = $env:DOTNET_ROOT
@@ -44,6 +48,7 @@ try {
         Remove-Item -LiteralPath $_.FullName
     }
     Copy-Item -LiteralPath "$root/README.md" -Destination $folder
+    [IO.File]::WriteAllText("$folder/release-tag.txt", $releaseTag)
     [void][IO.Directory]::CreateDirectory("$folder/docs")
     Get-ChildItem -LiteralPath "$root/docs" -Filter '*.md' -File | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination "$folder/docs"
@@ -56,16 +61,36 @@ try {
         (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $rel
     }
     [IO.File]::WriteAllLines("$folder/SHA256SUMS.txt", [string[]]$hashes)
-    & "$PSScriptRoot/verify.ps1" -Path $folder
+    & "$PSScriptRoot/verify.ps1" -Path $folder -ReleaseTag $releaseTag
 
     $zip = Join-Path $out "$name.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
     $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText("$zip.sha256", "$digest  $name.zip" + [Environment]::NewLine)
-    & "$PSScriptRoot/verify.ps1" -Path $zip
+    & "$PSScriptRoot/verify.ps1" -Path $zip -ReleaseTag $releaseTag
     Write-Host $folder
     Write-Host $zip
     Write-Host "SHA-256 $digest"
+    if ($Installer) {
+        $compiler = @(
+            "$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe"
+            "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+        if (!$compiler) { throw '需要 Inno Setup 6.5 或更高版本的 ISCC.exe' }
+        $language = Join-Path (Split-Path $compiler) 'Languages/ChineseSimplified.isl'
+        if (!(Test-Path -LiteralPath $language)) {
+            $language = "$root/.work/ChineseSimplified.isl"
+            if (!(Test-Path -LiteralPath $language) -or (Get-FileHash $language).Hash -ne 'E0B0B350E2245F3C5E65586DFE43D574F6E7F06F2261149ABA284954B3FC9A8D') {
+                throw '请在 Inno Setup 的 Languages 目录安装 ChineseSimplified.isl，见 https://jrsoftware.org/files/istrans/'
+            }
+        }
+        & $compiler /Q "/DAppVersion=$version" "/DPayload=$folder" "/DLanguageFile=$language" "/O$out" "/F$name-Setup" "$PSScriptRoot/setup.iss"
+        $exe = Join-Path $out "$name-Setup.exe"
+        $hash = (Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$exe.sha256", "$hash  $name-Setup.exe" + [Environment]::NewLine)
+        Write-Host $exe
+    }
 }
 finally {
     $env:PATH = $oldPath

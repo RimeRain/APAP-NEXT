@@ -56,13 +56,20 @@ public sealed record LogLine(DateTimeOffset Time, string Key, string Detail);
 
 public sealed class RecentLog : IDisposable
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private const int PartBytes = 16 * 1024 * 1024;
+    private const int RetryBytes = 4 * 1024 * 1024;
+    private const int QueueLimit = 8192;
     private const int LiveCapacity = 80;
     private const int ExportCapacity = 400;
     private readonly Queue<LogLine> _lines = new(ExportCapacity);
     private readonly Lock _gate = new();
-    private readonly string? _logDirectory;
-    private readonly Channel<LogLine>? _sink;
+    private readonly string? _path;
+    public sealed record Snapshot(LogLine[] Recent, Task<Boundary> End);
+    public sealed record Boundary(int Part, long Length, int Missing, byte[][] Tail);
+    private volatile Boundary _written = new(0, 0, 0, []);
+    private readonly Channel<(LogLine? Line, TaskCompletionSource<Boundary>? Marker, int Dropped)>? _sink;
+    private int _dropped;
+    public string SessionId { get; } = LogRetention.NewSession(DateTimeOffset.UtcNow);
     private readonly Task? _writer;
     private bool _disposed;
 
@@ -72,12 +79,9 @@ public sealed class RecentLog : IDisposable
     {
         if (!string.IsNullOrWhiteSpace(logDirectory))
         {
-            _logDirectory = Path.GetFullPath(logDirectory);
-            _sink = Channel.CreateBounded<LogLine>(new BoundedChannelOptions(2048)
-            {
-                SingleReader = true,
-                FullMode = BoundedChannelFullMode.DropOldest
-            });
+            _path = Path.Combine(Path.GetFullPath(logDirectory), $"run-{SessionId}.log");
+            _sink = Channel.CreateBounded<(LogLine?, TaskCompletionSource<Boundary>?, int)>(
+                new BoundedChannelOptions(QueueLimit + 16) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
             _writer = Task.Run(WriteLoopAsync);
         }
     }
@@ -89,8 +93,9 @@ public sealed class RecentLog : IDisposable
         {
             if (_lines.Count == ExportCapacity) _lines.Dequeue();
             _lines.Enqueue(entry);
+            // Reserve room for export boundaries even when the disk is stalled.
+            if (_sink != null && (_sink.Reader.Count >= QueueLimit || !_sink.Writer.TryWrite((entry, null, 0)))) _dropped++;
         }
-        _sink?.Writer.TryWrite(entry);
         try { OnAdded?.Invoke(entry); } catch { }
     }
 
@@ -99,42 +104,128 @@ public sealed class RecentLog : IDisposable
         lock (_gate) return _lines.Count <= LiveCapacity ? _lines.ToArray() : _lines.TakeLast(LiveCapacity).ToArray();
     }
 
-    public LogLine[] ExportLines()
+    // Queue a byte boundary before screenshot encoding. Later events belong to the next export.
+    public Snapshot MarkSession()
     {
-        lock (_gate) return _lines.ToArray();
+        var marker = new TaskCompletionSource<Boundary>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_sink?.Writer.TryWrite((null, marker, _dropped)) != true) marker.SetResult(_written with { Missing = -1 });
+            return new(_lines.ToArray(), marker.Task);
+        }
+    }
+
+    private string PartPath(int part) => part == 0 ? _path! : $"{_path}.{part}";
+
+    public List<int> CopySession(Stream destination, Boundary end)
+    {
+        byte[] buffer = new byte[65536];
+        var failed = new List<int>();
+        for (int part = 0; part <= end.Part; part++)
+        {
+            if (part == end.Part && end.Length == 0) break;
+            using var source = OpenPart(part);
+            if (source == null) continue;
+            long length = part == end.Part ? end.Length : source.Length;
+            while (length > 0)
+            {
+                int count;
+                try { count = source.Read(buffer, 0, (int)Math.Min(length, buffer.Length)); }
+                catch (IOException) { count = 0; }
+                if (count == 0) { failed.Add(part); break; }
+                destination.Write(buffer, 0, count);
+                length -= count;
+            }
+        }
+        foreach (var bytes in end.Tail) destination.Write(bytes);
+        return failed;
+
+        FileStream? OpenPart(int part)
+        {
+            try { return new FileStream(PartPath(part), FileMode.Open, FileAccess.Read, FileShare.ReadWrite); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed.Add(part); return null; }
+        }
     }
 
     private async Task WriteLoopAsync()
     {
-        if (_sink == null || _logDirectory == null) return;
+        if (_sink == null || _path == null) return;
+        var reader = _sink.Reader;
+        TaskCompletionSource<Boundary>? pending = null;
+        int part = 0, missing = 0;
+        long length = 0;
+        var retry = new Queue<byte[]>();
+        int buffered = 0;
+        var batch = new StringBuilder();
         try
         {
-            Directory.CreateDirectory(_logDirectory);
-            var reader = _sink.Reader;
             while (await reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                var batch = new List<LogLine>(32);
-                while (batch.Count < 128 && reader.TryRead(out var item))
-                    batch.Add(item);
-                if (batch.Count == 0) continue;
-
-                string file = Path.Combine(_logDirectory, $"run-{batch[0].Time:yyyyMMdd}.log");
-                using var stream = new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                using var sw = new StreamWriter(stream, Utf8NoBom);
-                foreach (var item in batch)
+                batch.Clear();
+                int count = 0, dropped = 0;
+                while (count < 128 && reader.TryRead(out var entry))
                 {
-                    if (string.IsNullOrEmpty(item.Detail))
-                        await sw.WriteLineAsync($"{item.Time:yyyy-MM-dd HH:mm:ss.fff} [{item.Key}]").ConfigureAwait(false);
-                    else
-                        await sw.WriteLineAsync($"{item.Time:yyyy-MM-dd HH:mm:ss.fff} [{item.Key}] {item.Detail}").ConfigureAwait(false);
+                    pending = entry.Marker;
+                    dropped = entry.Dropped;
+                    if (pending != null) break;
+                    var item = entry.Line!;
+                    batch.AppendLine($"{item.Time:yyyy-MM-dd HH:mm:ss.fff} [{item.Key}]{(string.IsNullOrEmpty(item.Detail) ? "" : " " + item.Detail)}");
+                    count++;
                 }
-                await sw.FlushAsync().ConfigureAwait(false);
+                if (count > 0)
+                {
+                    var bytes = Encoding.UTF8.GetBytes(batch.ToString());
+                    if (buffered + bytes.Length > RetryBytes && retry.Count != 0) missing += count;
+                    else { retry.Enqueue(bytes); buffered += bytes.Length; }
+                }
+                await DrainAsync().ConfigureAwait(false);
+                _written = new(part, length, missing, []);
+                pending?.TrySetResult(new(part, length, missing + dropped, retry.ToArray()));
+                pending = null;
+            }
+            if (retry.Count > 0) await DrainAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _sink.Writer.TryComplete();
+            var fallback = new Boundary(part, length, -1, retry.ToArray());
+            pending?.TrySetResult(fallback);
+            while (reader.TryRead(out var entry)) entry.Marker?.TrySetResult(fallback);
+        }
+
+        async Task DrainAsync()
+        {
+            while (retry.TryPeek(out var bytes))
+            {
+                if (length > 0 && length + bytes.Length > PartBytes) { part++; length = 0; }
+                if (!await AppendAsync(PartPath(part), length, bytes).ConfigureAwait(false)) break;
+                length += bytes.Length;
+                buffered -= retry.Dequeue().Length;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    }
+
+    private static async Task<bool> AppendAsync(string path, long offset, byte[] bytes)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            // Best-effort diagnostic persistence; never fail execution on log IO errors.
+            try
+            {
+                if (offset == 0) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+                if (stream.Length < offset) return false;
+                // Roll back an incomplete write before retrying the same batch.
+                if (stream.Length != offset) stream.SetLength(offset);
+                stream.Position = offset;
+                stream.Write(bytes);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 0) await Task.Delay(100).ConfigureAwait(false);
+            }
         }
+        return false;
     }
 
     public void Dispose()
@@ -142,6 +233,6 @@ public sealed class RecentLog : IDisposable
         if (_disposed) return;
         _disposed = true;
         _sink?.Writer.TryComplete();
-        try { _writer?.Wait(1000); } catch { }
+        _writer?.GetAwaiter().GetResult();
     }
 }

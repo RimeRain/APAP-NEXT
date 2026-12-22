@@ -31,6 +31,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         public bool Verified;
         public long RetryAt;
         public WorldPoint? Fix;
+        public IconLocation? Estimate;
         public Sample? First;
         public Sample? Last;
         public DiscoveryProof Proof() => new(Key, [.. Peers], First?.At ?? Samples[0].At,
@@ -155,13 +156,23 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         foreach (var t in candidates)
         {
             if (reviewSpecial && t.Kind == DiscoveryVision.Special && !t.Verified) continue;
-            if (Locate(t) is not { } result || !atlas.Contains(result.Position)) continue;
+            var location = Locate(t);
+            if (location == null || !atlas.Contains(location.Value.Position))
+            {
+                // A passed patrol review confirms existence even if the player never
+                // approaches the rim marker. Never feed the preview back into tracking.
+                if (!t.Verified || t.Fix.HasValue) continue;
+                t.Estimate ??= Estimate(t);
+                location = t.Estimate;
+            }
+            var result = location.Value;
             if (result.Quality <= t.Published && t.PeerCount == t.Peers.Count) continue;
             // Keep matching against the published observation, not a weaker reacquisition.
-            if (result.Quality > t.Published || !t.Fix.HasValue) t.Fix = result.Position;
+            if (result.Proof?.Estimate == null && (result.Quality > t.Published || !t.Fix.HasValue)) t.Fix = result.Position;
             t.Published = Math.Max(t.Published, result.Quality);
             t.PeerCount = t.Peers.Count;
-            results.Add(result with { Proof = t.Proof() });
+            results.Add(result with { Proof = result.Proof is { } preview
+                ? preview with { Peers = [.. t.Peers] } : t.Proof() });
         }
         return results;
     }
@@ -267,6 +278,23 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         if (along <= minimum || along > 175 * miniMetersPerPixel || cross > allowance)
             return double.PositiveInfinity;
         return cross;
+    }
+
+    private IconLocation Estimate(Track track)
+    {
+        var votes = track.Samples.Where(s => s.World).ToArray();
+        var direct = votes.Where(s => !s.Pinned).ToArray();
+        var ranged = votes.Where(s => s.Range.HasValue).OrderBy(s => s.Range).ToArray();
+        // Use the bearing and origin from the same frame as the median range.
+        var preferred = direct.Length > 0 ? direct : ranged.Length > 0 ? ranged : votes;
+        var sample = preferred[preferred.Length / 2];
+        var span = sample.Pinned
+            ? PatrolEstimate.Bearing(atlas, sample.Origin, sample.X, sample.Y, miniMetersPerPixel, sample.Range)
+            : new DiscoverySpan(sample.Apparent, sample.Apparent);
+        bool outside = !atlas.Contains(span.Start);
+        var point = outside ? sample.Origin : Geometry.Lerp(span.Start, span.End, .5);
+        var proof = track.Proof() with { Estimate = span, Unlocated = outside, Origin = sample.Origin, Image = sample.Image };
+        return new(track.Kind, point, 1, $"discovery.estimate|{track.Samples.Count}|{votes.Length}", proof);
     }
 
     private IconLocation? Locate(Track track)
@@ -452,8 +480,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             LastHits = vision.Observe(frame, region);
             _range?.Collect(_survey, frame);
             var fixes = _survey.Add(frame.CapturedMs, position, LastHits, vision.Fingerprint);
-            if (!_survey.ReusedView && vision.RangeBox is { } box && _survey.Seen is [{ Hit.InWorld: true } hit])
-                _range?.Schedule(frame, box, hit.Track);
+            if (!_survey.ReusedView) _range?.Schedule(frame, _survey.Seen);
             if (!_survey.ReusedView) ScannedFrame = frame.Sequence;
             if (_survey.Review != ReviewEvent.None)
                 run.Log.Add(_survey.Review switch {

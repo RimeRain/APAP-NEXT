@@ -5,7 +5,7 @@ namespace Apap.Games.AzurPromilia.Vision;
 
 /// <summary>All scratch images and rule matches belong to this observation, not to a timer cache.</summary>
 internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, ReadText readText, Func<LineReader?>? model,
-    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null) : IDisposable
+    string ocrEngine, PageGraph? graph, MillLabels? millLabels = null, ArrowTemplates? arrowTemplates = null) : IDisposable
 {
     private static readonly string[] HeaderExtras = ["activeRegion"];
     private static readonly string[] RegionEntryExtras = ["teleportButton", "changeWorld", "details"];
@@ -30,7 +30,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         isHomeTarget = scanSmelt || target is "ap.home" or "ap.buildings" or "ap.mill" or "ap.hatch";
         bool bossDetail = detail == TeleportRead.Boss;
 
-        var mini = DetectCompass();
+        var mini = DetectCompass(token);
         if (mini is { } area)
         {
             hits["minimap"] = hits["map"] = area;
@@ -325,7 +325,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
     }
 
-    private PixelRect? DetectCompass()
+    private PixelRect? DetectCompass(CancellationToken token)
     {
         var settings = rules.Hud;
         int cx = content.X + (int)Math.Round(settings.CenterX * scale);
@@ -349,8 +349,10 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             }
             if (ring < 2.7) return null;
             if (candidate.Score < .38 && ring < 8.2) return null;
-            if (candidate.Score > .56) heading = candidate.Angle;
-            return new(x - r, y - r, 2 * r, 2 * r);
+            var mini = new PixelRect(x - r, y - r, 2 * r, 2 * r);
+            heading = arrowTemplates?.Match(frame, mini, r / settings.Radius, token, fixedHud)?.Angle
+                ?? (candidate.Score > .56 ? candidate.Angle : (double?)null);
+            return mini;
         }
 
         if (Verify(cx, cy, radius, fixedHud: true) is { } normal) return normal;

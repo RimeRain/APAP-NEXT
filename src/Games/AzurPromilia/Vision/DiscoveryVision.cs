@@ -3,7 +3,11 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public readonly record struct IconHit(string Kind, double Dx, double Dy, double Score, bool InWorld);
+public readonly record struct IconHit(string Kind, double Dx, double Dy, double Score, bool InWorld)
+{
+    // Live, per-icon crop. Archive replay has no world pixels.
+    internal PixelRect? RangeBox { get; init; }
+}
 
 /// <summary>Four icon colour profiles shared by live patrol and archive review.</summary>
 public sealed class DiscoveryVision : IDisposable
@@ -138,7 +142,6 @@ public sealed class DiscoveryVision : IDisposable
     /// <summary>Offsets are in the same 184-pixel reference diameter as terrain matching.</summary>
     public IconHit[] Observe(Frame frame, PixelRect region, bool miniOnly = false, bool specialOnly = false)
     {
-        RangeBox = null;
         if (region.Width <= 1 || region.Height <= 1 || region.Intersect(frame.Content) != region) return [];
         using var pixels = frame.View();
         using var crop = pixels.Crop(region);
@@ -174,18 +177,24 @@ public sealed class DiscoveryVision : IDisposable
         int eggs = hits.Count(h => h.Kind == Egg);
         bool egg = WorldMatch(world, coarse, _worldEgg, _eggProbe, false, exclude, eggs, out var eggCenter);
         bool sp = WorldMatch(world, coarse, _worldSpecial, _specialProbe, true, exclude, hits.Count - eggs, out var specialCenter);
-        if (hits.Count == 1 && double.Hypot(hits[0].Dx, hits[0].Dy) >= 64 &&
-            (eggCenter ?? specialCenter) is { } center)
+        PixelRect? Box(Point? point)
         {
+            if (point is not { } center) return null;
             int Scale(int v) => (int)Math.Round(v / ratio);
             var box = new PixelRect(frame.Content.X + Scale(center.X - 42), frame.Content.Y + Scale(center.Y + 11),
                 Scale(84), Scale(42));
-            if (box.Intersect(frame.Content) == box) RangeBox = box;
+            return box.Intersect(frame.Content) == box ? box : null;
         }
-        return hits.Select(h => h with { InWorld = h.Kind == Special ? sp : egg }).ToArray();
+        // WorldMatch exposes a centre only for one-to-one matches of that kind.
+        var specialBox = Box(specialCenter);
+        var eggBox = Box(eggCenter);
+        if (specialBox is { } a && eggBox is { } b && a.Intersect(b) is { Width: > 0, Height: > 0 })
+            specialBox = eggBox = null;
+        return hits.Select(h => h with {
+            InWorld = h.Kind == Special ? sp : egg,
+            RangeBox = double.Hypot(h.Dx, h.Dy) < 64 ? null : h.Kind == Special ? specialBox : eggBox
+        }).ToArray();
     }
-
-    internal PixelRect? RangeBox { get; private set; }
 
     public void Dispose()
     {

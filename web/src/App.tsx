@@ -1,7 +1,7 @@
 import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
-  Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Ellipsis, House, ListOrdered, MapPin,
+  Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
   LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
@@ -23,7 +23,7 @@ const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 
 function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
   const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
-  const { disabledPlugins: hidden, starting } = useWorkspace()
+  const { disabledPlugins: hidden, starting, updateStatus } = useWorkspace()
   const active = useActive() || starting
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
@@ -71,6 +71,12 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       </div>
     </nav>
     <div className="rail-footer">
+      {updateStatus?.release && updateStatus.state !== 'installing' && <div className="rail-tools rail-update">
+        <button className="button primary compact" title={t('update.available')} aria-label={t('update.available')} onClick={() => {
+          configure('general')
+          document.getElementById('software-update')?.scrollIntoView({ block: 'start' })
+        }}><Download size={15} /><span>{t('update.available')}</span></button>
+      </div>}
       <div className="rail-tools">
         <button title={t(active ? 'task.stopAll' : 'settings.device')} aria-label={t(active ? 'task.stop' : 'nav.launch')}
           onClick={active ? emergencyStop : () => configure('device')}>
@@ -120,7 +126,9 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
   useEffect(() => {
     if (!feedbackMark || feedbackMark.sequence <= seenMark.current) return
     seenMark.current = feedbackMark.sequence
-    notify(t(feedbackMark.developer ? 'task.captureFeedbackDev' : 'task.captureFeedbackDone', { count: feedbackMark.count }))
+    if (!feedbackMark.file) notify(t('task.captureFeedbackFailed'))
+    else if (!feedbackMark.complete) notify(t('diagnostics.partial', { path: feedbackMark.file }))
+    else notify(t(feedbackMark.hasImage ? 'task.captureFeedbackDone' : 'task.captureFeedbackLogOnly', { path: feedbackMark.file }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
@@ -201,6 +209,7 @@ function Shell() {
             <ViewBoundary><Suspense fallback={<Loading />}><MapWorkspace key={home?.atlas.id} visible={isMap} /></Suspense></ViewBoundary>
           </div>
           {!isMap && <ViewBoundary key={page}><Suspense fallback={<Loading />}>
+            {home?.awaitingStartup && <ConfirmStartup />}
             {page === 'home' && <Dashboard />}
             {page === 'dailyChests' && <DailyChestsWorkspace />}
             {page === 'history' && <DiscoveryMap />}
@@ -219,6 +228,12 @@ function Shell() {
       <Notices />
     </main>
   </div>
+}
+
+// Mount inside the same error and suspense boundaries as the first usable page.
+function ConfirmStartup() {
+  useEffect(() => { void request('confirmUpdate').catch(report) }, [])
+  return null
 }
 
 export function App() {

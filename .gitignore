@@ -14,6 +14,8 @@ publish/
 *.sqlite*
 *.binlog
 *.bin
+!content/games/azur-promilia/localization/camera-radial100-v1-*.bin
+!content/games/azur-promilia/localization/terrain-v1-*.bin
 *.apnav
 *.apgr
 !content/games/azur-promilia/visual/common/discovery/profile-v1.bin

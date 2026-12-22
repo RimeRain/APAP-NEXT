@@ -3,11 +3,32 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
 using Apap.Core;
+using Microsoft.Win32;
 
 namespace Apap.Windows;
 
 public static class UpdateInstaller
 {
+    // The ZIP updater replaces binaries without running Inno Setup. Repair only this installation's entry.
+    public static bool SyncInstalledVersion(string version)
+    {
+        if (!Published) return true;
+        const string key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\APAP-NEXT_is1";
+        try
+        {
+            using var entry = Registry.CurrentUser.OpenSubKey(key, writable: true);
+            if (entry?.GetValue("InstallLocation") is not string path ||
+                !Path.TrimEndingDirectorySeparator(path).Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
+                    StringComparison.OrdinalIgnoreCase)) return true;
+            if (entry.GetValue("DisplayVersion") as string != version) entry.SetValue("DisplayVersion", version);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
     public static bool Published => Path.GetFileName(Environment.ProcessPath) == "APAP-NEXT.exe" &&
         File.Exists(Path.Combine(AppContext.BaseDirectory, "SHA256SUMS.txt"));
 
@@ -23,12 +44,19 @@ public static class UpdateInstaller
         if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
             throw new DataError("update.invalid");
         stream.Position = 0;
-        var stage = Directory.CreateTempSubdirectory("APAP-NEXT-").FullName;
+        // Stage on the installation volume: backup, deployment and undo are renames, not extra copies.
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+        long required = archive.Entries.Sum(entry => checked(entry.Length + 4096L));
+        if (new DriveInfo(Path.GetPathRoot(destination)!).AvailableFreeSpace < required)
+            throw new DataError("update.space");
+        var stage = Path.Combine(destination, $".update-{Guid.NewGuid():N}");
         try
         {
-            ZipFile.ExtractToDirectory(stream, stage);
+            archive.ExtractToDirectory(stage);
             var source = Path.Combine(stage, "APAP-NEXT");
+            var marker = Path.Combine(source, "release-tag.txt");
             if (!File.Exists(Path.Combine(source, "APAP-NEXT.exe")) || !File.Exists(Path.Combine(source, "SHA256SUMS.txt")) ||
+                !File.Exists(marker) || Tag(File.ReadAllText(marker).Trim()) != Tag(release.Tag) ||
                 AssemblyName.GetAssemblyName(Path.Combine(source, "APAP-NEXT.dll")).Version?.ToString(3) != release.Version)
                 throw new DataError("update.invalid");
             var logs = Directory.CreateDirectory(Path.Combine(data, "logs"));
@@ -47,38 +75,149 @@ public static class UpdateInstaller
             cancel.ThrowIfCancellationRequested();
             using var process = Process.Start(launch) ?? throw new DataError("update.launchFailed");
         }
-        catch
+        catch (Exception error)
         {
-            Directory.Delete(stage, true);
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            if (error is IOException && (error.HResult & 0xffff) is 39 or 112) throw new DataError("update.space");
             throw;
+        }
+    }
+
+    private static string Tag(string tag)
+    {
+        int start = tag.LastIndexOf('-') + 1;
+        return start < tag.Length && tag[start] == 'v' ? tag.Remove(start, 1) : tag;
+    }
+
+    public static bool AwaitingStartup => Guid.TryParseExact(Environment.GetEnvironmentVariable("APAP_UPDATE_READY"), "N", out _);
+
+    public static void ConfirmStartup()
+    {
+        const string key = "APAP_UPDATE_READY";
+        if (!Guid.TryParseExact(Environment.GetEnvironmentVariable(key), "N", out var token)) return;
+        Environment.SetEnvironmentVariable(key, null);
+        if (EventWaitHandle.TryOpenExisting($@"Local\APAP-{token:N}", out var ready))
+        {
+            using (ready) ready.Set();
         }
     }
 
     private const string Script = """
         $ErrorActionPreference = 'Stop'
         $log = $env:APAP_LOG
+        $src = Join-Path $env:APAP_STAGE 'APAP-NEXT'
+        $backup = Join-Path $env:APAP_STAGE 'backup'
+        $dst = $env:APAP_DEST
+        $undo = [Collections.Stack]::new()
+        $restart = $false
+        $child = $null
+        $keep = $false
+
+        function Read-Manifest($root) {
+            $files = @{ 'SHA256SUMS.txt' = $null }
+            foreach ($line in [IO.File]::ReadAllLines((Checked-Path $root 'SHA256SUMS.txt'))) {
+                if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { throw 'Invalid manifest' }
+                $hash, $name = $Matches[1], $Matches[2]
+                foreach ($part in $name.Split('/')) {
+                    if (!$part -or $part.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+                        $part -match '^\.|[. ]$|~|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)') { throw 'Invalid path' }
+                }
+                if ($name -match '(^|/)(local|records|maps|workshop|WebView2|logs|settings\.json|sightings\.json)(/|$)|\.(db|sqlite3?)$') { continue }
+                $files.Add($name, $hash)
+            }
+            return $files
+        }
+
+        function Checked-Path($root, $name) {
+            $path = $root
+            if ([IO.File]::GetAttributes($root) -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked root' }
+            foreach ($part in $name.Split('/')) {
+                $path = [IO.Path]::Combine($path, $part)
+                try { $attrs = [IO.File]::GetAttributes($path) }
+                catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return [IO.Path]::Combine($root, $name) }
+                if ($attrs -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked path' }
+            }
+            return $path
+        }
+
+        function Move-File($source, $target, $name) {
+            $from = Checked-Path $source $name
+            $to = Checked-Path $target $name
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+            [IO.File]::Move($from, $to)
+            $undo.Push(@($target, $source, $name))
+        }
+
         try {
-            Set-Content -LiteralPath $log -Encoding UTF8 -Value (Get-Date -Format s)
             $old = Get-Process -Id $env:APAP_OLD_PID -ErrorAction SilentlyContinue
             if ($old -and !$old.WaitForExit(60000)) { throw 'Exit timeout' }
-            $src = Join-Path $env:APAP_STAGE 'APAP-NEXT'
-            $dst = $env:APAP_DEST
-            $copy = Join-Path ([Environment]::SystemDirectory) 'robocopy.exe'
-            & $copy $src $dst /E /IS /IT /R:5 /W:1 /XJ /NFL /NDL /NP /XD 'local' | Out-Null
-            $rc = $LASTEXITCODE
-            Add-Content -LiteralPath $log -Encoding UTF8 -Value ('robocopy: ' + $rc)
-            if ($rc -ge 8) { throw 'Copy failed' }
             $exe = Join-Path $dst 'APAP-NEXT.exe'
             $profilePath = $env:APAP_DATA.Replace('\', '/')
             $argsText = '--data ' + [char]34 + $profilePath + [char]34
-            Start-Process -FilePath $exe -WorkingDirectory $dst -ArgumentList $argsText
-            Add-Content -LiteralPath $log -Encoding UTF8 -Value 'Restarted'
+            $start = [Diagnostics.ProcessStartInfo]::new($exe, $argsText)
+            $start.WorkingDirectory = $dst
+            $start.UseShellExecute = $false
+            $restart = $true
+            Set-Content -LiteralPath $log -Encoding UTF8 -Value (Get-Date -Format s)
+            $previous = Read-Manifest $dst
+            $next = Read-Manifest $src
+            [void][IO.Directory]::CreateDirectory($backup)
+            foreach ($name in 'APAP-NEXT.exe','APAP-NEXT.dll','release-tag.txt') {
+                if (!$next.ContainsKey($name)) { throw 'Incomplete release' }
+            }
+            foreach ($name in $next.Keys) {
+                $path = Checked-Path $dst $name
+                if ([IO.Directory]::Exists($path)) { throw 'Directory conflict' }
+                while (($path = [IO.Path]::GetDirectoryName($path)) -ne $dst -and $path) {
+                    if ([IO.Directory]::Exists($path)) { break }
+                    if ([IO.File]::Exists($path)) { throw 'File conflict' }
+                }
+            }
+            # Only move intact package files. A modified or untracked collision blocks deployment.
+            foreach ($name in $previous.Keys) {
+                $path = Checked-Path $dst $name
+                if (![IO.File]::Exists($path)) { continue }
+                if ($previous[$name] -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $previous[$name]) { continue }
+                Move-File $dst $backup $name
+            }
+            foreach ($name in $next.Keys) {
+                Move-File $src $dst $name
+            }
+
+            $token = [Guid]::NewGuid().ToString('N')
+            $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', ('Local\APAP-' + $token))
+            $start.EnvironmentVariables['APAP_UPDATE_READY'] = $token
+            $child = [Diagnostics.Process]::Start($start)
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while (!$ready.WaitOne(200)) {
+                if ($child.HasExited -or $timer.Elapsed.TotalSeconds -ge 60) { throw 'Startup not confirmed' }
+            }
+            if ($child.HasExited) { throw 'Early exit' }
+            Add-Content -LiteralPath $log -Encoding UTF8 -Value 'Startup confirmed' -ErrorAction SilentlyContinue
         } catch {
-            Add-Content -LiteralPath $log -Encoding UTF8 -Value $_.Exception.Message -ErrorAction SilentlyContinue
+            $reason = $_.Exception.Message
+            try {
+                # Only the process handle returned by Start belongs to this transaction.
+                if ($child -and !$child.HasExited) {
+                    try { $child.Kill() } catch { if (!$child.HasExited) { throw } }
+                    if (!$child.WaitForExit(10000)) { throw 'Child exit timeout' }
+                }
+                while ($undo.Count) {
+                    $pair = $undo.Pop()
+                    try { [IO.File]::Move((Checked-Path $pair[0] $pair[2]), (Checked-Path $pair[1] $pair[2])) }
+                    catch { $keep = $true; $reason += '; ' + $_.Exception.Message }
+                }
+                if ($restart -and !$keep) {
+                    $start.EnvironmentVariables.Remove('APAP_UPDATE_READY')
+                    [void][Diagnostics.Process]::Start($start)
+                }
+            } catch { $keep = $true; $reason += '; ' + $_.Exception.Message }
+            if ($keep) { $reason += '; ' + $env:APAP_STAGE }
+            Add-Content -LiteralPath $log -Encoding UTF8 -Value $reason -ErrorAction SilentlyContinue
             Add-Type -AssemblyName PresentationFramework
             [System.Windows.MessageBox]::Show(($env:APAP_FAILURE + [Environment]::NewLine + $log), 'APAP NEXT')
         } finally {
-            Remove-Item -LiteralPath $env:APAP_STAGE -Recurse -Force -ErrorAction SilentlyContinue
+            if (!$keep) { [IO.Directory]::Delete($env:APAP_STAGE, $true) }
         }
         """;
 }

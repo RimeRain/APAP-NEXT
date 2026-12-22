@@ -49,8 +49,18 @@ public sealed partial class GameDevice : IDisposable
         int stop = NativeInput.Key(stopKey);
         var keys = names.Select(NativeInput.Key).ToArray();
         if (stop == 0 || keys.Contains(0)) throw new DataError("settings.invalidKey");
-        if (keys.Contains(stop)) throw new DataError("settings.hotkeyConflict");
+        if (keys.Contains(stop) || keys.Contains(InputLoop.QuickCaptureKey))
+            throw new DataError("settings.hotkeyConflict");
     }
+
+    public static void CheckShortcuts(string[] names, string stopKey)
+    {
+        var keys = names.Select(NativeInput.Shortcut).ToArray();
+        if (keys.Distinct().Count() != keys.Length || keys.Any(k => k.Key == NativeInput.Key(stopKey) ||
+            k.Key is 0x7A or 0x7B || k == (0x77, 6))) throw new DataError("hud.shortcutConflict");
+    }
+
+    public void ConfigureShortcuts(string[] names, Action<int, long> pressed) => _input.ConfigureShortcuts(names, pressed);
 
     public void Configure(DeviceOptions options, bool previewOnly = false)
     {
@@ -82,6 +92,8 @@ public sealed partial class GameDevice : IDisposable
     }
 
     public void Claim(long runId) => _input.Claim(runId);
+
+    public void StopInput() => _input.Dispose();
     public void Revoke(long runId) => _input.Revoke(runId);
     public void Send(long runId, InputAction action) => _input.Send(runId, action);
     public bool FocusWindow() => WindowTarget.TryFocus(_options);

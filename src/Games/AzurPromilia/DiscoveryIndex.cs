@@ -14,14 +14,18 @@ public sealed record DiscoverySnapshot(IReadOnlyList<Discovery> Rows,
     public static long ScanStartMs(DateTimeOffset local) =>
         new DateTimeOffset(ScanDay(local).AddHours(4), local.Offset).ToUnixTimeMilliseconds();
 
+    internal bool Unlocated(Discovery item) => Measurements.GetValueOrDefault(item.Id)?.Proof?.Unlocated == true ||
+        item.Detail.StartsWith("encounter|", StringComparison.Ordinal) &&
+        item.Detail.EndsWith("|unknown", StringComparison.Ordinal);
+
     public Discovery[] OverlayPins(AtlasInfo atlas, bool eggs, bool special, DateTime scanDay,
-        OverlaySource source = OverlaySource.Both) => Rows.Where(d =>
-        d.MapId == atlas.Id && string.IsNullOrEmpty(d.Review) && atlas.Contains(d.Position) &&
+        OverlaySource source = OverlaySource.Both, bool includeCaught = false) => Rows.Where(d =>
+        d.MapId == atlas.Id && (string.IsNullOrEmpty(d.Review) || includeCaught && d.Review == "caught") && atlas.Contains(d.Position) &&
         (d.Source == "manual" || ScanDay(d.Time) == scanDay) &&
         (d.Kind != "discovery.special" || source == OverlaySource.Both ||
             d.Source.StartsWith("farm_shiny:", StringComparison.Ordinal) == (source == OverlaySource.Shiny)) &&
         (eggs && d.Kind == "discovery.egg" || special && d.Kind == "discovery.special") &&
-        !d.Detail.EndsWith("|unknown", StringComparison.Ordinal)).ToArray();
+        !Unlocated(d)).ToArray();
 
     internal HashSet<long> FirstSightings { get; init; } = [];
     public bool IsFirstSighting(long id) => FirstSightings.Contains(id);
@@ -71,15 +75,24 @@ public sealed partial class KiboResources
     // Attach candidates to the strongest location, never to the last attached point. In
     // particular A--B--C cannot make A and C identical by transitive radius expansion.
     private static bool Compatible(DiscoveryMeasurement item, List<DiscoveryMeasurement> group,
-        Func<DiscoveryMeasurement, string?> site)
+        Func<DiscoveryMeasurement, string?> site, HashSet<long> unresolved)
     {
         var anchor = group[0];
         double meters = item.Item.Position.DistanceTo(anchor.Item.Position);
-        if (meters > 8) return false;
+        if (meters > 8 && !unresolved.Contains(item.Item.Id)) return false;
+        if (item.Proof?.Unlocated == true || anchor.Proof?.Unlocated == true) return false;
         foreach (var prior in group)
         {
             if (item.Proof is not { } a || prior.Proof is not { } b) continue;
             if (a.Peers?.Contains(b.Track) == true || b.Peers?.Contains(a.Track) == true) return false;
+        }
+        if (unresolved.Contains(item.Item.Id) || unresolved.Contains(anchor.Item.Id))
+        {
+            // Midpoints are display hints. Their proximity alone cannot identify a target.
+            return item.Proof is { Estimate: { } span } preview && anchor.Proof is { Estimate: null } measured &&
+                item.Item.Source == anchor.Item.Source &&
+                measured.FirstMs - preview.LastMs is >= 0 and <= 8000 &&
+                Geometry.Distance(anchor.Item.Position, span.Start, span.End) <= 3;
         }
         if (meters <= 4) return true;
         if (item.Item.Kind != "discovery.special" || item.Quality < 201 || anchor.Quality < 201) return false;
@@ -126,7 +139,7 @@ public sealed partial class KiboResources
     }
 
     // Input is ordered by measurement quality descending, then by stable record id.
-    internal DiscoverySnapshot Group(IEnumerable<DiscoveryMeasurement> ranked,
+    internal DiscoverySnapshot Group(IReadOnlyList<DiscoveryMeasurement> ranked,
         Func<string, KiboMap>? catalog = null)
     {
         var indexes = new Dictionary<string, HabitatIndex>();
@@ -138,13 +151,17 @@ public sealed partial class KiboResources
             return index;
         }
         string? Site(DiscoveryMeasurement obs) => Index(obs.Item.MapId)?.Match(obs).Habitat?.Id;
+        var estimates = ranked.Where(r => r.Proof is { Estimate: not null, Unlocated: false })
+            .ToLookup(r => (DiscoverySnapshot.ScanDay(r.Item.Time), r.Item.MapId, r.Item.Source), r => r.Proof!);
+        var unresolved = new HashSet<long>();
         var days = new Dictionary<(DateTime, string, string, bool), List<List<DiscoveryMeasurement>>>();
         var visible = new List<Discovery>();
         var first = new HashSet<long>();
         var locations = new Dictionary<long, DiscoveryMeasurement>();
         var views = new Dictionary<(DateTime, string, string, bool), WorldPoint>();
-        foreach (var obs in ranked)
+        foreach (var reading in ranked)
         {
+            var obs = reading;
             var d = obs.Item;
             if (Encounter(d) || RunId(d) == null ||
                 d.Kind is not ("discovery.egg" or "discovery.special"))
@@ -161,11 +178,18 @@ public sealed partial class KiboResources
                 views.TryAdd(view, origin);
             }
             var key = (day, d.MapId, d.Kind, FarmSource(d));
+            if (obs.Proof is { Estimate: { } span, Unlocated: false } preview)
+            {
+                if (Index(d.MapId)?.UniqueSite(preview, estimates[(day, d.MapId, d.Source)]) is { } site)
+                    obs = obs with { Item = d with { Position = site } };
+                else if (span.Start != span.End) unresolved.Add(d.Id);
+            }
             if (!days.TryGetValue(key, out var groups)) days[key] = groups = [];
-            var options = groups.Where(g => Compatible(obs, g, Site)).Take(2).ToArray();
+            var options = groups.Where(g => Compatible(obs, g, Site, unresolved)).Take(2).ToArray();
             // A clipped bearing compatible with two measured sites cannot identify either.
             // Retain the raw row without adding a third marker between the sites.
-            if (options.Length > 1 && obs.Quality < 200 && options.All(g => g[0].Quality >= 200)) continue;
+            if (options.Length > 1 && obs.Proof?.Estimate == null && obs.Quality < 200 &&
+                options.All(g => g[0].Quality >= 200)) continue;
             if (options.Length == 1) options[0].Add(obs);
             else groups.Add([obs]);
         }

@@ -12,6 +12,9 @@ public sealed record KiboInfo(KiboSite[] Sites, KiboEvidence[] Evidence, string 
 /// <summary>Only local catalog coordinates and explicitly matched archive entries are exposed to WebView.</summary>
 public sealed partial class KiboResources
 {
+    public static IReadOnlyList<string> ScanKinds { get; } =
+        [Vision.DiscoveryVision.Special, Vision.DiscoveryVision.Egg, SuspectSpecial, SuspectEgg];
+
     private const string Host = "https://atlas.next.invalid/kibo/";
     private const int MaxPicture = 4 * 1024 * 1024;
     private readonly Dictionary<string, (AtlasInfo Atlas, DateTime Modified, KiboMap Data)> _maps = [];

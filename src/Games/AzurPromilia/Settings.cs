@@ -12,7 +12,7 @@ public sealed record Settings(
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
     double? TakeoffRise = FlightHeight.GroundRise,
     double? AirTeleportRise = FlightHeight.AirArrival,
-    bool PreciseFlight = false)
+    bool PreciseFlight = false, int PatrolRetentionDays = 7)
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
@@ -60,6 +60,7 @@ public sealed record Settings(
             SwitchParty = SwitchParty && !conflict, PartyKeys = partyKeys,
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
+            PatrolRetentionDays = PatrolRetentionDays is 1 or 3 or 7 or 15 ? PatrolRetentionDays : 0,
             OcrEngine = OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
             GamePriority = ProcessTuning.Priority(GamePriority) != 0 ? GamePriority : "original"
         };

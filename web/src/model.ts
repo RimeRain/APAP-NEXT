@@ -113,6 +113,7 @@ export type Settings = {
   gamePriority: 'original' | 'idle' | 'belowNormal' | 'normal' | 'aboveNormal' | 'high'
   routeRetries: number
   reviewMeters: number
+  patrolRetentionDays: number
   preciseFlight?: boolean
   takeoffRise?: number | null
   airTeleportRise?: number | null
@@ -173,6 +174,7 @@ export type OverlayOptions = {
 export type Snapshot = {
   activeLine?: string
   discoveryRevision?: number
+  retentionRevision?: number
   overlayOptions?: OverlayOptions
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string

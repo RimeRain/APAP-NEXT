@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { clearSelection, reorderRoutes, restoreOrder, selectRoutes, sortedRoutes } from './routeOrder'
 import { routesFor } from '../routes'
-import { desktop, request, useActive, useRunId } from '../bridge'
+import { desktop, request, useActive, useRetentionRevision, useRunId } from '../bridge'
 import type { Discovery, Home, Job, PageResult, Summary } from '../model'
 import { report } from '../ui'
 import { message } from '../text'
@@ -22,6 +22,7 @@ async function readPages<T extends Discovery>(read: (page: number) => Promise<Pa
 export type Result = 'pending' | 'success' | 'failure'
 export function useToday(visible: boolean, markRevision: number, allDates: boolean) {
   const active = useActive()
+  const retentionRevision = useRetentionRevision()
   const runId = useRunId()
   const [records, setRecords] = useState<{ results: Map<string, Result>; marks: Discovery[]; archive?: Discovery[] }>({
     results: new Map(), marks: [],
@@ -64,7 +65,7 @@ export function useToday(visible: boolean, markRevision: number, allDates: boole
     }
     void update()
     return () => { live = false; clearTimeout(timer) }
-  }, [active, visible, runId, markRevision, version, allDates])
+  }, [active, visible, runId, markRevision, retentionRevision, version, allDates])
   return { ...records, ready, error, refresh: () => refresh(n => n + 1) }
 }
 

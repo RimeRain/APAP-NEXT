@@ -65,6 +65,9 @@ export function useSnapshot() {
 export function useDiscoveryRevision() {
   return useSyncExternalStore(subscribe, () => last?.discoveryRevision)
 }
+export function useRetentionRevision() {
+  return useSyncExternalStore(subscribe, () => last?.retentionRevision)
+}
 const active = () => last?.state === 'paused' || last?.state === 'running'
 export function useRunningPlugin() {
   return useSyncExternalStore(subscribe, () => active() ? last?.plugin ?? '' : '')

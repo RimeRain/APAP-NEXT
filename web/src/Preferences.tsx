@@ -264,6 +264,12 @@ function PatrolOptions({ settings, update }: SectionProps) {
         <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
       </Field>
     </div>
+    <Field label={t('settings.patrolRetention')} help={t('settings.patrolRetentionHelp')}>
+      <select value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
+        {[1, 3, 7, 15].map(days => <option key={days} value={days}>{t('settings.retentionDays', { days })}</option>)}
+        <option value={0}>{t('settings.retentionNever')}</option>
+      </select>
+    </Field>
     <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}
       onChange={switchParty => update({ switchParty })} />
     <div className="two">

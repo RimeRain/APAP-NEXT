@@ -37,7 +37,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
-    private readonly Task _reviewCleanup;
+    private readonly Task _recordCleanup;
     private readonly FarmShots _shots;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly GameDevice _device;
@@ -126,6 +126,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
             {
                 _log.Add("storage.settings");
+                _settings = _settings with { PatrolRetentionDays = 0 };
+                _log.Add("storage.retentionPaused");
             }
         }
         if (File.Exists(TurnFile))
@@ -162,7 +164,24 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded = OnLogAdded;
         StartQuickCaptureWriter();
         LoadOverlay();
-        _reviewCleanup = Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token));
+        ExpirePatrolHistory();
+        _recordCleanup = Task.WhenAll(
+            Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token)),
+            MaintainHistoryAsync(_shotStop.Token));
+    }
+
+    private void ExpirePatrolHistory() =>
+        _journal.ExpireHistory(Patrol.Spec.Id, KiboResources.ScanKinds, _settings.PatrolRetentionDays, DateTimeOffset.UtcNow);
+
+    private async Task MaintainHistoryAsync(CancellationToken cancel)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false))
+                if (!_engine.Active) ExpirePatrolHistory();
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
     }
 
     private void Emergency() => Emergency(false);
@@ -282,6 +301,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
             live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
+            RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
@@ -657,7 +677,9 @@ internal sealed partial class Workbench : IAsyncDisposable
             _library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
         }
         JsonFile.Save(_settingsFile, next);
+        bool retentionChanged = next.PatrolRetentionDays != _settings.PatrolRetentionDays;
         _settings = next;
+        if (retentionChanged) ExpirePatrolHistory();
         _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);
         if (_turn.Estimate.Profile != next.TurnProfile()) ResetTurn();
         BindIdle();
@@ -678,7 +700,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Stop();
         }
         _overlayStop.Cancel();
-        await _reviewCleanup.ConfigureAwait(false);
+        await _recordCleanup.ConfigureAwait(false);
         await _overlayTask.ConfigureAwait(false);
         _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }

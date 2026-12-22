@@ -82,6 +82,8 @@
   "device.closed": "采集已关闭",
   "device.clientPath": "请选择本地游戏启动程序",
   "storage.writeFailed": "记录写入失败",
+  "storage.historyExpired": "已清理过期巡航记录和发现，保留天数",
+  "storage.retentionPaused": "设置读取失败，已暂停巡航记录清理",
   "storage.backlog": "记录队列已满",
   "storage.settings": "当前设置无法读取，本次使用默认值",
   "storage.export": "诊断已导出",

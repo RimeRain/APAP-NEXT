@@ -33,6 +33,8 @@ public interface IActivity : IDisposable
     int Count { get; }
     // Called on the control thread after a pause or fault, with the original input cutoff.
     void Reset(long releasedAt);
+    // Manual takeover can move the player anywhere. Route activities re-enter at their origin.
+    void RestartRoute(long releasedAt) => Reset(releasedAt);
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
@@ -63,6 +65,7 @@ public sealed class RunContext
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
     internal volatile bool WasPaused;
+    internal bool RestartAfterTakeover;
     internal bool ReviewRequested { get; set; }
     public void RequestReview() => ReviewRequested = true;
 
@@ -337,6 +340,12 @@ public sealed partial class Engine : IAsyncDisposable
         }
     }
 
+    public void ConfirmTakeover()
+    {
+        lock (_gate)
+            if (_state == RunState.Paused && _run != null) _run.RestartAfterTakeover = true;
+    }
+
     public void Pause()
     {
         lock (_gate)
@@ -465,30 +474,41 @@ public sealed partial class Engine : IAsyncDisposable
                         int limit = 0, goalCount = 0;
                         try
                         {
-                            using var activity = create(job with { Resume = round == 1 && retry == 0 && job.Resume });
-                            limit = Math.Clamp(activity.RetryLimit, 0, 5);
-                            lock (_gate)
+                            var current = job with { Resume = round == 1 && retry == 0 && job.Resume };
+                            StepResult? outcome;
+                            do
                             {
                                 lifetime.ThrowIfCancellationRequested();
-                                _label = activity.Label;
-                                _count = goalCount = activity.Count;
-                            }
-                            _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId, slot);
-                            began = true;
-                            StepResult outcome;
-                            try { outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false); }
-                            finally
-                            {
-                                // Revoke before the activity drains any outstanding review work.
-                                lock (_gate)
+                                using var activity = create(current);
+                                if (!began)
                                 {
-                                    if (_run == run && _lease != 0)
+                                    limit = Math.Clamp(activity.RetryLimit, 0, 5);
+                                    lock (_gate)
                                     {
-                                        _revoke(_lease);
-                                        _lease = 0;
+                                        lifetime.ThrowIfCancellationRequested();
+                                        _label = activity.Label;
+                                        _count = goalCount = activity.Count;
+                                    }
+                                    _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId, slot);
+                                    began = true;
+                                }
+                                try
+                                {
+                                    outcome = await ExecuteRound(activity, run, lifetime, current.Plan?.ResumeByRoute == true).ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    // Revoke before the activity drains any outstanding review work.
+                                    lock (_gate)
+                                    {
+                                        if (_run == run && _lease != 0)
+                                        {
+                                            _revoke(_lease);
+                                            _lease = 0;
+                                        }
                                     }
                                 }
-                            }
+                            } while (outcome == null);
                             result = outcome switch
                             {
                                 StepResult.Done => "task.done",
@@ -595,7 +615,8 @@ public sealed partial class Engine : IAsyncDisposable
         }
     }
 
-    private async Task<StepResult> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime)
+    // Null asks the owning slot to recreate this route without starting a new round, retry or journal entry.
+    private async Task<StepResult?> ExecuteRound(IActivity activity, RunContext run, CancellationToken lifetime, bool resumeByRoute)
     {
         int consecutiveErrors = 0;
         bool reset = false, claimed = false;
@@ -605,10 +626,19 @@ public sealed partial class Engine : IAsyncDisposable
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
             CancellationToken pulse;
             long releasedAt;
+            bool restart;
             lock (_gate)
             {
                 lifetime.ThrowIfCancellationRequested();
                 if (_pulse == null) continue;
+                restart = run.RestartAfterTakeover;
+                run.RestartAfterTakeover = false;
+                if (restart && resumeByRoute)
+                {
+                    run.ReviewRequested = false;
+                    run.Update(new("task.starting"));
+                    return null;
+                }
                 if (_lease == 0)
                 {
                     _lease = Interlocked.Increment(ref _id);
@@ -622,10 +652,11 @@ public sealed partial class Engine : IAsyncDisposable
             }
             try
             {
-                if (reset)
+                if (reset || restart)
                 {
                     run.ReviewRequested = false;
-                    activity.Reset(releasedAt);
+                    if (restart) activity.RestartRoute(releasedAt);
+                    else activity.Reset(releasedAt);
                     faultAt = null;
                     reset = false;
                 }
@@ -636,7 +667,16 @@ public sealed partial class Engine : IAsyncDisposable
                     run.FrameSequence = frame?.Sequence ?? -1;
                     run.CapturedMs = frame?.CapturedMs ?? 0;
                     var result = await activity.AdvanceAsync(frame, run, pulse).ConfigureAwait(false);
-                    pulse.ThrowIfCancellationRequested();
+                    // Pause cancels a pulse, not a committed result. Stop still cancels the round.
+                    if (result is StepResult.Done or StepResult.Partial)
+                    {
+                        lock (_gate)
+                        {
+                            lifetime.ThrowIfCancellationRequested();
+                            if (pulse.IsCancellationRequested) return result;
+                        }
+                    }
+                    else pulse.ThrowIfCancellationRequested();
                     consecutiveErrors = 0;
                     if (result == StepResult.Review || run.ReviewRequested)
                     {

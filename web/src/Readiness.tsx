@@ -4,6 +4,7 @@ import type { Commands } from './model'
 import { mapName, t } from './text'
 import { Dialog, IconButton, report } from './ui'
 import { useWorkspace } from './workspace'
+import { SessionResources } from './Session'
 
 function missingModel(ocr: Commands['readiness'][1]['ocr']) {
   return ocr.engine !== 'windows' && !ocr.model
@@ -69,6 +70,7 @@ export default function Readiness() {
     </header>
     <div className="resource-list">
     <OcrLine />
+    {home?.sessionChild && <SessionResources />}
     <div className="resource-line" data-issue={check?.runtime === false}>
       <Package size={15} />{t('ready.runtime')}
       {!check ? <small>{unknown}</small> : check.runtime ? pass :

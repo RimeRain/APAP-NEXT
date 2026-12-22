@@ -17,6 +17,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static readonly Version Build = typeof(Workbench).Assembly.GetName().Version!;
     private static readonly string VersionText = Build.ToString(3);
     private readonly string _root;
+    private readonly bool _child;
     private readonly HomeSchedule _homeSchedule = new();
     private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
@@ -54,6 +55,40 @@ internal sealed partial class Workbench : IAsyncDisposable
     private int _intent;
     private bool _deviceBound;
     private bool _closed;
+    private bool _maintaining;
+
+    internal void SessionEmergency() => Emergency();
+
+    internal void LaunchSessionGame()
+    {
+        if (!_child) throw new DataError("error.command");
+        if (!_changes.Wait(0)) throw new DataError("session.guard.busy");
+        try
+        {
+            lock (_control)
+                if (!SessionIdle) throw new DataError("session.guard.busy");
+            var settings = _settings;
+            if (string.IsNullOrWhiteSpace(settings.GameExe)) throw new DataError("settings.exe");
+            GameDevice.StartClient(settings.GameExe, settings.Device.ProcessName);
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
+        {
+            throw new DataError("device.clientRunning", ex);
+        }
+        finally { _changes.Release(); }
+    }
+
+    private bool SessionIdle => !_closed && !_updating && !_installingOcr && _hatchAlarm.Due == null &&
+        !_engine.Active && _engine.WhenStopped().IsCompleted;
+
+    internal bool CanSwitch
+    {
+        get
+        {
+            lock (_control)
+                return !_maintaining && _commands == 0 && _changes.CurrentCount != 0 && SessionIdle;
+        }
+    }
 
     public string? AtlasPath(string? id) => AtlasAsset(id)?.Path;
 
@@ -91,14 +126,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         return File.Exists(bundled) ? bundled : null;
     }
 
-    public Workbench(string root, string content, Func<string, string> text)
+    public Workbench(string root, string content, Func<string, string> text, bool child = false)
     {
+        _child = child;
         _root = Directory.CreateDirectory(root).FullName;
-        _update = new AppUpdate(_root);
+        _update = child ? new AppUpdate() : new AppUpdate(_root);
+        if (child) _update.SetAutoCheck(false);
         _shots = new(root);
         _log = new RecentLog(Path.Combine(_root, "records", "logs"));
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
-        if (!UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
+        if (!child && !UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
         bool japanese = JapaneseEnabled(root);
         string settingsFile = ProfileFile(root, japanese, "settings.json");
@@ -152,7 +189,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
@@ -245,6 +282,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             else if (command == "pause") Pause();
             else if (command == "resume")
             {
+                if (_interactive) throw new DataError("session.hideFirst");
                 _engine.Resume();
                 shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
             }
@@ -267,7 +305,6 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
     {
-        lock (_progress) SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
@@ -344,18 +381,28 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         lock (_control)
         {
-            if (preview && !_closed && _settings.ShowPreview && !_engine.Active)
+            if (_closed || _maintaining) return;
+            if (preview && _settings.ShowPreview && !_engine.Active)
             {
                 _device.Configure(_settings.Device, previewOnly: !_overlayOptions.Enabled);
                 _deviceBound = true;
                 _exploration = null;
             }
             else UnbindIdle();
+            _maintaining = true;
         }
-        TryHatchVisit();
-        lock (_progress) SaveHomeIndex();
-        SaveTurn();
-        _tiles.TrimIdle();
+        try
+        {
+            TryHatchVisit();
+            lock (_progress)
+            {
+                SaveHomeIndex();
+                SaveChestLedger();
+            }
+            SaveTurn();
+            _tiles.TrimIdle();
+        }
+        finally { lock (_control) _maintaining = false; }
     }
 
     private long _nextHatchProbe;
@@ -364,7 +411,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         int intent;
         lock (_control)
         {
-            if (_closed || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
+            if (_closed || _interactive || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
                 _engine.Active || Environment.TickCount64 < _nextHatchProbe || !_changes.Wait(0)) return;
             intent = _intent;
         }
@@ -483,6 +530,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         lock (_control)
         {
+            if (_interactive) throw new DataError("session.hideFirst");
             if (_closed || intent != _intent) throw new DataError("error.cancelled");
             if (_engine.Active && _exploration == null) throw new DataError("settings.running");
             if (!mode.Locate && !mode.Scan && !mode.Rotate)
@@ -634,6 +682,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }).ToArray();
         lock (_control)
         {
+            if (_interactive) throw new DataError("session.hideFirst");
             if (intent != _intent || _closed) throw new DataError("error.cancelled");
             if (revisit && _engine.Active) throw new DataError("settings.running");
             if (_engine.Active && _exploration == null && (workflow != null || _engine.View().Workflow != null))
@@ -649,7 +698,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _runMaps = routes.ToDictionary(p => p.Key, p => p.Value.MapId);
             _patrolRoutes = routes;
             generation = _hatchAlarm.NewRun();
-            _engine.Start(queue, Create, workflow, GameDevice.RequestShutdown);
+            _engine.Start(queue, Create, workflow, _child ? null : GameDevice.RequestShutdown);
         }
         if (jobs.Length > 0 && _device.FocusWindow()) _log.Add("device.focused");
     }
@@ -711,6 +760,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed) return;
             _closed = true;
+            _hatchAlarm.Cancel();
             _shotStop.Cancel();
             _intent++;
             _engine.Stop();

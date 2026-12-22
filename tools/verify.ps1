@@ -1,6 +1,6 @@
 ﻿#Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Path, [string]$ReleaseTag)
+param([Parameter(Mandatory)][string]$Path, [string]$ReleaseTag, [switch]$WithChild)
 
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Path
@@ -85,6 +85,14 @@ try {
             if ($entry.Name.Length -gt 0) { $source.Add($entry.FullName.Substring(10), $entry) }
         }
     }
+    $hostHashes = @{}
+    if ($WithChild -or ($source.Keys -like 'apap_child_session_host.*')) {
+        foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sha256") {
+            $hostHashes[$line.Substring(66)] = $line.Substring(0,64)
+        }
+        $required += @($hostHashes.Keys) + @('notices/child-session/LICENSE.txt', 'System.Windows.Forms.dll',
+            'System.Windows.Forms.Primitives.dll', 'System.ServiceProcess.ServiceController.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll')
+    }
     foreach ($name in $required) {
         if (!$source.ContainsKey($name)) { throw "缺少文件 $name" }
     }
@@ -120,6 +128,7 @@ try {
         $stream = Open-ReleaseStream $name
         try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
         finally { $stream.Dispose() }
+        if ($hostHashes.ContainsKey($name) -and $actual -ne $hostHashes[$name]) { throw "Invalid child host: $name" }
         if ($profiles.ContainsKey($name) -and $actual -ne $profiles[$name]) { throw "定位缓存与发布版本不符 $name" }
         if ($expected -ne $actual) { throw "校验失败 $name" }
         if ($name -eq $discoveryProfile -and $actual -ne $discoveryHash) { throw "发现图标特征与发布版本不符 $name" }

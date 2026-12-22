@@ -137,11 +137,30 @@ internal sealed partial class Workbench
         return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, cancel);
     }
 
+    private int _commands;
+
     public async Task<object?> InvokeAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
+        // Downloads, update checks and queued edits can outlive the _changes critical section.
+        lock (_control)
+        {
+            if (_closed) throw new DataError("error.cancelled");
+            _commands++;
+        }
+        try { return await ExecuteAsync(command, body, file, intent, cancel).ConfigureAwait(false); }
+        finally { lock (_control) _commands--; }
+    }
+
+    private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
+    {
+        if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "downloadUpdate"
+            or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "installOcr" or "downloadRuntime")
+            throw new DataError("session.guard.install");
         switch (command)
         {
-            case "confirmUpdate": UpdateInstaller.ConfirmStartup(); return true;
+            case "confirmUpdate":
+                if (!_child) UpdateInstaller.ConfirmStartup();
+                return !_child;
             case "setAutoCheck":
                 _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
@@ -150,6 +169,7 @@ internal sealed partial class Workbench
                 return _update.Status();
             case "checkUpdate":
                 bool startup = body.TryGetProperty("startup", out var automatic) && automatic.GetBoolean();
+                if (_child) return startup ? _update.Status() : throw new DataError("session.guard.install");
                 try { await _update.CheckAsync(Build, cancel, startup); }
                 catch (DataError ex) when (startup) { _log.Add(ex.Key, ex.InnerException?.GetType().Name ?? ""); }
                 return _update.Status();
@@ -309,8 +329,9 @@ internal sealed partial class Workbench
                     {
                         Settings = _settings, _library.Atlas, Atlases = _library.Atlases(), _library.PreferredRoute, Routes = _library.Routes(),
                         Plugins, Snapshot = Snapshot(false),
-                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = UpdateInstaller.AwaitingStartup,
-                        DataRoot = _root, CanInstallUpdate = UpdateInstaller.Published,
+                        Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = !_child && UpdateInstaller.AwaitingStartup,
+                        DataRoot = _root, SessionChild = _child, SessionLogin = _child && Interlocked.Exchange(ref _loginPending, 0) == 1,
+                        CanInstallUpdate = !_child && UpdateInstaller.Published,
                         Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
                     };
                 case "resetTurn":
@@ -384,6 +405,7 @@ internal sealed partial class Workbench
                     return Snapshot(false);
                 case "start":
                     var workflow = body.TryGetProperty("workflow", out var flow) ? Body<Workflow>(flow) : null;
+                    if (_child && workflow?.Shutdown > 0) throw new DataError("session.guard.shutdown");
                     if (workflow?.Shutdown > 0 && file != "confirmed") throw new DataError("wf.cancelledPower");
                     Start(Body<Job[]>(body.GetProperty("jobs")), intent, workflow);
                     return Snapshot(false);

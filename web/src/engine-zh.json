@@ -1,4 +1,8 @@
 {
+  "session.guard.busy": "请先停止任务、取消预约并等待当前操作完成。需要操作子桌面时，请点击「暂停接管」。",
+  "session.guard.install": "请切回本机会话安装组件或更新应用。",
+  "session.guard.shutdown": "子会话不能关闭整台电脑，请取消工作流的关机选项。",
+  "session.guard.overlay": "子会话不支持地图悬浮窗。",
   "jp.bossUnknown": "该路线的首领没有日文名称映射，请改用普通传送点或补充日文名称。",
   "jp.resources": "日服识别资源缺失或无法加载，请检查安装包中的日文词表和 OCR 模型。",
   "update.registryFailed": "未能同步 Windows 已安装应用中的版本号，将在下次启动时重试。",

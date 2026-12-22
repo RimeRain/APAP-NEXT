@@ -283,15 +283,21 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             if (now - _unorientedAt < 350) return DriveResult.Moving;
             Halt(run, true);
             run.Status("nav.heading");
-            return now - _unorientedAt > 2200 ? DriveResult.Reanchor : DriveResult.Moving;
+            if (now - _unorientedAt <= 2200) return DriveResult.Moving;
+            run.Log.Add("nav.cameraFusion", $"reanchor=headingTimeout waitMs={now - _unorientedAt} turns={_turnsWithoutMotion}");
+            return DriveResult.Reanchor;
         }
         _unorientedAt = 0;
+        bool recheck = flight != null && _course.RecheckFlight;
         if (now >= _nextBearingLog)
         {
             _nextBearingLog = now + 2000;
             string source = _course.Source;
-            run.Log.Add("nav.cameraFusion", $"source={source} cell={cameraScore?.ToString() ?? "uncalibrated"} ageMs={_course.Age(frame.CapturedMs)} map={visual?.Angle:F1} prior={visual?.Prior:F2} live={visual?.Live:F2} steering={facing.Value:F1}");
+            run.Log.Add("nav.cameraFusion", $"source={source} cell={cameraScore?.ToString() ?? "uncalibrated"} ageMs={_course.Age(frame.CapturedMs)} map={visual?.Angle:F1} prior={visual?.Prior:F2} live={visual?.Live:F2} steering={facing.Value:F1} " +
+                $"arrow={scene.HeadingDeg:F1} initial={_course.InitialArrow} travel={_travelHeading:F1} turns={_turnsWithoutMotion} recheck={recheck}");
         }
+        // Defer new input only. A disputed observation doesn't invalidate the current pulse or climb.
+        if (recheck) return DriveResult.Moving;
         double direction = Geometry.Bearing(p, aim);
         double yaw = Geometry.Turn(facing.Value, direction);
         bool aimed = precise && aim.DistanceTo(goal) < .01 &&
@@ -306,13 +312,14 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
             if (++_turnsWithoutMotion > 10)
             {
+                run.Log.Add("nav.cameraFusion", $"reanchor=turnLimit turns={_turnsWithoutMotion - 1} initial={_course.InitialArrow}");
                 Halt(run, true);
                 run.Status("nav.heading");
                 return DriveResult.Reanchor;
             }
             _beforeTurn = _course.Visual ? facing : null;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
-            _course.Turn(_lastTurn, calibration.PixelsPerDegree);
+            _course.Turn(_lastTurn, calibration.PixelsPerDegree, flight: flight != null);
             Publish(frame, run, _course.Angle);
             _turnUntil = now + 190;
             run.Status("nav.turn");

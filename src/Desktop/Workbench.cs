@@ -2,6 +2,7 @@ using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Base;
 using Apap.Games.AzurPromilia.Farm;
 using Apap.Plugins.Patrol;
+using Apap.Plugins.JapaneseClient;
 using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
@@ -23,10 +24,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly DailyChestLedger _chestLedger = new();
     private DateOnly? _loadedChestLedgerCycle;
     private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
-    private readonly string _settingsFile;
-    private string TurnFile => Path.Combine(_root, "turn-calibration.json");
-    private string FlightFile => Path.Combine(_root, "flight-speed.json");
-    private readonly FlightSpeed _flightSpeed;
+    private string TurnFile => ProfileFile(_root, IsJapanese, "turn-calibration.json");
+    private string FlightFile => ProfileFile(_root, IsJapanese, "flight-speed.json");
+    private volatile FlightSpeed _flightSpeed;
     private FlightEstimate? _savedFlight;
     private volatile TurnCalibration _turn;
     private TurnEstimate? _savedTurn;
@@ -116,13 +116,23 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
         }
         _savedIndex = _homeSchedule.Index;
-        _settingsFile = Path.Combine(root, "settings.json");
+        bool japanese = JapaneseEnabled(root);
+        string settingsFile = ProfileFile(root, japanese, "settings.json");
         _content = content;
         _text = text;
-        _settings = Settings.Defaults();
-        if (File.Exists(_settingsFile))
+        _settings = japanese ? JapaneseClient.Defaults(Settings.Defaults()) : Settings.Defaults();
+        if (japanese || File.Exists(settingsFile))
         {
-            try { _settings = ReadSettings(JsonFile.Read<Settings>(_settingsFile)); }
+            try
+            {
+                if (File.Exists(settingsFile)) _settings = ReadProfile(settingsFile, japanese);
+                if (japanese)
+                {
+                    string primary = ProfileFile(root, false, "settings.json");
+                    var shared = File.Exists(primary) ? ReadProfile(primary, false) : Settings.Defaults();
+                    _settings = _settings with { PatrolRetentionDays = shared.PatrolRetentionDays };
+                }
+            }
             catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
             {
                 _log.Add("storage.settings");
@@ -362,16 +372,23 @@ internal sealed partial class Workbench : IAsyncDisposable
         _tiles.TrimIdle();
     }
 
+    private long _nextHatchProbe;
     private void TryHatchVisit()
     {
         int intent;
         lock (_control)
         {
-            if (_closed || _hatchAlarm.Due == null || !_changes.Wait(0)) return;
+            if (_closed || IsJapanese || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
+                _engine.Active || Environment.TickCount64 < _nextHatchProbe || !_changes.Wait(0)) return;
             intent = _intent;
         }
         try
         {
+            if (CheckOcr(_settings).Blocked)
+            {
+                _nextHatchProbe = Environment.TickCount64 + 15000;
+                return;
+            }
             lock (_control)
             {
                 if (_closed || _updating || intent != _intent || !_hatchAlarm.Take(DateTimeOffset.UtcNow, _engine.Active)) return;
@@ -469,6 +486,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var assets = _library.Assets();
         var settings = _settings;
         if (mapId != assets.Atlas.Id) throw new DataError("error.cancelled");
+        if (mode.Scan && _exploration?.Options.Scan != true) RequireOcr(settings);
         if ((mode.Locate || mode.Scan) && assets.MapPath == null) throw new DataError("atlas.required");
         if (mode.Rotate)
         {
@@ -504,6 +522,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
     {
         var settings = _settings;
+        if (IsJapanese) JapaneseClient.CheckQueue(jobs, workflow);
+        Dictionary<string, string>? names = null;
+        if (jobs.Length > 0 && !revisit) RequireOcr(settings);
         if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
         var assets = _library.Assets();
         var routes = new Dictionary<string, Route>();
@@ -541,6 +562,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                     if (!RoutePurpose.Accepts(route, job.Plugin)) throw new DataError("route.purpose");
                     if (map != null && map != route.MapId) throw new DataError("error.job");
                     map = route.MapId;
+                    if (IsJapanese && route.Points[0].BossName != null)
+                        route = JapaneseClient.ForPatrol(route, names ??= ReadJapaneseNames());
                     routes[route.Id] = route;
                 }
             }
@@ -667,17 +690,21 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (_engine.Active) throw new DataError("settings.running");
         var next = ReadSettings(candidate);
+        if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
         if (next.AutoRestart && (string.IsNullOrEmpty(next.GameExe) || !File.Exists(next.GameExe)))
             throw new DataError("settings.exe");
+        var library = _library;
         if (next.GameLocale != _settings.GameLocale)
         {
-            string localeDir = Path.Combine(_content, "games", GameLibrary.GameId, "visual", next.GameLocale);
+            string localeDir = Path.Combine(_content, "games", GameLibrary.GameId, "visual", GameLibrary.ResourceLocale(next.GameLocale));
             if (!File.Exists(Path.Combine(localeDir, "screens.json"))) throw new DataError("settings.locale");
-            _library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
+            library = new(_root, _content, Build, next.GameLocale, _log, ValidateJob);
         }
-        JsonFile.Save(_settingsFile, next);
+        if (IsJapanese) next = next with { PatrolRetentionDays = _settings.PatrolRetentionDays };
         bool retentionChanged = next.PatrolRetentionDays != _settings.PatrolRetentionDays;
+        JsonFile.Save(ProfileFile(_root, IsJapanese, "settings.json"), next);
+        _library = library;
         _settings = next;
         if (retentionChanged) ExpirePatrolHistory();
         _processTuning.Configure(next.Device, next.ExcludeFirstCore, next.GamePriority);

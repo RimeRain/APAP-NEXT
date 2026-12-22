@@ -51,7 +51,7 @@ public sealed record Settings(
                 StopKey = stop
             },
             Bindings = bindings, CatalogUrl = CatalogUrl?.Trim() ?? "", GameExe = GameExe?.Trim() ?? "",
-            GameLocale = System.Globalization.CultureInfo.GetCultureInfo(GameLocale ?? "zh-CN").Name,
+            GameLocale = GameLocale is "zh-CN" or "zh-TW" or "ja-JP" ? GameLocale : throw new DataError("settings.locale"),
             UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
             MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),
             MoveMetersPerSecond = Math.Clamp(MoveMetersPerSecond, .5, 100),
@@ -61,7 +61,8 @@ public sealed record Settings(
             SwitchSeconds = PatrolRotation.NormalizeSeconds(SwitchSeconds),
             RouteRetries = Math.Clamp(RouteRetries, 0, 5), ReviewMeters = Math.Clamp(ReviewMeters, 10, 1000),
             PatrolRetentionDays = PatrolRetentionDays is 1 or 3 or 7 or 15 ? PatrolRetentionDays : 0,
-            OcrEngine = OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
+            OcrEngine = GameLocale == "ja-JP" ? "onnx" : GameLocale == "zh-TW" && OcrEngine == "onnx" ? "hybrid" :
+                OcrEngine is "windows" or "hybrid" or "onnx" ? OcrEngine : "windows",
             GamePriority = ProcessTuning.Priority(GamePriority) != 0 ? GamePriority : "original"
         };
     }

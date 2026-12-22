@@ -5,9 +5,10 @@ import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { initialPlans, savePlans } from './workflowMemory'
-import { appendJobs, type Library } from './workflowPlan'
+import { appendJobs, utilityKinds, type Library } from './workflowPlan'
 import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
+import { useReadiness } from './useReadiness'
 
 export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general'
@@ -28,6 +29,7 @@ export function useWorkspaceState() {
   const [tab, setTab] = useState<Preferences>('device')
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>()
   const ready = !!home
+  const resources = useReadiness(ready, page === 'home')
   useEffect(() => {
     if (!ready) return
     let live = true
@@ -167,22 +169,38 @@ export function useWorkspaceState() {
     setSavingSettings(true)
     try {
       const updated = await request('settings', { settings })
+      resources.recheck()
       setHome(prev => prev && { ...prev, settings: updated })
       if (commitDraft) setSettingsEdits(current => current === settingsEdits ? undefined : current)
     } finally { setSavingSettings(false) }
   }
   // Save synchronously on edits only. Async workshop imports append to the latest plan.
   const [pluginFocus, setPluginFocus] = useState('')
-  const [disabledPlugins, setDisabled] = useState<string[]>(() => {
+  const [userDisabled, setDisabled] = useState<string[]>(() => {
     try { return (localStorage.getItem('apap.disabledPlugins') || '').split(',').filter(Boolean) }
     catch { return [] }
   })
+  const japanese = home?.settings.gameLocale === 'ja-JP'
+  const unavailable = japanese ? ['farm', 'farm_shiny', ...utilityKinds, 'shutdown'] : []
+  const disabledPlugins = [...userDisabled, ...unavailable]
+  async function switchJapanese(enabled: boolean) {
+    if (settingsEdits || savingSettings || starting) throw new Error('jp.saveFirst')
+    setSavingSettings(true)
+    try {
+      const data = await request('japaneseClient', { enabled })
+      receive(data.snapshot)
+      setHome(data)
+      resources.recheck()
+      setSelected(id => preferred(data.routes, data.atlas.id, id, data.preferredRoute))
+    } finally { setSavingSettings(false) }
+  }
   function go(next: Page) {
     if (next !== 'history') setHighlight(undefined)
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
   }
   function togglePlugin(kind: string) {
-    const next = disabledPlugins.includes(kind) ? disabledPlugins.filter(k => k !== kind) : [...disabledPlugins, kind]
+    if (unavailable.includes(kind)) return
+    const next = userDisabled.includes(kind) ? userDisabled.filter(k => k !== kind) : [...userDisabled, kind]
     setDisabled(next)
     try { localStorage.setItem('apap.disabledPlugins', next.join(',')) } catch { /* Session only */ }
   }
@@ -207,6 +225,8 @@ export function useWorkspaceState() {
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
+    if (japanese && (workflow?.shutdown || jobs.some(job => job.plugin !== 'patrol'))) return report(new Error('jp.unsupported'))
+    if (savingSettings) return
     if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
       return
@@ -217,6 +237,8 @@ export function useWorkspaceState() {
       receive(await request('start', { jobs, workflow }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
       if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+    } catch (error) {
+      resources.handleStartError(error)
     } finally {
       setStarting(false)
     }
@@ -240,7 +262,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    updateStatus, setUpdateStatus,
+    updateStatus, setUpdateStatus, resources, japanese, switchJapanese, unavailable,
     page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,

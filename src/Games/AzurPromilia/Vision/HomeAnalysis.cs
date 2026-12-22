@@ -340,7 +340,7 @@ internal sealed partial class ScreenAnalysis
             height, width * 4, data, new(0, 0, width, height), frame.Source, pooled: false);
         using var image = enlarged.View();
         var lines = await ReadArea(enlarged, image, enlarged.Content, allowFallback: true, token).ConfigureAwait(false);
-        return TextMatch.Compact(string.Concat(lines.Select(line => line.Text)));
+        return MatchText(TextMatch.Compact(string.Concat(lines.Select(line => line.Text))));
     }
 
     private void MillQueue()

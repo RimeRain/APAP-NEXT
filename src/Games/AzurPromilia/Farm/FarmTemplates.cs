@@ -28,7 +28,8 @@ internal sealed class FarmTemplates : IDisposable
     public FarmTemplates(string locale)
     {
         _localized = string.IsNullOrEmpty(locale) || locale.Length > 35 || locale.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')
-            ? null : Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual", locale, "farm_shiny");
+            ? null : Path.Combine(AppContext.BaseDirectory, "content", "games", GameLibrary.GameId, "visual",
+                GameLibrary.ResourceLocale(locale), "farm_shiny");
         var plates = new List<(Mat, double)>();
         if (Own(Read("enemy-level-badge.png", ImreadModes.Grayscale, localized: true)) is { } level)
         {

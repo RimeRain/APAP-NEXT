@@ -32,7 +32,13 @@ public sealed class GameVision : IDisposable
         this.readText = readText;
         this.modelRoot = modelRoot;
         this.graph = graph;
-        this.ocrEngine = ocrEngine is "windows" or "hybrid" or "onnx" ? ocrEngine : "windows";
+        // The shared model has Traditional glyphs, but its accuracy on this client is unverified.
+        this.ocrEngine = ocrEngine switch
+        {
+            "onnx" when locale == "zh-TW" => "hybrid",
+            "onnx" or "hybrid" => ocrEngine,
+            _ => "windows"
+        };
     }
 
     private LineReader? Model()

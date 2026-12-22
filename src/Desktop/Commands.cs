@@ -17,6 +17,76 @@ internal sealed partial class Workbench
     private volatile AtlasProgress? _mapProgress;
     private readonly AppUpdate _update;
     private bool _updating;
+    private volatile bool _installingOcr;
+
+    private readonly HashSet<string> _ocrRestart = [];
+
+    private bool OcrRestartPending(string locale, bool available, bool requested = false)
+    {
+        if (locale is not ("zh-CN" or "zh-TW")) return false;
+        string marker = Path.Combine(_root, $"ocr-restart-{locale}.flag");
+        lock (_ocrRestart)
+        {
+            if (available) _ocrRestart.Remove(locale);
+            else if (requested) _ocrRestart.Add(locale);
+            try
+            {
+                if (requested && !available) File.WriteAllText(marker, "");
+                else if (File.Exists(marker))
+                {
+                    // DISM 3010 requires a Windows reboot, not an application restart.
+                    var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(marker);
+                    if (!available && age.TotalMilliseconds < Environment.TickCount64) return true;
+                    File.Delete(marker);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.Add("ocr.installFailed", ex.GetType().Name);
+            }
+            return _ocrRestart.Contains(locale);
+        }
+    }
+
+    private OcrReadiness CheckOcr(Settings settings)
+    {
+        string locale = settings.GameLocale;
+        if (locale == "ja-JP") return new(locale, settings.OcrEngine, false, _library.OcrModelAvailable(), false);
+        bool windows = OcrResources.Available(locale);
+        bool restart = OcrRestartPending(locale, windows);
+        return new(locale, settings.OcrEngine, windows,
+            settings.OcrEngine != "windows" && _library.OcrModelAvailable(), _installingOcr, restart);
+    }
+
+    private void RequireOcr(Settings settings)
+    {
+        if (_installingOcr) throw new DataError("ocr.busy");
+        if (CheckOcr(settings).Blocked) throw new DataError(settings.GameLocale == "ja-JP" ? "jp.resources" : "ocr.required");
+    }
+
+    private async Task<object> InstallOcr(string locale, CancellationToken cancel)
+    {
+        // Serialize admission with start/settings, but never hold the workspace lock across UAC or downloads.
+        await _changes.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            if (_updating) throw new DataError("update.busy");
+            if (_engine.Active) throw new DataError("settings.running");
+            if (_installingOcr) throw new DataError("ocr.busy");
+            if (locale != _settings.GameLocale) throw new DataError("error.cancelled");
+            if (OcrRestartPending(locale, OcrResources.Available(locale)))
+                return new { Restart = true, Available = false };
+            _installingOcr = true;
+        }
+        finally { _changes.Release(); }
+        try
+        {
+            bool restart = await OcrResources.InstallAsync(locale).ConfigureAwait(false);
+            bool available = OcrResources.Available(locale);
+            return new { Restart = OcrRestartPending(locale, available, restart), Available = available };
+        }
+        finally { _installingOcr = false; }
+    }
 
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
     {
@@ -111,8 +181,10 @@ internal sealed partial class Workbench
                 {
                     Runtime = RuntimeFiles.All(name => File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
                         File.Exists(Path.Combine(Environment.SystemDirectory, name))),
-                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId)
+                    Display = OverlayWindow.MeetsDisplayRequirement(_settings.Device, _device.Status.WindowId),
+                    Ocr = CheckOcr(_settings)
                 };
+            case "installOcr": return await InstallOcr(ReadString(body, "locale"), cancel);
             case "downloadRuntime":
                 using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                     "https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true })) return true;
@@ -214,6 +286,7 @@ internal sealed partial class Workbench
             double Scale() => body.GetProperty("metersPerPixel").GetDouble();
             var workshop = _library.Workshop;
             if (_updating) throw new DataError("update.busy");
+            if (_installingOcr && command is "settings" or "applyUpdate") throw new DataError("ocr.busy");
             if (_engine.Active && command is "chooseMap" or "selectMap" or "calibrate" or "install" or "activate" or "rollback"
                 or "unsubscribe" or "importPack" or "settings" or "resetTurn") throw new DataError("settings.running");
 
@@ -224,6 +297,11 @@ internal sealed partial class Workbench
                     _update.Install((zip, release) => UpdateInstaller.Launch(zip, release, _root, Program.Text("update.failed"), cancel));
                     _updating = true;
                     return true;
+                case "japaneseClient":
+                    if (_installingOcr) throw new DataError("ocr.busy");
+                    if (_engine.Active) throw new DataError("settings.running");
+                    SwitchJapanese(body.GetProperty("enabled").GetBoolean());
+                    goto case "init";
                 case "init":
                     return new
                     {

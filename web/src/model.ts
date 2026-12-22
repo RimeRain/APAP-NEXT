@@ -352,11 +352,15 @@ export interface Commands {
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]
+  japaneseClient: [{ enabled: boolean }, Home]
   cycles: [void, Cycles]
   lineEvents: [{ scope: string; kind?: string }, LineEvent[]]
   resolveLine: [{ id: number; state: 'caught' | 'false' }, boolean]
   forgetLine: [{ id: number }, boolean]
-  readiness: [void, { runtime: boolean; display?: boolean | null }]
+  readiness: [void, { runtime: boolean; display?: boolean | null; ocr: {
+    locale: string; windows: boolean; model: boolean; engine: string; blocked: boolean; installing: boolean; restart: boolean
+  } }]
+  installOcr: [{ locale: string }, { restart: boolean; available: boolean }]
   downloadRuntime: [void, boolean]
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]

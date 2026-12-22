@@ -7,6 +7,7 @@ import type { Channel, DeviceOptions, Settings, WindowItem } from './model'
 import { t } from './text'
 import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, report, Segments, Switch, useAction, validNumber } from './ui'
 import { useWorkspace } from './workspace'
+import { OcrLine } from './Readiness'
 import './preferences.css'
 
 const tabs = [
@@ -264,8 +265,8 @@ function PatrolOptions({ settings, update }: SectionProps) {
         <Numeric value={settings.reviewMeters} {...limits.reviewMeters} onChange={reviewMeters => update({ reviewMeters })} />
       </Field>
     </div>
-    <Field label={t('settings.patrolRetention')} help={t('settings.patrolRetentionHelp')}>
-      <select value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
+    <Field label={t('settings.patrolRetention')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.retention' : 'settings.patrolRetentionHelp')}>
+      <select disabled={settings.gameLocale === 'ja-JP'} value={settings.patrolRetentionDays} onChange={e => update({ patrolRetentionDays: Number(e.target.value) })}>
         {[1, 3, 7, 15].map(days => <option key={days} value={days}>{t('settings.retentionDays', { days })}</option>)}
         <option value={0}>{t('settings.retentionNever')}</option>
       </select>
@@ -357,19 +358,23 @@ function General({ settings, update }: SectionProps) {
         <Field label={t('settings.ui')}><select disabled value={settings.uiLocale}>
           <option value="zh-CN">{t('settings.zhCN')}</option>
         </select></Field>
-        <Field label={t('settings.game')} help={t('settings.gameHelp')}>
-          <select value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value })}>
+        <Field label={t('settings.game')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.help' : settings.gameLocale === 'zh-TW' ? 'settings.twHelp' : 'settings.gameHelp')}>
+          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value,
+            ocrEngine: e.target.value === 'zh-TW' && settings.ocrEngine === 'onnx' ? 'hybrid' : settings.ocrEngine })}>
             <option value="zh-CN">{t('settings.zhCN')}</option>
+            <option value="zh-TW">{t('settings.zhTW')}</option>
+            {settings.gameLocale === 'ja-JP' && <option value="ja-JP">{t('jp.language')}</option>}
           </select>
         </Field>
       </div>
       <Field label={t('settings.ocrEngine')} help={t('settings.ocrEngineHelp')}>
-        <select value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
+        <select disabled={settings.gameLocale === 'ja-JP'} value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
           <option value="windows">{t('settings.ocrWindows')}</option>
           <option value="hybrid">{t('settings.ocrHybrid')}</option>
-          <option value="onnx">{t('settings.ocrOnnx')}</option>
+          {settings.gameLocale !== 'zh-TW' && <option value="onnx">{t('settings.ocrOnnx')}</option>}
         </select>
       </Field>
+      {settings.gameLocale === home?.settings.gameLocale && settings.ocrEngine === home.settings.ocrEngine && <OcrLine />}
     </section>
     <section className="panel panel-section stack">
       <Caption>{t('settings.catalog')}</Caption>

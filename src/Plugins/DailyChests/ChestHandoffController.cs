@@ -28,9 +28,9 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     private double _z, _returnZ, _sweepBestScore, _dashBestDist, _dashSegmentStartDist, _walkBestDist, _lastChestCenterX = 0.5;
     private ChestDetectionBox? _sweepBestBox;
     private double[] _angles = [];
-    private int _angle, _angleTurns, _nudge, _jump, _attempts, _dismountTries, _walkHops, _walkStalls, _walkTurns, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _blindAngle, _dashLimitMs, _dashSegmentsDone, _dashSegmentLimit;
+    private int _angle, _angleTurns, _nudge, _jump, _attempts, _dismountTries, _walkHops, _walkStalls, _walkTurns, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _walkVisualPreAimTurns, _walkVisualBlindSteps, _blindAngle, _dashLimitMs, _dashSegmentsDone, _dashSegmentLimit;
     private string _waitReason = "";
-    private bool _dashing, _dashDone, _dashAwaitingSettleLog, _landed, _dismountSent, _dismountEscaped, _interacting, _everPressedInteract, _airInteractFallbackUsed, _settling, _walkMovedSinceEval, _walkOriented, _walkVisualDone, _sweepCheckedCurrentView, _touchdownCalibrated;
+    private bool _dashing, _dashDone, _dashAwaitingSettleLog, _landed, _dismountSent, _dismountEscaped, _interacting, _everPressedInteract, _airInteractFallbackUsed, _settling, _walkMovedSinceEval, _walkOriented, _walkVisualDone, _walkVisualPreAimed, _walkVisualLocked, _sweepCheckedCurrentView, _touchdownCalibrated;
     private WorldPoint _position;
     private ChestPoint3D Chest => _spec.ChestPosition;
     private double TargetZ => Chest.Z + Math.Max(0.0, _spec.ViewpointAltitudeAboveChestMeters);
@@ -62,10 +62,10 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _lastChestCenterX = 0.5;
         _dashBestDist = _dashSegmentStartDist = _walkBestDist = double.PositiveInfinity;
         _sweepBestBox = null;
-        _angle = _angleTurns = _nudge = _jump = _attempts = _dismountTries = _walkHops = _walkStalls = _walkTurns = _walkVisualTurns = _walkVisualSteps = _walkVisualAimTurns = _dashLimitMs = _dashSegmentsDone = _dashSegmentLimit = 0;
+        _angle = _angleTurns = _nudge = _jump = _attempts = _dismountTries = _walkHops = _walkStalls = _walkTurns = _walkVisualTurns = _walkVisualSteps = _walkVisualAimTurns = _walkVisualPreAimTurns = _walkVisualBlindSteps = _dashLimitMs = _dashSegmentsDone = _dashSegmentLimit = 0;
         _blindAngle = -1;
         _waitReason = "";
-        _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _sweepCheckedCurrentView = _touchdownCalibrated = false;
+        _dashing = _dashDone = _dashAwaitingSettleLog = _landed = _dismountSent = _dismountEscaped = _interacting = _everPressedInteract = _airInteractFallbackUsed = _settling = _walkMovedSinceEval = _walkOriented = _walkVisualDone = _walkVisualPreAimed = _walkVisualLocked = _sweepCheckedCurrentView = _touchdownCalibrated = false;
         _mapDashUsed = _preDashDropped = _bodyAligned = false;
         ResetSweepEvidence();
         ResetAim();
@@ -515,6 +515,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
 
     private HandoffStepResult WalkAndNudge(Scene scene, ChestPerceptionSnapshot snap, RunContext run)
     {
+        double distance = _position.DistanceTo(Chest.ToWorld2D());
         if (!_walkVisualDone)
         {
             if (_walkStart == 0) _walkStart = run.NowMs;
@@ -524,13 +525,36 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             }
             else
             {
+                if (!_walkVisualPreAimed && _walkVisualSteps == 0 && _walkVisualTurns == 0)
+                {
+                    if (distance >= _options.WalkBearingFilterMinDistMeters && scene.CameraDeg is { } initCam)
+                    {
+                        double aimYaw = Geometry.Turn(initCam, Geometry.Bearing(_position, Chest.ToWorld2D()));
+                        if (Math.Abs(aimYaw) > _options.SweepAimToleranceDeg && _walkVisualPreAimTurns < 3)
+                        {
+                            _walkVisualPreAimTurns++;
+                            ClearWait();
+                            return Turn(run, aimYaw);
+                        }
+                    }
+                    _walkVisualPreAimed = true;
+                }
+                var walkBox = snap.BestChest is { } wb &&
+                    ChestFlightMath.MatchesWalkBearing(_position, Chest.ToWorld2D(), scene.CameraDeg, wb, _options)
+                    ? wb : null;
+                if (walkBox != null && !_walkVisualLocked)
+                {
+                    _walkVisualLocked = true;
+                    _walkStart = run.NowMs;
+                }
                 var vPlan = ChestFlightMath.PlanWalkVisual(
-                    snap.BestChest, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _options);
-                if (snap.BestChest is { } seenBox) _lastChestCenterX = seenBox.CenterX;
+                    walkBox, _walkVisualTurns, _walkVisualSteps, _walkVisualAimTurns, _options,
+                    _walkVisualBlindSteps, distance);
+                if (walkBox is { } seenBox) _lastChestCenterX = seenBox.CenterX;
                 if (vPlan.Action == "turn")
                 {
                     double yaw = vPlan.YawDeg;
-                    if (snap.BestChest == null)
+                    if (walkBox == null)
                     {
                         if (_walkVisualTurns == 0 && Math.Abs(_lastChestCenterX - 0.5) > 0.12)
                             yaw = Math.CopySign(_options.WalkVisualStepDeg, _lastChestCenterX - 0.5);
@@ -544,18 +568,29 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 {
                     _walkVisualSteps++;
                     _walkVisualAimTurns = 0;
+                    _walkVisualTurns = 0;
+                    _walkVisualBlindSteps = 0;
                     _walkOriented = true;
-                    var b = snap.BestChest!;
+                    var b = walkBox!;
                     run.Log.Add("dailyChests.walk",
                         $"{_spec.ChestId} visual_step={_walkVisualSteps}/{_options.WalkVisualMaxSteps} conf={b.Confidence:F2}@({b.CenterX:F2},{b.CenterY:F2}) ms={vPlan.DurationMs}");
+                    ClearWait();
+                    return Key(run, "forward", vPlan.DurationMs, _options.WalkSettleMs);
+                }
+                if (vPlan.Action == "blind_forward")
+                {
+                    _walkVisualSteps++;
+                    _walkVisualBlindSteps++;
+                    _walkOriented = true;
+                    run.Log.Add("dailyChests.walk",
+                        $"{_spec.ChestId} visual_blind_step={_walkVisualSteps}/{_options.WalkVisualMaxSteps} dist={distance:F1}m ms={vPlan.DurationMs}");
                     ClearWait();
                     return Key(run, "forward", vPlan.DurationMs, _options.WalkSettleMs);
                 }
                 _walkVisualDone = true;
             }
         }
-        double distance = _position.DistanceTo(Chest.ToWorld2D());
-        if (distance > 1.8 && _walkStalls < _options.ApproachStallLimit)
+        if (distance > _options.WalkMapStopRadiusMeters && _walkStalls < _options.ApproachStallLimit)
         {
             if (_walkStart == 0) _walkStart = run.NowMs;
             if (run.NowMs - _walkStart < _options.WalkApproachBudgetMs)

@@ -744,5 +744,22 @@ internal static partial class Program
         double? afterAtlas = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(254.0, 0.8, 0.95), null, null, 1700, stationaryFlight: true);
         Check(afterAtlas is { } aDeg && Math.Abs(aDeg - 254.0) < 0.01 && handoffCourse.Source == "atlas",
             "agreeing reliable atlas bearing locks MouseCourse cleanly");
+
+        // Grounded walk visual: reject opposite-hemisphere false detections at >=2m and allow close-range blind follow-up step.
+        var walkPos = new WorldPoint(0, 0);
+        var walkChest = new WorldPoint(0, -4.0); // bearing 0 deg (north)
+        var centerBox = new ChestDetectionBox(0.5, 0.65, 0.1, 0.1, 0.85);
+        Check(!ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 180.0, centerBox, calOpts),
+            "grounded walk rejects false detection in opposite hemisphere at 4m");
+        Check(ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 20.0, centerBox, calOpts),
+            "grounded walk accepts chest detection in target hemisphere");
+        Check(ChestFlightMath.MatchesWalkBearing(walkPos, new WorldPoint(0, -1.5), 180.0, centerBox, calOpts),
+            "grounded walk exempts close range (<2m) from bearing rejection");
+        var blindFollow = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 0, distanceMeters: 2.2);
+        Check(blindFollow is { Action: "blind_forward", DurationMs: 220 },
+            "grounded walk takes one close-range follow step if chest occludes right after visual approach");
+        var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
+        Check(noSecondBlind.Action == "turn",
+            "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
     }
 }

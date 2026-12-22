@@ -302,10 +302,6 @@ public sealed partial class ChestHandoffController
         _overheadStartMs = run.NowMs;
         _overheadBestDist = dist;
         _noCameraSince = 0;
-        if (scene.CameraDeg is { } knownCam && double.IsFinite(knownCam))
-            _course.Seed(knownCam, _lastStamp);
-        else if (_course.Angle is { } prevCam && _course.Age(_lastStamp) <= 4500)
-            _course.Seed(prevCam, _lastStamp);
         ClearWait();
 
         double climb = _options.OverheadRepositionClimbMeters;
@@ -380,9 +376,9 @@ public sealed partial class ChestHandoffController
         _noCameraSince = 0;
 
         double yaw = Geometry.Turn(cam, Geometry.Bearing(_position, Chest.ToWorld2D()));
-        if (Math.Abs(yaw) > _options.OverheadRepositionAimToleranceDeg)
+        if (Math.Abs(yaw) > _options.AimToleranceDeg)
         {
-            if (++_overheadTurns <= _options.OverheadRepositionMaxTurns)
+            if (++_overheadTurns <= 4)
             {
                 ClearWait();
                 return Turn(run, yaw);

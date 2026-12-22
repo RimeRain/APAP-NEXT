@@ -378,17 +378,14 @@ public sealed class DailyChestsActivity : IActivity
             !_ledger.IsCompletedForCycle(checkpoint.ChestId, _cycleDate))
         {
             // GroundTravel stops here; isolated handoff controller takes exclusive control.
-            // Skip redundant remount/takeoff when no uncompleted chests remain in this segment.
-            var effectiveCheckpoint = ChestFlightMath.ResolveEffectiveExitPolicy(
-                checkpoint, RemainingUncompletedChestIds(segment, _waypointIndex + 1).Count);
-            effectiveCheckpoint.Validate();
+            checkpoint.Validate();
             run.Release();
-            _activeCheckpoint = effectiveCheckpoint;
+            _activeCheckpoint = checkpoint;
             _handoffCaptureId = frame?.CaptureId ?? -1;
             _combatBridge?.SetHandoffActive(true);
-            _handoff.Begin(effectiveCheckpoint, run.Live.Pose ?? point.Position, run.NowMs);
+            _handoff.Begin(checkpoint, run.Live.Pose ?? point.Position, run.NowMs);
             _mode = Mode.Handoff;
-            run.Log.Add("dailyChests.handoff", $"{effectiveCheckpoint.ChestId} alt={effectiveCheckpoint.ChestPosition.Z:F1}+{effectiveCheckpoint.ViewpointAltitudeAboveChestMeters:F1}m");
+            run.Log.Add("dailyChests.handoff", $"{checkpoint.ChestId} alt={checkpoint.ChestPosition.Z:F1}+{checkpoint.ViewpointAltitudeAboveChestMeters:F1}m");
             run.Status("dailyChests.handoff");
             return StepResult.Continue;
         }

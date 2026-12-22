@@ -1,15 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { CircleCheck, Monitor } from 'lucide-react'
+import { ChevronDown, CircleCheck, Monitor } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import type { SessionCheck } from './model'
 import { t } from './text'
 import { Dialog, notify, report } from './ui'
 import { useWorkspace } from './workspace'
 
-function CheckItems({ check }: { check: SessionCheck }) {
+function CheckItems({ check, compact = false }: { check: SessionCheck; compact?: boolean }) {
   return <>
     {check.items.map(({ key, ok, detail }) => <div key={key} className="resource-line" data-issue={!ok}>
-      <Monitor size={15} />{detail || t('session.item.' + key)}
+      {!compact && <Monitor size={15} />}
+      <span className="resource-name" title={detail || t('session.item.' + key)}>
+        {compact && (key === 'system' || key === 'runtime') ? t('ready.' + key + 'Short') : t('session.item.' + key)}
+        {detail && <small>{detail}</small>}
+      </span>
       {ok ? <span className="resource-pass"><CircleCheck size={14} />{t('ready.pass')}</span> :
         <span className="resource-requirement">{t('session.missing')}</span>}
     </div>)}
@@ -32,7 +36,16 @@ function useSessionCheck(enabled: boolean) {
 export function SessionResources() {
   const { resources } = useWorkspace()
   const check = resources.session
-  return check ? <CheckItems check={check} /> : <div className="resource-line">
+  const failed = check?.items.some(item => !item.ok) || !!check?.error
+  return check ? <details className="resource-group" open={failed} data-issue={failed}>
+    <summary className="resource-line"><Monitor size={15} />{t('session.check')}<ChevronDown size={13} />
+      <span className={failed ? 'resource-requirement' : 'resource-pass'}>
+        {!failed && <CircleCheck size={14} />}
+        {failed ? t('session.missing') : t('ready.pass')}
+      </span>
+    </summary>
+    <CheckItems check={check} compact />
+  </details> : <div className="resource-line">
     <Monitor size={15} />{t('session.check')}<small>{t(check === null ? 'ready.error' : 'ready.check')}</small>
   </div>
 }

@@ -20,10 +20,12 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
     private double? heading, camera;
     private readonly HashSet<string> panelLabels = [];
     private bool isHomeTarget;
+    private string[] screenCardLines = [];
+    private string? cardReview;
     private InteractionRow[] interactions = [];
 
     public async ValueTask<Scene> RecognizeAsync(string? previous, string? target, CancellationToken token, TeleportRead detail,
-        bool probeRevive)
+        bool probeRevive, bool pendingCard = false)
     {
         if (content.Width < 2 || content.Height < 2) return Scene("ap.unknown");
         scanSmelt = target is "ap.smelt" or "ap.buildings";
@@ -202,6 +204,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
         if (mini is null && isHomeTarget)
             await HomeControls(token).ConfigureAwait(false);
+        if (target == "ap.hatch" && (pendingCard || hits.ContainsKey("danger")))
+            await CheckHatchCard(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         string page = ScreenSignature.Select(rules.Pages, hits, graph, previous, target) ?? "ap.unknown";
         if (page == "ap.loading")
@@ -209,6 +213,13 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             hits.Clear();
             return Scene(page);
         }
+        // The three narrow, centred search areas enforce order. Never combine hits from different frames.
+        if (page == "ap.unknown" && mini == null && Shape("monthDrop") is { } drop &&
+            Shape("monthGem") is { } gem && Shape("monthCoins") is { } coins &&
+            Math.Abs(gem.Center.Y - drop.Center.Y) <= 6 * scale &&
+            Math.Abs(coins.Center.Y - drop.Center.Y) <= 6 * scale &&
+            Math.Abs(gem.Center.X + coins.Center.X - 2 * drop.Center.X) <= 8 * scale)
+            hits["monthlyReward"] = drop;
         string[] layers = rules.Overlays.Where(rule => rule.Matches(hits)).Select(rule => rule.Id).ToArray();
         string? overlay = layers.FirstOrDefault();
         if (overlay == "ap.cost")
@@ -245,7 +256,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
 
     private Scene Scene(string page, params string[] layers) =>
         new(frame.Sequence, page, layers.FirstOrDefault(), hits, heading, camera) {
-            Layers = layers, PanelLabels = [.. panelLabels],
+            Layers = layers, PanelLabels = [.. panelLabels], CardReview = cardReview,
             Interactions = layers.Length == 0 ? interactions : []
         };
 
@@ -317,11 +328,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             HomeLine(MatchText(TextMatch.Compact(joined)), area, scope);
             if (scope == "firstClock") return;
         }
-        if (scope == "cardPrompt" && rules.Words.TryGetValue(scope, out var prompt))
-        {
-            string sentence = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
-            if (TextMatch.Accepts(MatchText(sentence), prompt.Positive, prompt.Negative, exact: true)) hits[scope] = area;
-        }
+        if (scope == "all" && isHomeTarget && rules.Areas.ContainsKey("cardPrompt"))
+            screenCardLines = CardLines(words, Area("cardPrompt"));
         foreach (var line in words)
         {
             string original = TextMatch.Compact(line.Text);
@@ -332,6 +340,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 panelLabels.Add(original);
             foreach (var (name, condition) in rules.Words)
             {
+                if (name is "cardPrompt" or "confirmCard") continue; // Evaluate the whole dialog together.
                 if (condition.Area == "mapOptions" || condition.Area == "interactArea" && scope != "interactArea") continue;
                 if (scope != "all" && condition.Area != scope && name != "danger" &&
                     !(scope == "revivePanel" && name == "purchaseOffer") &&

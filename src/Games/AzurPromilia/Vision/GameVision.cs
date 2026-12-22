@@ -64,13 +64,14 @@ public sealed class GameVision : IDisposable
     }
 
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
-        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false)
+        CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false,
+        bool pendingCard = false)
     {
         token.ThrowIfCancellationRequested();
         bool local = millLocal && previousPage == "ap.mill" && targetPage == "ap.mill" && !probeRevive;
         if (!local) millLabels.Clear();
         using var analysis = new ScreenAnalysis(frame, rules, readText, Model, ocrEngine, graph, local ? millLabels : null, arrows);
-        return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive).ConfigureAwait(false);
+        return await analysis.RecognizeAsync(previousPage, targetPage, token, detail, probeRevive, pendingCard).ConfigureAwait(false);
     }
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);

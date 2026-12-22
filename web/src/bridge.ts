@@ -11,6 +11,13 @@ type Transport = {
 const host = (window as Window & { chrome?: { webview?: Transport } }).chrome?.webview
 const bridge = location.origin === 'https://next.local' ? host : undefined
 export const desktop = Boolean(bridge)
+
+export function syncDialogTheme() {
+  if (!bridge) return
+  const style = getComputedStyle(document.documentElement)
+  const colors = ['panel', 'ink', 'sub', 'stroke', 'muted', 'accent', 'green-text', 'active', 'leaf', 'outline']
+  bridge.postMessage({ dialogTheme: colors.map(key => style.getPropertyValue('--' + key).trim()) })
+}
 const pending = new Map<string, (message: Reply) => void>()
 type Reply = { id: string; ok: boolean; error?: string; data: unknown }
 const listeners = new Set<() => void>()

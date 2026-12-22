@@ -22,7 +22,7 @@ internal sealed record Area(string Anchor, double X, double Y, double W, double 
 }
 
 internal sealed record TextRule(string[] Positive, string[]? Negative = null, string Area = "all",
-    bool Exact = false);
+    bool Exact = false, string? Fragment = null);
 
 internal sealed record Shape(string Area, double MinScore, int Width = 0, int Height = 0,
     int[][]? Strokes = null, string? File = null, int HighlightFloor = 0, bool Alpha = false);

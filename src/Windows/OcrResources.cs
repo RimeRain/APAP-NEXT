@@ -16,7 +16,8 @@ public static class OcrResources
         _ => null
     };
 
-    public static bool Available(string locale) => Supported(locale) is { } tag && CreateEngine(tag) is not null;
+    public static bool Available(string locale) =>
+        (locale == "ja-JP" || Supported(locale) != null) && CreateEngine(locale) is not null;
 
     internal static OcrEngine? CreateEngine(string locale)
     {
@@ -31,6 +32,7 @@ public static class OcrResources
             {
                 "zh-CN" when actual is not ("ZH-CN" or "ZH-HANS-CN" or "ZH-HANS") => null,
                 "zh-TW" when actual is not ("ZH-TW" or "ZH-HANT-TW" or "ZH-HANT") => null,
+                _ when locale == "ja-JP" && actual is not ("JA" or "JA-JP" or "JA-JPAN" or "JA-JPAN-JP") => null,
                 _ => engine
             };
         }

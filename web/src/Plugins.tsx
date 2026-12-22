@@ -11,7 +11,7 @@ import './plugins.css'
 const kinds = ['patrol', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
 
 export default function Plugins() {
-  const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, unavailable, settingsEdits, savingSettings, resources } = useWorkspace()
+  const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()
   const [confirm, setConfirm] = useState(false)
   const busy = useActive() || starting || savingSettings || resources.installing
   const locked = useTaskActive() || starting
@@ -26,7 +26,7 @@ export default function Plugins() {
               onChange={() => japanese ? void switchJapanese(false).catch(report) : setConfirm(true)}/></label></div>
         <p>{t(settingsEdits ? 'jp.saveFirst' : busy ? 'jp.busy' : 'jp.hint')}</p>
       </section>
-      {kinds.filter(id => !unavailable.includes(id)).map(id => {
+      {kinds.map(id => {
       const Icon = id === 'overlay' ? Radar : id === 'convert' ? FileSymlink : icons[id]
       const on = !disabledPlugins.includes(id)
       return <section key={id} className="panel panel-section stack">

@@ -20,10 +20,12 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly HomeSchedule _homeSchedule = new();
     private readonly HatchAlarm _hatchAlarm = new();
     private HomeIndex? _savedIndex;
-    private string IndexFile => Path.Combine(_root, "home-index.json");
-    private readonly DailyChestLedger _chestLedger = new();
+    private readonly Lock _progress = new();
+    private string IndexFile => ProfileFile(_root, IsJapanese, "home-index.json");
+    private DailyChestLedger _chestLedger = new();
     private DateOnly? _loadedChestLedgerCycle;
-    private string ChestLedgerFile(DateOnly cycle) => Path.Combine(_root, "daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json");
+    private string ChestLedgerFile(DateOnly cycle) =>
+        ProfileFile(_root, IsJapanese, Path.Combine("daily-chests", $"ledger-{cycle:yyyy-MM-dd}.json"));
     private string TurnFile => ProfileFile(_root, IsJapanese, "turn-calibration.json");
     private string FlightFile => ProfileFile(_root, IsJapanese, "flight-speed.json");
     private volatile FlightSpeed _flightSpeed;
@@ -98,24 +100,6 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
         if (!UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
-        if (File.Exists(IndexFile))
-        {
-            try
-            {
-                var index = JsonFile.Read<HomeIndex>(IndexFile);
-                var nests = index.Nests ?? [];
-                if (index.Mill is >= 0 and <= 400 && index.MillScroll is >= 0 and < 36 && nests.Length <= 3 &&
-                    nests.All(p => p != null && p.Number is > 0 and <= 400 && p.Scroll is >= 0 and < 36 &&
-                        p.Seconds is { Length: <= 4 } && p.Seconds.All(s => s is >= 0 and <= 86400)) &&
-                    nests.Select(p => p.Number).Distinct().Count() == nests.Length)
-                    _homeSchedule.Index = index;
-            }
-            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
-            {
-                NoteFault(ex);
-            }
-        }
-        _savedIndex = _homeSchedule.Index;
         bool japanese = JapaneseEnabled(root);
         string settingsFile = ProfileFile(root, japanese, "settings.json");
         _content = content;
@@ -140,6 +124,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 _log.Add("storage.retentionPaused");
             }
         }
+        _savedIndex = _homeSchedule.Index = ReadHomeIndex(IndexFile);
         if (File.Exists(TurnFile))
         {
             try { _savedTurn = JsonFile.Read<TurnEstimate>(TurnFile); }
@@ -163,6 +148,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _diagnostics = new(_log);
         _journal = new(Path.Combine(_root, "records"), _log)
         {
+            CurrentProfile = () => ProgressProfile,
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
@@ -281,7 +267,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
     {
-        lock (_chestLedger) SaveChestLedger();
+        lock (_progress) SaveChestLedger();
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var state = _engine.View();
@@ -367,7 +353,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             else UnbindIdle();
         }
         TryHatchVisit();
-        SaveHomeIndex();
+        lock (_progress) SaveHomeIndex();
         SaveTurn();
         _tiles.TrimIdle();
     }
@@ -378,7 +364,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         int intent;
         lock (_control)
         {
-            if (_closed || IsJapanese || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
+            if (_closed || _installingOcr || _hatchAlarm.Due is not { } due || due > DateTimeOffset.UtcNow ||
                 _engine.Active || Environment.TickCount64 < _nextHatchProbe || !_changes.Wait(0)) return;
             intent = _intent;
         }
@@ -522,7 +508,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private void Start(Job[] jobs, int intent, Workflow? workflow, bool revisit = false)
     {
         var settings = _settings;
-        if (IsJapanese) JapaneseClient.CheckQueue(jobs, workflow);
+        Func<string, RegionDecision?>? navigation = IsJapanese ? JapaneseClient.Navigation : null;
         Dictionary<string, string>? names = null;
         if (jobs.Length > 0 && !revisit) RequireOcr(settings);
         if (jobs.Length > 0 && GameDevice.RequiresElevation(settings.Device)) throw new DataError("device.elevation");
@@ -596,7 +582,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 var map = lines[0].MapId;
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
-                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true),
+                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation),
                     _journal, _shots, at => SpotCleared(at, map, job.IntervalSec));
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
@@ -607,7 +593,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
-                enableScanner: !dailyChests);
+                enableScanner: !dailyChests, navigation: navigation);
             try
             {
                 if (job.Plugin == "hatch")
@@ -618,7 +604,10 @@ internal sealed partial class Workbench : IAsyncDisposable
                     var cycle = _chestLedger.ResolveCycleDate(now);
                     var plan = PrepareChests(job, target, cycle);
                     var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
-                        calibration, now, job.RouteId, plan, GameDevice.ReadTextAsync, settings.GameLocale);
+                        calibration, now, job.RouteId, plan,
+                        IsJapanese && !OcrResources.Available(settings.GameLocale) ? session.ReadHudText : GameDevice.ReadTextAsync,
+                        settings.GameLocale,
+                        IsJapanese ? JapaneseClient.ChestRules(_content) : null);
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
                         chests.SegmentStarted += (run, segment) => _chestDisplay = display with
                         { Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount };

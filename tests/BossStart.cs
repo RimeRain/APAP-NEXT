@@ -33,11 +33,7 @@ internal static partial class Program
         names.Clear();
         try { JapaneseClient.ForPatrol(derived, names); Check(false, "reject unmapped boss"); }
         catch (DataError ex) { Check(ex.Key == "jp.bossUnknown", "reject unmapped boss"); }
-        JapaneseClient.CheckQueue([new Job("patrol")], null);
-        try { JapaneseClient.CheckQueue([new Job("patrol"), new Job("mill")], null); Check(false, "reject mixed queue"); }
-        catch (DataError ex) { Check(ex.Key == "jp.unsupported", "reject mixed queue"); }
-        try { JapaneseClient.CheckQueue([new Job("patrol")], new("test", "test", "", [], 30)); Check(false, "reject shutdown"); }
-        catch (DataError ex) { Check(ex.Key == "jp.unsupported", "reject shutdown"); }
+        JapaneseAdaptation();
         foreach (var other in new[] {
             original with { Id = "custom" }, original with { Revision = 2 }, original with { PreviewOnly = true },
             original with { MapId = "sprout-valley" }, original with { Points = [first with { Teleport = pin }] },

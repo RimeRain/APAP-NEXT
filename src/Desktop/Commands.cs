@@ -300,6 +300,8 @@ internal sealed partial class Workbench
                 case "japaneseClient":
                     if (_installingOcr) throw new DataError("ocr.busy");
                     if (_engine.Active) throw new DataError("settings.running");
+                    await _engine.WhenStopped().WaitAsync(cancel).ConfigureAwait(false);
+                    cancel.ThrowIfCancellationRequested();
                     SwitchJapanese(body.GetProperty("enabled").GetBoolean());
                     goto case "init";
                 case "init":

@@ -52,6 +52,17 @@ public sealed class GameVision : IDisposable
         return model;
     }
 
+    internal ValueTask<IReadOnlyList<TextHit>> ReadHudText(Frame frame, PixelRect area, string locale, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ocrEngine == "onnx" && Model() is { } reader)
+        {
+            using var image = frame.View();
+            if (reader.Read(image, area, token) is { Count: > 0 } hits) return ValueTask.FromResult(hits);
+        }
+        return readText(frame, area, locale, token);
+    }
+
     public async ValueTask<Scene> ObserveAsync(Frame frame, string? previousPage, string? targetPage,
         CancellationToken token, TeleportRead detail = TeleportRead.None, bool probeRevive = false, bool millLocal = false)
     {

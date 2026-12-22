@@ -13,6 +13,10 @@
     <Compile Include="../src/Games/AzurPromilia/Vision/BossOutcome.cs" Link="BossOutcome.cs" />
     <Compile Include="../src/Plugins/Farm/BossCamp.cs" Link="BossCamp.cs" />
     <ProjectReference Include="../src/Core/Core.csproj"/>
+    <Compile Include="../src/Core/ProgressKeys.cs" Link="ProgressKeys.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/ClientRules.cs" Link="ClientRules.cs"/>
+    <Compile Include="../src/Plugins/JapaneseClient/RegionNavigation.cs" Link="RegionNavigation.cs"/>
+    <Compile Include="../src/Plugins/JapaneseClient/ChestRecognition.cs" Link="ChestRecognition.cs"/>
     <Compile Include="../src/Plugins/JapaneseClient/JapaneseClient.cs" Link="JapaneseClient.cs"/>
     <Compile Include="../src/Games/AzurPromilia/OcrReadiness.cs" Link="OcrReadiness.cs"/>
     <Compile Include="../src/Games/AzurPromilia/MillView.cs" Link="MillView.cs"/>

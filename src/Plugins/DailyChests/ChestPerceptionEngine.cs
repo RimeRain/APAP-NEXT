@@ -1,4 +1,5 @@
 using Apap.Core;
+using Apap.Games.AzurPromilia;
 using Apap.Games.AzurPromilia.Vision;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
@@ -36,6 +37,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
 {
     private readonly ChestVisionOptions _options;
     private readonly ReadText? _readText;
+    private readonly ReadChestLabels? _labels;
     private readonly string _locale;
     private readonly ChestHud _hud;
     private readonly ChestRewardTracker _tracker;
@@ -53,10 +55,12 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
     public IReadOnlyList<(bool Mimic, ChestDetectionBox Box)> Detections { get; private set; } = [];
     public double LastPromptScore { get; private set; }
 
-    public ChestPerceptionEngine(ChestVisionOptions options, ReadText? readText = null, string locale = "zh-CN")
+    public ChestPerceptionEngine(ChestVisionOptions options, ReadText? readText = null, string locale = "zh-CN",
+        ReadChestLabels? labels = null)
     {
         _options = options;
         _readText = readText;
+        _labels = labels;
         _locale = locale;
         _tracker = new(options.EpisodeGapMs);
         _hud = new(options);
@@ -131,9 +135,24 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         cancel.ThrowIfCancellationRequested();
         var prior = Prepare(frame, nowMs, detectObjects, out var hud, out long stamp);
         if (prior != null) return ValueTask.FromResult(prior);
+        if (_labels != null && _readText != null)
+            return WithLabelsAsync(frame, scene, stamp, detectObjects, hud, cancel);
         if (hud.Currency && hud.Amount == null && hud.LowRoi.Width > 0 && _readText != null)
             return WithOcrAsync(frame, scene, stamp, detectObjects, hud, cancel);
         return ValueTask.FromResult(Complete(frame, scene, stamp, detectObjects, hud, null));
+    }
+
+    private async ValueTask<ChestPerceptionSnapshot> WithLabelsAsync(Frame frame, Scene scene, long stamp,
+        bool detectObjects, ChestHud.Reading hud, CancellationToken cancel)
+    {
+        var labels = await _labels!(frame, _readText!, hud.Prompt, cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        int? amount = ChestAmountParser.ParseYuniAmount(labels.Amounts);
+        return Complete(frame, scene, stamp, detectObjects, hud with
+        {
+            Prompt = labels.Prompt, PromptScore = !hud.Prompt && labels.Prompt ? 1 : hud.PromptScore,
+            Currency = amount.HasValue, Amount = null, LowRoi = default, Essence = labels.Essence
+        }, amount);
     }
 
     private async ValueTask<ChestPerceptionSnapshot> WithOcrAsync(Frame frame, Scene scene, long stamp,
@@ -161,7 +180,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             stamp <= prior.CapturedMs))
         {
             if (!detectObjects || _inferred) return prior;
-            if (frame.Height < _options.NativeDigitTemplateMinHeight && frame.Sequence == prior.FrameSequence &&
+            if ((_labels != null || frame.Height < _options.NativeDigitTemplateMinHeight) && frame.Sequence == prior.FrameSequence &&
                 stamp == prior.CapturedMs)
             {
                 // Upgrade a HUD-only pass without reissuing OCR or replaying the tracker.
@@ -181,7 +200,7 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
         int? amount = hud.Amount ?? ocr;
         if (!amount.HasValue && hud.LowRoi.Width > 0) amount = _hud.ReadEnlarged(_native, hud.LowRoi);
         var reward = _tracker.Observe(frame.Sequence, stamp, hud.Currency, amount, hud.Essence);
-        if (hud.LowRoi.Width > 0 && reward.YuniAmount.HasValue)
+        if ((hud.LowRoi.Width > 0 || ocr.HasValue) && reward.YuniAmount.HasValue)
             reward = reward with { EvidenceSource = ocr.HasValue ? "currency_ocr" : "digit_bank_enlarged" };
         if (_native.Height != 1080)
         {

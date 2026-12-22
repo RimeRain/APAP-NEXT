@@ -264,7 +264,8 @@ public sealed class Farm : IActivity
     {
         var position = _healing!;
         var scene = await _game.ObserveAsync(frame, run, cancel, acceptTeleport: position.AwaitingDetail,
-            seekMap: position.InMap, inTransit: position.InTransit(run.NowMs)).ConfigureAwait(false);
+            seekMap: position.InMap, inTransit: position.InTransit(run.NowMs),
+            position: position.SwitchingRegion ? position : null).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
         if (BattleResult(run) is { } result) return result;
         if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);

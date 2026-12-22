@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Apap.Games.AzurPromilia;
 using Apap.Plugins.JapaneseClient;
 using Apap.Windows;
@@ -21,6 +22,30 @@ internal sealed partial class Workbench
     private Dictionary<string, string> ReadJapaneseNames() => JsonFile.Read<Dictionary<string, string>>(
         Path.Combine(_content, "games", GameLibrary.GameId, "visual", JapaneseClient.Locale, "boss-names.json"));
 
+    private string ProgressProfile => IsJapanese ? JapaneseClient.Locale : "";
+
+    private HomeIndex ReadHomeIndex(string path)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                var index = JsonFile.Read<HomeIndex>(path);
+                var nests = index.Nests ?? [];
+                if (index.Mill is >= 0 and <= 400 && index.MillScroll is >= 0 and < 36 && nests.Length <= 3 &&
+                    nests.All(p => p != null && p.Number is > 0 and <= 400 && p.Scroll is >= 0 and < 36 &&
+                        p.Seconds is { Length: <= 4 } && p.Seconds.All(s => s is >= 0 and <= 86400)) &&
+                    nests.Select(p => p.Number).Distinct().Count() == nests.Length)
+                    return index;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or DataError or UnauthorizedAccessException)
+            {
+                NoteFault(ex);
+            }
+        }
+        return new();
+    }
+
     private void SwitchJapanese(bool enabled)
     {
         if (enabled == IsJapanese) return;
@@ -38,8 +63,15 @@ internal sealed partial class Workbench
         var speed = Read<FlightEstimate>("flight-speed.json");
         var flight = new FlightSpeed(speed);
         string flag = Path.Combine(_root, "japanese-client.flag");
+        var index = ReadHomeIndex(PathFor("home-index.json"));
+        lock (_progress)
         lock (_turnSave)
         {
+            // Flush against the old paths before publishing the new profile.
+            SaveHomeIndex();
+            SaveChestLedger();
+            if (!ReferenceEquals(_savedIndex, _homeSchedule.Index) || _chestLedger.PendingWrites().Length != 0)
+                throw new DataError("storage.io");
             SaveTurn(true);
             if (enabled)
             {
@@ -48,6 +80,11 @@ internal sealed partial class Workbench
             }
             else File.Delete(flag);
             _settings = next;
+            _savedIndex = _homeSchedule.Index = index;
+            _chestLedger = new();
+            _loadedChestLedgerCycle = null;
+            _chestDisplay = null;
+            _lastChestTarget = "";
             _library = library;
             _turn = turn;
             _savedTurn = turn.Estimate;
@@ -58,6 +95,7 @@ internal sealed partial class Workbench
         {
             _intent++;
             _hatchAlarm.Cancel();
+            _cleared.Clear();
             _chosenExe = null;
             _exploration = null;
             BindIdle();

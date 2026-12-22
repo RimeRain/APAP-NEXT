@@ -252,7 +252,8 @@
       "exit_policy": "SegmentEndTeleport",
       "preferred_teleport": "tp-02",
       "solo_segment": true,
-      "level_departure_map_xy": [[1091.4, -1124.7], [981.4, -1062.0]],
+      "before_transit_map_xy": [[1222.4, -1078.7], [964.6, -999.9]],
+      "descend_at_last_transit": true,
       "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_ruins_wall_front_clear_viewpoint_solo_from_tp02"

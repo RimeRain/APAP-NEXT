@@ -159,7 +159,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         string? AfterChestId,
         string? PreferredTeleport,
         bool SoloSegment,
-        double[][]? LevelDepartureMapXY)
+        double[][]? LevelDepartureMapXY,
+        bool DescendAtLastTransit)
     {
         public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;
@@ -275,7 +276,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.AfterChestId,
             ov?.PreferredTeleport,
             ov?.SoloSegment ?? false,
-            ov?.LevelDepartureMapXY);
+            ov?.LevelDepartureMapXY,
+            ov?.DescendAtLastTransit ?? false);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -678,14 +680,16 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
 
             List<WorldPoint> legTargets = [.. chest.BeforeTransitPoints, viewpoint];
             bool underCanopyEntry = chest.UnderCanopy && chest.BeforeTransitPoints.Length > 0;
+            // Only the approach to the first relay samples the overhead terrain.
+            int dropIndex = chest.DescendAtLastTransit ? chest.BeforeTransitPoints.Length - 1 : 0;
             for (int t = 0; t < legTargets.Count; t++)
             {
                 bool isFinalViewpoint = t == legTargets.Count - 1;
-                bool isCanopyEntryDrop = underCanopyEntry && t == 0;
-                bool isUnderCanopyHorizontalLeg = underCanopyEntry && t > 0;
+                bool isCanopyEntryDrop = underCanopyEntry && t == dropIndex;
+                bool insideCanopy = underCanopyEntry && t > 0;
                 var legGoal = legTargets[t];
 
-                if (!levelExit && !isUnderCanopyHorizontalLeg)
+                if (!levelExit && !insideCanopy)
                 {
                     double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
                         atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,

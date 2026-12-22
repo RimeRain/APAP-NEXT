@@ -338,7 +338,8 @@ internal sealed partial class ScreenAnalysis
         }
         using var enlarged = new Frame(frame.WindowId, frame.Sequence, frame.CapturedMs, width,
             height, width * 4, data, new(0, 0, width, height), frame.Source, pooled: false);
-        var lines = await readText(enlarged, enlarged.Content, rules.Locale, token).ConfigureAwait(false);
+        using var image = enlarged.View();
+        var lines = await ReadArea(enlarged, image, enlarged.Content, allowFallback: true, token).ConfigureAwait(false);
         return TextMatch.Compact(string.Concat(lines.Select(line => line.Text)));
     }
 

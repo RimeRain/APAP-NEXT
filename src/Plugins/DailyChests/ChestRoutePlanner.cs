@@ -784,19 +784,4 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
 
         return new PlannedChestSegment(segmentId, route, checkpoints, DepartureLaunchLiftMeters: clearLaunchLift);
     }
-
-    private double ComputeAltitudeSeconds(double deltaMeters)
-    {
-        if (Math.Abs(deltaMeters) < 0.05) return 0;
-        bool up = deltaMeters > 0;
-        double rate = up ? _options.AscendMetersPerSecond : _options.DescendMetersPerSecond;
-        double dead = up ? _options.AscendDeadSeconds : _options.DescendDeadSeconds;
-        double raw = Math.Abs(deltaMeters) / rate;
-        if (raw < _options.MinAltitudeCommandSeconds) return 0;
-        double total = Math.CopySign(Math.Clamp(dead + raw, 0, _options.MaxAltitudeCommandSeconds), deltaMeters);
-        return Math.Round(total, 2);
-    }
-
-    private static WorldPoint NodeAnchor(ResolvedChestNode node) =>
-        node.ViewpointOverride ?? node.ChestPosition.ToWorld2D();
 }

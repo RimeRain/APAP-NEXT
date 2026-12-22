@@ -1283,7 +1283,7 @@
   "hud.captureKey": "切换最近蛋／奇波的捕获状态",
   "hud.cycleTargetKey": "切换最近目标类型",
   "hud.shortcutPress": "按下快捷键或组合键，Esc 取消",
-  "hud.shortcutHelp": "快捷键仅在地图增强已开启、游戏在前台且定位成功时生效。捕获状态切换限 75 米内最近的蛋或奇波，重复按下可撤销。追踪当前地图尚未捕获的目标，不受图层显示开关影响。",
+  "hud.shortcutHelp": "开启地图增强后，在游戏前台且定位成功时可用。只针对扫描发现的目标，75 米内可标记捕获，再按一次撤销。",
   "hud.shortcutConflict": "两个快捷键不能重复，也不能使用急停键、F11、F12 或 Ctrl+Shift+F8",
   "hud.nearestTarget": "最近目标",
   "hud.target.special": "特殊奇波",

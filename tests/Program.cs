@@ -101,23 +101,32 @@ internal static partial class Program
         Check(WikiMap.Icon("daily_chest") == "chest" && WikiMap.Icon("fixed_egg") == WikiMap.Icon("refresh_egg") &&
             WikiMap.Icon("kibo_puzzle") == "kibo-puzzle", "shared and hyphenated wiki markers");
         var here = new WorldPoint(100, 100);
-        var egg = new OverlayPin(new(145, 160), "discovery.egg");
-        var special = new OverlayPin(new(180, 100), "discovery.special");
+        var eggScan = Pin(1, "discovery.egg") with { Position = new(145, 160) };
+        var specialScan = Pin(2, "discovery.special") with { Position = new(180, 100) };
+        var egg = new OverlayPin(eggScan.Position, eggScan.Kind, eggScan);
+        var special = new OverlayPin(specialScan.Position, specialScan.Kind, specialScan);
         var caught = egg with { Position = new(130, 100), Done = true };
-        var ordinary = new OverlayPin(new(110, 100), "kibo");
+        var ordinary = new OverlayPin(new(110, 100), "kibo", Wiki: node);
         OverlayPin[] targets = [new(new(101, 100), "chest"), caught, ordinary, special, egg];
-        Check(OverlayPin.Nearest(targets, here, maxMeters: 75) == ordinary, "capture chooses nearest capturable kind");
+        Check(OverlayPin.Nearest(targets, here, maxMeters: 75) == caught, "capture chooses nearest discovery record");
         Check(OverlayPin.Nearest([special, egg], here, maxMeters: 75) == egg, "capture includes exactly 75 meters");
         Check(OverlayPin.Nearest([special, egg], here, maxMeters: 74.99) == null, "capture excludes beyond range");
         Check(OverlayPin.Nearest([caught], here, maxMeters: 75) == caught, "caught target remains available for undo");
         Check(OverlayPin.Nearest(targets, here, "special") == special, "special mode excludes ordinary kibo");
         Check(OverlayPin.Nearest(targets, here, "egg") == egg, "egg mode excludes caught targets");
         Check(OverlayPin.Nearest(targets, here, "both") == egg, "combined mode chooses nearest across both kinds");
-        foreach (string layer in new[] { "refresh_egg", "fixed_egg" })
+        foreach (string layer in new[] { "kibo", "refresh_egg", "fixed_egg" })
         {
-            var resourceEgg = egg with { Layer = layer, Position = new(140, 100) };
-            Check(OverlayPin.Nearest([egg, resourceEgg], here, "egg") == resourceEgg, "resource eggs can be tracked");
+            var resource = new OverlayPin(new(101, 100), layer, Wiki: node with { Layer = layer });
+            Check(OverlayPin.Nearest([resource, egg], here, maxMeters: 75) == egg, "capture selects discoveries over closer wiki points");
+            Check(OverlayPin.Nearest([resource, egg], here, "egg") == egg &&
+                OverlayPin.Nearest([resource, egg], here, "both") == egg, "egg tracking selects discoveries over closer wiki points");
+            Check(OverlayPin.Nearest([resource], here, maxMeters: 75) == null &&
+                OverlayPin.Nearest([resource], here, "both") == null, "wiki points alone give no capture or tracking candidate");
         }
+        Check(OverlayPin.Nearest([egg with { Scan = null }], here, maxMeters: 75) == null &&
+            OverlayPin.Nearest([special with { Scan = null }], here, "special") == null,
+            "capture and tracking require a discovery record");
         Check(OverlayPin.Nearest(targets, here, "none") == null && OverlayPin.Nearest([], here, "both") == null,
             "disabled tracking and missing targets produce no target");
         Check(OverlayPin.NextMode("special") == "egg" && OverlayPin.NextMode("egg") == "both" &&

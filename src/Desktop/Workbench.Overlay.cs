@@ -105,11 +105,9 @@ internal sealed partial class Workbench
                         current?.Capture != capture || current.MapId != sample.MapId ||
                         current.View is not { Large: false, Player: not null, Located: true, Dim: false }) return;
                     if (action == 1) SaveOverlay(_overlayOptions with { TargetMode = OverlayPin.NextMode(_overlayOptions.TargetMode) });
-                    else if (OverlayPin.Nearest(current.CapturePins ?? [], current.View.Player.Value, maxMeters: 75) is { } pin)
+                    else if (OverlayPin.Nearest(current.CapturePins ?? [], current.View.Player.Value, maxMeters: 75) is { Scan: { } scan } pin)
                     {
-                        bool done = pin.Scan is { } scan
-                            ? Discoveries().Rows.FirstOrDefault(d => d.Id == scan.Id)?.Review == "caught"
-                            : pin.Wiki != null && _collected.Contains(pin.Wiki.Id);
+                        bool done = Discoveries().Rows.FirstOrDefault(d => d.Id == scan.Id)?.Review == "caught";
                         CollectPin(pin with { Done = done });
                     }
                 }
@@ -349,10 +347,8 @@ internal sealed partial class Workbench
                     {
                         revision = _journal.DiscoveryRevision;
                         var discoveries = Discoveries();
-                        capturePins = [.. discoveries.OverlayPins(display.Atlas, true, true, scanDay, source, includeCaught: true)
-                                .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")),
-                            .. (map?.Select(display.Atlas, ["kibo", "refresh_egg", "fixed_egg"], null, done, false) ?? [])
-                                .Select(p => new OverlayPin(p.Position(display.Atlas), p.Layer, Wiki: p, Done: done.Contains(p.Id)))];
+                        capturePins = discoveries.OverlayPins(display.Atlas, true, true, scanDay, source, includeCaught: true)
+                            .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")).ToArray();
                         var scans = discoveries.OverlayPins(display.Atlas,
                             large ? options.LargeEgg ?? options.Egg : options.Egg,
                             large ? options.LargeSpecial ?? options.Special : options.Special, scanDay, source);

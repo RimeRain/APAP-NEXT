@@ -132,6 +132,8 @@ public sealed class GroundTravel
         _continuity = _game.Discontinuity;
     }
 
+    public void SeedHeading(double degrees, long capturedMs) => _movement.SeedHeading(degrees, capturedMs);
+
     private void ResetHeight()
     {
         _launchGround = null;

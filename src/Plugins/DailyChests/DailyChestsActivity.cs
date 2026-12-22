@@ -341,6 +341,10 @@ public sealed class DailyChestsActivity : IActivity
                 Status = "dailyChests.transit"
             });
             _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length, keepMotion: !_freshResume);
+            if (point.Teleport == null && frame != null &&
+                run.Live.Steering is { Degrees: { } deg, Source: not "lost", CaptureId: var cid, CapturedMs: var ms } &&
+                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
+                _travel.SeedHeading(deg, ms);
             _freshResume = false;
             _targetSet = true;
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
@@ -378,14 +382,17 @@ public sealed class DailyChestsActivity : IActivity
             !_ledger.IsCompletedForCycle(checkpoint.ChestId, _cycleDate))
         {
             // GroundTravel stops here; isolated handoff controller takes exclusive control.
-            checkpoint.Validate();
+            // Skip redundant remount/takeoff when no uncompleted chests remain in this segment.
+            var effectiveCheckpoint = ChestFlightMath.ResolveEffectiveExitPolicy(
+                checkpoint, RemainingUncompletedChestIds(segment, _waypointIndex + 1).Count);
+            effectiveCheckpoint.Validate();
             run.Release();
-            _activeCheckpoint = checkpoint;
+            _activeCheckpoint = effectiveCheckpoint;
             _handoffCaptureId = frame?.CaptureId ?? -1;
             _combatBridge?.SetHandoffActive(true);
-            _handoff.Begin(checkpoint, run.Live.Pose ?? point.Position, run.NowMs);
+            _handoff.Begin(effectiveCheckpoint, run.Live.Pose ?? point.Position, run.NowMs);
             _mode = Mode.Handoff;
-            run.Log.Add("dailyChests.handoff", $"{checkpoint.ChestId} alt={checkpoint.ChestPosition.Z:F1}+{checkpoint.ViewpointAltitudeAboveChestMeters:F1}m");
+            run.Log.Add("dailyChests.handoff", $"{effectiveCheckpoint.ChestId} alt={effectiveCheckpoint.ChestPosition.Z:F1}+{effectiveCheckpoint.ViewpointAltitudeAboveChestMeters:F1}m");
             run.Status("dailyChests.handoff");
             return StepResult.Continue;
         }

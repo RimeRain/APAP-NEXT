@@ -56,6 +56,7 @@
     <Compile Include="../src/Plugins/DailyChests/ChestCatalogModels.cs" Link="DailyChests/ChestCatalogModels.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestTerrainSampler.cs" Link="DailyChests/ChestTerrainSampler.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.cs" Link="DailyChests/ChestRoutePlanner.cs"/>
+    <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.Models.cs" Link="DailyChests/ChestRoutePlanner.Models.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestRoutePlanner.Baked.cs" Link="DailyChests/ChestRoutePlanner.Baked.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestBakedStaticNav.cs" Link="DailyChests/ChestBakedStaticNav.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestRouteConstraints.cs" Link="DailyChests/ChestRouteConstraints.cs"/>

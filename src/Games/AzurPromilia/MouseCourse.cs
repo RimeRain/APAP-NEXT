@@ -3,7 +3,7 @@ using Apap.Games.AzurPromilia.Vision;
 namespace Apap.Games.AzurPromilia;
 
 /// <summary>Legacy APAP mouse integration, in NEXT's clockwise pixel convention. Rebase on a measured fix.</summary>
-internal sealed class MouseCourse
+public sealed class MouseCourse
 {
     private double? _origin;
     private double _degrees;
@@ -26,6 +26,11 @@ internal sealed class MouseCourse
         _verticalAt = null;
         _candidate = null;
         if (!keep) _origin = null;
+    }
+
+    public void Seed(double angle, long stamp)
+    {
+        if (double.IsFinite(angle)) Anchor((angle % 360 + 360) % 360, stamp);
     }
 
     public void Turn(int pixels, double pixelsPerDegree) => Turn(pixels, pixelsPerDegree, flight: false);

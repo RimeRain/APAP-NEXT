@@ -168,6 +168,35 @@ internal static partial class Program
             course.Observe(null, null, null, 11500, true) == null, "capture gap cannot revive a stale bearing");
         course.Reset(false);
         Check(course.Observe(null, null, 180, 11600, true) == null, "stationary arrows cannot seed a bearing after reset");
+        Check(course.Observe(new(66, .88, .58), null, 152, 12000) == 152 && course.InitialArrow,
+            "weak camera leaves the body arrow unverified");
+        course.Turn(40, 4, flight: true);
+        Check(course.Observe(new(76, .88, 1), null, 152, 12200) == 162 && course.RecheckFlight &&
+            course.Observe(new(78, .88, 1), null, 152, 12300) == 78 && course.Visual && !course.InitialArrow,
+            "one extra capture resolves a disputed flight heading without accepting a single outlier");
+        Check(course.Observe(new(103, .88, 1), null, null, 12400) == 78 && !course.RecheckFlight,
+            "moderate disagreement with a measured course does not interrupt cruising");
+        course.Turn(40, 4, flight: true);
+        Check(course.Observe(new(113, .88, 1), null, null, 12600) == 113 && course.Visual,
+            "transit flight compensates the candidate for an intervening turn");
+        course.Observe(new(355, .88, 1), null, null, 12700);
+        Check(course.RecheckFlight && course.Observe(new(330, .88, 1), null, null, 12800) == 113 &&
+            !course.RecheckFlight, "inconsistent observations cannot keep deferring flight inputs");
+        course.Turn(140, 4, flight: true);
+        Check(course.Observe(new(5, .88, 1), null, null, 13000) == 5, "turn compensation wraps across north");
+        course.Observe(new(90, .88, 1), null, null, 13100);
+        course.Turn(40, 4);
+        Check(course.Observe(new(100, .88, 1), null, null, 13300) == 15 && !course.Visual,
+            "ground and chest handoff turns still discard their previous candidate");
+        course.Reset(false);
+        course.Observe(new(252, .9, .26), null, 130, 14000);
+        for (int i = 0; i < 4; i++) course.Turn(200, 4, flight: true);
+        Check(course.Observe(null, null, 130, 14800) == 330 && !course.RecheckFlight && course.InitialArrow,
+            "weak vision does not impose an extra turn limit");
+        course.Reset(false);
+        Check(course.Observe(new(252, .9, .26), null, 130, 15000) == 130 &&
+            course.Observe(new(252, .9, 1), 132, 130, 15100) == 132 && !course.InitialArrow && !course.RecheckFlight,
+            "relocalization can reuse the arrow and displacement can verify it without a pause");
         Check(CameraBearing.Visibility(90, 92, out int cutoff) == 3 && cutoff > 95 &&
             CameraBearing.Visibility(252, 254, out _) == 0 && CameraBearing.Visibility(90, 145, out _) == 0,
             "uniform white overlay distinguishes flat background from saturation and sharp edges");

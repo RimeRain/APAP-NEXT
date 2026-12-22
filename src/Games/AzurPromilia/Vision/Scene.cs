@@ -12,6 +12,7 @@ public sealed record Scene(
     public IReadOnlyList<string> Layers { get; init; } = Overlay is null ? [] : [Overlay];
     public InteractionRow[] Interactions { get; init; } = [];
     public string[] PanelLabels { get; init; } = [];
+    public string? CardReview { get; init; }
     public bool Transition => Page == "ap.loading";
     public bool InCombat => Hits.ContainsKey("combat");
     public bool Mounted => Hits.ContainsKey("mounted") || Flying;

@@ -9,6 +9,7 @@ public sealed partial class GameSession : IDisposable
     private readonly string? _modelRoot;
     private readonly GameVision _vision;
     private readonly DeliveryPopup _delivery = new();
+    private readonly HatchCard _card = new();
     private readonly MenuReturn _menu = new();
     private readonly Func<DeviceStatus> _device;
     private readonly Action<string> _startClient;
@@ -119,6 +120,7 @@ public sealed partial class GameSession : IDisposable
         _battleStart = 0;
         Scanner?.Reset();
         _delivery.Reset();
+        _card.Reset();
         _menu.Reset();
         _waitUntil = _missingSince = _obscuredAt = _lastWindow = 0;
         _afterFrame = -1;
@@ -152,6 +154,7 @@ public sealed partial class GameSession : IDisposable
 
     private void Interrupt(RunContext run, string reason)
     {
+        _card.Reset();
         if (reason != "farm.fighting")
         {
             _missingSlots = 0;
@@ -207,6 +210,7 @@ public sealed partial class GameSession : IDisposable
     {
         CombatViewMissing = false;
         BlockedReason = null;
+        if (!pendingCard) _card.Reset();
         MinimumSettleMs = homeTarget is "ap.mill" or "ap.hatch" ? 1000 : 0;
         if (frame == null)
         {
@@ -238,7 +242,7 @@ public sealed partial class GameSession : IDisposable
         string? target = homeTarget ?? (lookForInteraction ? "ap.interact" : Navigation.Goal ?? (seekMap ? "ap.map" : null));
         var scene = await _vision.ObserveAsync(frame, _previousPage, target, cancel,
             position?.ReadDetail ?? (bossDetail ? TeleportRead.Boss : acceptTeleport ? TeleportRead.Options : TeleportRead.None),
-            _wipeUntil > now || _reviveClicks > 0, millLocal).ConfigureAwait(false);
+            _wipeUntil > now || _reviveClicks > 0, millLocal, pendingCard).ConfigureAwait(false);
         if (millLocal && scene is { Page: "ap.mill", Overlay: null }) MinimumSettleMs = 330;
         CurrentMap = null;
         if (seekMap && scene is { Page: "ap.unknown", Overlay: null } && Locator != null)
@@ -254,17 +258,36 @@ public sealed partial class GameSession : IDisposable
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
             Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
+        if (pendingCard && (scene.Overlay == "ap.cost" || scene.CardReview == "matched"))
+        {
+            var decision = _card.Observe(run.NowMs, scene.FrameId, scene.CardReview == "matched");
+            if (decision == HatchCard.Decision.Stop)
+            {
+                BlockedReason = "hatch.cardBlocked";
+                return null;
+            }
+            if (decision == HatchCard.Decision.Wait || scene.Overlay != "ap.cost")
+            {
+                run.Status("hatch.cardWatching");
+                _waitUntil = now + 200;
+                return null;
+            }
+            if (scene.Hits.ContainsKey("confirmCard"))
+                run.Log.Add("hatch.cardAllowed", $"{_card.Matches}/{_card.Samples}");
+        }
+        else _card.Reset();
         var delivery = _delivery.Observe(scene, frame.Content, run.NowMs, out var blank);
         if (delivery != DeliveryPopup.Decision.Other)
         {
             Interrupt(run, delivery == DeliveryPopup.Decision.Review ? "session.needsReview" :
+                scene.Overlay == "ap.monthlyReceipt" ? "session.monthlyReceipt" :
                 scene.Overlay == "ap.subscription" ? "session.subscription" : "session.receipt");
             _recovering = true;
             _waitUntil = run.NowMs + 260;
             if (delivery == DeliveryPopup.Decision.Close && _device().Foreground && IsCurrent(frame))
             {
                 Act(run, scene, new(InputKind.Click, From: blank), 950);
-                _delivery.Clicked(run.NowMs);
+                _delivery.Clicked(run.NowMs, scene.Overlay == "ap.monthlyReceipt");
             }
             return null;
         }
@@ -363,6 +386,8 @@ public sealed partial class GameSession : IDisposable
         {
             if (pendingCard || pendingHatchResult)
             {
+                if (pendingCard && scene.Overlay == "ap.cost" && run.Live.Status != "session.needsReview")
+                    run.Log.Add("hatch.cardMissing", $"{scene.CardReview ?? "prompt"} / {frame.Content.Width}x{frame.Content.Height}");
                 run.Status("session.needsReview");
                 _waitUntil = now + 280;
                 return null;

@@ -205,19 +205,11 @@
       "exact": false
     },
     "confirmCard": {
-      "area": "confirmCard",
+      "area": "cardPrompt",
       "positive": [
         "確認"
       ],
-      "exact": true
-    },
-    "cardPrompt": {
-      "area": "cardPrompt",
-      "positive": [
-        "本次孵化将消耗普通的星结卡*1，是否确认孵化？",
-        "本次孵化将消耗普通的星结卡×1，是否确认孵化？",
-        "本次孵化将消耗普通的星结卡．1，是否确认孵化？"
-      ],
+      "negative": ["幻彩"],
       "exact": true
     },
     "product0": {

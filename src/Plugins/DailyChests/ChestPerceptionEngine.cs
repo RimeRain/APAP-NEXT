@@ -12,6 +12,7 @@ public sealed record ChestVisionOptions(string ModelPath, string TemplateDirecto
     public double ChestConfidence { get; init; } = .45;
     public double MimicConfidence { get; init; } = .65;
     public double CandidateScore { get; init; } = .25;
+    public double BottomHudExcludeY { get; init; } = .87;
     public double NmsIou { get; init; } = .45;
     public int MaxDetections { get; init; } = 32;
     public double PromptScore { get; init; } = .85;
@@ -65,9 +66,10 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             if (options.EpisodeGapMs <= 0 || !ChestAmountParser.ValidHeights(options.MinDigitHeight, options.NativeDigitTemplateMinHeight) ||
                 options.MaxDetections < 1 || options.DenseStrokeContrast is < 1 or > 255 ||
                 options.StrokeThresholds.Length == 0 || options.InferenceThreads < 1 ||
-                new[] { options.CandidateScore, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
+                new[] { options.CandidateScore, options.BottomHudExcludeY, options.NmsIou, options.ChestConfidence, options.MimicConfidence,
                     options.PromptScore, options.CurrencyScore, options.EssenceScore, options.MountOn, options.MountOff,
-                    options.DigitIou, options.DigitMargin, options.DenseStrokeCoverage }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1))
+                    options.DigitIou, options.DigitMargin, options.DenseStrokeCoverage }.Any(s => !double.IsFinite(s) || s is <= 0 or > 1) ||
+                options.BottomHudExcludeY < 0.5)
                 throw new DataError("dailyChests.invalidVisionOptions");
             _hud.Load();
             using var config = new SessionOptions { IntraOpNumThreads = options.InferenceThreads };
@@ -266,7 +268,9 @@ public sealed class ChestPerceptionEngine : IChestPerceptionEngine
             double cx = raw[i], cy = raw[i + n], dx2 = raw[i + 2 * n] * .5, dy2 = raw[i + 3 * n] * .5;
             double l = MapX(cx - dx2), r = MapX(cx + dx2), t = MapY(cy - dy2), bottom = MapY(cy + dy2);
             var box = new ChestDetectionBox((l + r) / 2, (t + bottom) / 2, r - l, bottom - t, Math.Max(a, b));
-            if (box.IsValid) candidates.Add((b > a, box));
+            bool isMimic = b > a;
+            if (box.IsValid && (isMimic || ChestFlightMath.IsAboveBottomHud(box, _options.BottomHudExcludeY)))
+                candidates.Add((isMimic, box));
         }
         var kept = new List<(bool Mimic, ChestDetectionBox Box)>();
         foreach (var d in candidates.OrderByDescending(d => d.Box.Confidence))

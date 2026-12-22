@@ -317,16 +317,22 @@ internal static partial class Program
         try { new ChestHandoffOptions { DashMinSegments = 3, DashMaxSegments = 2 }.Validate(); } catch (DataError) { badDashSegmentsRejected = true; }
         Check(badDashSegmentsRejected, "invalid dash segment range rejected");
 
-        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractPromptGoneFallbackMs == 4500 && cfg.RewardMinYuni == 200,
-            "air interact fallback uses 2.0s when prompt stays and 4.5s when prompt disappears");
+        Check(cfg.AirInteractFallbackMs == 2000 && cfg.AirInteractOvershootFallbackMs == 2500 &&
+            cfg.AirInteractOvershootMeters == 3.5 && cfg.AirInteractPromptGoneFallbackMs == 7500 &&
+            cfg.PromptBrakeMs == 140 && cfg.RewardMinYuni == 200,
+            "air interact fallback uses 2.0s prompt-visible, 2.5s overshoot (>3.5m), and 7.5s normal prompt-gone");
         Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 1999, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback waits 2.0s when prompt remains visible");
         Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2000, cfg.AirInteractFallbackMs, true, cfg.AirInteractPromptGoneFallbackMs),
             "air interact fallback triggers at 2.0s when prompt remains visible");
-        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 4499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
-            "air interact fallback extends to 4.5s when prompt already vanished");
-        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 4500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs),
-            "air interact fallback triggers at 4.5s if no reward arrives after prompt vanished");
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 2.9, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "air interact fallback extends to 7.5s when prompt vanished within normal range (<=3.5m)");
+        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 7500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 2.9, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "air interact fallback triggers at 7.5s if no reward arrives after prompt vanished");
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2499, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 4.0, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "overshot aerial interact waits until 2.5s before early fallback");
+        Check(ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2500, cfg.AirInteractFallbackMs, false, cfg.AirInteractPromptGoneFallbackMs, 4.0, cfg.AirInteractOvershootMeters, cfg.AirInteractOvershootFallbackMs),
+            "overshot aerial interact (>3.5m) falls back early at 2.5s without waiting 7.5s");
         var vScan = ChestFlightMath.PlanWalkVisual(null, 0, 0, 0, cfg);
         Check(vScan is { Action: "turn", YawDeg: 45 }, "walk visual scan sweeps 45 deg when chest not in frame");
         Check(ChestFlightMath.PlanWalkVisual(null, cfg.WalkVisualMaxTurns, 0, 0, cfg).Action == "done",
@@ -661,12 +667,62 @@ internal static partial class Program
         revLedger.MarkSaved(revCycle, 2);
         Check(revLedger.PendingWrites().Length == 0, "current revision mark clears dirty flag");
 
-        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, and tight dash aim.
+        // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, coarse sweep tolerance, and tight dash aim.
         Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
-            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
-            calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
-            calOpts.DashAimToleranceDeg == 3.0 && calOpts.MaxSweepTurnsPerAngle == 5,
+            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.8 &&
+            calOpts.OverheadRepositionMaxHops == 3 && calOpts.OverheadRepositionMaxTurns == 6 &&
+            calOpts.OverheadRepositionAimToleranceDeg == 10.0 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
+            calOpts.DashAimToleranceDeg == 3.0 && calOpts.SweepAimToleranceDeg == 12.0 &&
+            calOpts.InitialSweepMaxTurns == 6 && calOpts.MaxSweepTurnsPerAngle == 2,
             "option A defaults configured cleanly");
+        bool badInitialSweepRejected = false;
+        try { new ChestHandoffOptions { InitialSweepMaxTurns = 1 }.Validate(); } catch (DataError) { badInitialSweepRejected = true; }
+        Check(badInitialSweepRejected, "invalid InitialSweepMaxTurns rejected");
+        bool badOvershootRejected = false;
+        try { new ChestHandoffOptions { AirInteractOvershootMeters = 0.5 }.Validate(); } catch (DataError) { badOvershootRejected = true; }
+        Check(badOvershootRejected, "invalid AirInteractOvershootMeters rejected");
+        bool badSweepTolRejected = false;
+        try { new ChestHandoffOptions { SweepAimToleranceDeg = 25.0 }.Validate(); } catch (DataError) { badSweepTolRejected = true; }
+        Check(badSweepTolRejected, "invalid SweepAimToleranceDeg exceeding FOV coverage rejected");
+        Check(!ChestFlightMath.CanDashOnFreshVisualCenter(1000, 1400, 2500, hasCamera: false, lostElapsedMs: 400, cameraMissingFallbackMs: 500),
+            "fresh visual center waits for camera fallback grace before authorizing blind dash");
+        Check(ChestFlightMath.CanDashOnFreshVisualCenter(1000, 1600, 2500, hasCamera: false, lostElapsedMs: 600, cameraMissingFallbackMs: 500),
+            "fresh visual center authorizes bounded dash when camera stays missing past grace");
+        Check(!ChestFlightMath.CanDashOnFreshVisualCenter(1000, 4000, 2500, hasCamera: false, lostElapsedMs: 600, cameraMissingFallbackMs: 500),
+            "expired visual center never authorizes blind dash");
+
+        // Late mimic pair (> 2.0s after F disappears) still triggers combat across AwaitReward, while late pure HP bar alone does not.
+        var lateSpec = new ChestCheckpointSpec(
+            WaypointIndex: 1, WaypointId: "wp-late", ChestId: "c-late", SourceId: 100999,
+            MapId: "sprout-valley", ChestPosition: new ChestPoint3D(0, 0, 100), ViewpointPosition: new WorldPoint(0, 0));
+        var promotedFinal = ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 0);
+        Check(promotedFinal.ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
+            "final uncompleted chest in segment promotes to SegmentEndTeleport to skip redundant takeoff");
+        Check(ChestFlightMath.MatchesCheckpointIdentity(lateSpec, promotedFinal),
+            "promoted final segment checkpoint still matches planned checkpoint identity in handoff Begin");
+        Check(!ChestFlightMath.MatchesCheckpointIdentity(lateSpec, promotedFinal with { ChestId = "other" }),
+            "mismatched ChestId fails checkpoint identity check");
+        Check(ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 1).ExitPolicy == ChestExitPolicy.InPlaceTakeoff,
+            "non-final chest in segment preserves InPlaceTakeoff");
+        var latePolicy = new ChestCheckpointPolicy(new ChestCheckpointPolicyConfig());
+        latePolicy.Begin(lateSpec, 10000);
+        var lateCtx = new ChestCheckpointContext("sprout-valley", "seg-late", "route-late", 1, "wp-late", "c-late", new(0, 0), 0.1, 0, 0, true, true);
+        var lateF = new ChestPerceptionSnapshot(1, 10100, 3840, 2160, true, true, false, null, null, [], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx, lateF).Intent == ChestIntent.PressF, "late mimic test presses F");
+        var lateGone = new ChestPerceptionSnapshot(2, 10300, 3840, 2160, false, true, false, null, null, [], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 0.3 }, lateGone).Intent == ChestIntent.WaitNextFrame, "F disappears and enters AwaitReward");
+        var wildHpBar = new ChestDetectionBox(0.5, 0.35, 0.1, 0.02, 0.9);
+        var latePureHp = new ChestPerceptionSnapshot(3, 15500, 3840, 2160, false, true, false, null, null, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 5.5 }, latePureHp).Intent == ChestIntent.WaitNextFrame,
+            "pure new HP bar past 2s post-F window does not false-trigger combat");
+        var lateMimicBox = new ChestDetectionBox(0.5, 0.42, 0.14, 0.16, 0.92);
+        var lateMimic1 = new ChestPerceptionSnapshot(4, 16320, 3840, 2160, false, true, false, null, lateMimicBox, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 6.32 }, lateMimic1).Intent == ChestIntent.WaitNextFrame,
+            "first late high-confidence mimic frame arms pair detector");
+        var lateMimic2 = new ChestPerceptionSnapshot(5, 16780, 3840, 2160, false, true, false, null, lateMimicBox, [wildHpBar], new RewardEvidence());
+        Check(latePolicy.Step(lateCtx with { ElapsedSeconds = 6.78 }, lateMimic2).Intent == ChestIntent.DismountT,
+            "second late high-confidence mimic frame within 0.6s triggers combat and dismount");
+
         bool badPreDashRejected = false;
         try { new ChestHandoffOptions { PreDashDropMeters = 5.0 }.Validate(); } catch (DataError) { badPreDashRejected = true; }
         Check(badPreDashRejected, "invalid PreDashDropMeters rejected");
@@ -676,5 +732,44 @@ internal static partial class Program
         bool badOverheadRejected = false;
         try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
         Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
+
+        // Handoff camera fusion: Seed inherits transit steering, Turn integrates clamped mouse pixels, and a single +90deg glitch is rejected.
+        var handoffCourse = new MouseCourse();
+        handoffCourse.Seed(126.0, 1000);
+        int turnPx1 = Geometry.TurnPixels(125.8, 4.0);
+        handoffCourse.Turn(turnPx1, 4.0);
+        double expectedAfter1 = 126.0 + turnPx1 / 4.0;
+        double? afterTurn = handoffCourse.Observe(null, null, null, 1300, stationaryFlight: true);
+        Check(afterTurn is { } tDeg && Math.Abs(Geometry.Turn(tDeg, expectedAfter1)) < 0.1,
+            "seeded MouseCourse integrates clamped handoff Turn pixels accurately without raw CameraDeg");
+        int turnPx2 = Geometry.TurnPixels(Geometry.Turn(expectedAfter1, 251.8), 4.0);
+        handoffCourse.Turn(turnPx2, 4.0);
+        double? afterGlitch = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(341.0, 0.8, 0.9), null, null, 1500, stationaryFlight: true);
+        Check(afterGlitch is { } gDeg && Math.Abs(Geometry.Turn(gDeg, 251.8)) < 1.0,
+            "single +90deg conflicting camera reading is rejected instead of poisoning sweep bearing");
+        double? afterAtlas = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(254.0, 0.8, 0.95), null, null, 1700, stationaryFlight: true);
+        Check(afterAtlas is { } aDeg && Math.Abs(aDeg - 254.0) < 0.01 && handoffCourse.Source == "atlas",
+            "agreeing reliable atlas bearing locks MouseCourse cleanly");
+
+        // Grounded walk visual: reject opposite-hemisphere false detections at >=2m and allow close-range blind follow-up step.
+        var walkPos = new WorldPoint(0, 0);
+        var walkChest = new WorldPoint(0, -4.0); // bearing 0 deg (north)
+        var centerBox = new ChestDetectionBox(0.5, 0.65, 0.1, 0.1, 0.85);
+        Check(!ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 180.0, centerBox, calOpts),
+            "grounded walk rejects false detection in opposite hemisphere at 4m");
+        Check(ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 20.0, centerBox, calOpts),
+            "grounded walk accepts chest detection in target hemisphere");
+        Check(ChestFlightMath.MatchesWalkBearing(walkPos, new WorldPoint(0, -1.5), 180.0, centerBox, calOpts),
+            "grounded walk exempts close range (<2m) from bearing rejection");
+        var blindFollow = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 0, distanceMeters: 2.2);
+        Check(blindFollow is { Action: "blind_forward", DurationMs: 220 },
+            "grounded walk takes one close-range follow step if chest occludes right after visual approach");
+        var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
+        Check(noSecondBlind.Action == "turn",
+            "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
+        Check(ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.57, 0.61, 0.08, 0.1, 0.90), 0.87),
+            "normal in-world chest above bottom HUD passes filter");
+        Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
+            "bottom-left/bottom-right HUD icon false positive at y=0.92 is filtered out");
     }
 }

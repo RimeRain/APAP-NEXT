@@ -31,10 +31,10 @@ public sealed partial class GameDevice : IDisposable
     private Frame? _latest;
     private long _sequence;
 
-    public GameDevice(Action onEmergency, Action? onScreenshot = null, Action? onQuickCapture = null)
+    public GameDevice(Action onEmergency, Action? onScreenshot = null, Action? onQuickCapture = null, Action? onAnomalyMark = null)
     {
         ArgumentNullException.ThrowIfNull(onEmergency);
-        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture);
+        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture, onAnomalyMark);
         _worker = new Thread(CaptureLoop) { IsBackground = true, Name = "APAP capture" };
         _worker.SetApartmentState(ApartmentState.MTA);
         AppDomain.CurrentDomain.ProcessExit += Exiting;

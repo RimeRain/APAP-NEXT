@@ -166,7 +166,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, AnomalyMarkShortcut);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
@@ -734,7 +734,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         finally
         {
             StopQuickCaptureWriter();
-            await _quickCaptureWriter.ConfigureAwait(false);
+            await Task.WhenAll(_quickCaptureWriter, _anomalyMarkWriter).ConfigureAwait(false);
             _tiles.Dispose();
             _device.Dispose();
             _processTuning.Dispose();

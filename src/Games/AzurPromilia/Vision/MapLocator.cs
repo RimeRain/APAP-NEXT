@@ -40,6 +40,9 @@ public sealed class MapLocator : IDisposable
         scene.MiniMap is { Width: > 0, Height: > 0 } area && area.Intersect(frame.Content) == area && score >= .46
             ? mini.Camera(frame, area, point, score) : null;
 
+    public CameraBearing? ReadCamera(Frame frame, Scene scene, WorldPoint point, double score) =>
+        CameraQuality.Allows(CameraScore(point)) ? Camera(frame, scene, point, score) : null;
+
     public MiniFix? LocateMini(Frame frame, Scene scene, WorldPoint? nearby,
         bool wide = false, CancellationToken token = default)
     {

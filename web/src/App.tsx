@@ -9,6 +9,7 @@ import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
+import { OcrDialog } from './Readiness'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
 const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
@@ -225,6 +226,7 @@ function Shell() {
           </Suspense></ViewBoundary>}
         </>}
       </div>
+      <OcrDialog />
       <Notices />
     </main>
   </div>

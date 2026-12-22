@@ -136,6 +136,18 @@ internal static partial class Program
 
     public static void Main()
     {
+        var local = new OcrReadiness("zh-CN", "onnx", false, true, false);
+        var japanese = local with { Locale = "ja-JP" };
+        Check(!japanese.Blocked && (japanese with { Windows = true, Model = false }).Blocked, "Japanese plugin requires local model");
+        Check(!local.Blocked && (local with { Model = false }).Blocked, "simplified model can run without Windows only when present");
+        foreach (string engine in new[] { "windows", "hybrid", "onnx" })
+        {
+            var tw = new OcrReadiness("zh-TW", engine, false, true, false);
+            Check(tw.Blocked && !(tw with { Windows = true, Model = false }).Blocked, "traditional requires native reader: " + engine);
+            Check((tw with { Locale = "zh-CN" }).Blocked == (engine != "onnx"), "Windows primary reader: " + engine);
+        }
+        Check(TextMatch.Accepts(ChineseText.Simplify("世界 地圖"), ["世界地图"], exact: true) &&
+            !TextMatch.Accepts(ChineseText.Simplify("已領取"), ["领取"], ["已领取"]), "traditional OCR exact and excluded terms");
         DailyChestsLogic();
         ChestPerceptionAndFlightChecks();
         MotionChecks();

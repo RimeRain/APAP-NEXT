@@ -24,11 +24,12 @@ $flightRoutes = @(
 $required = $flightRoutes + @($profiles.Keys) + @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
-    'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll',
+    'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll', 'Apap.Plugins.JapaneseClient.dll',
     'Apap.Games.AzurPromilia.dll', 'OpenCvSharpExtern.dll', 'onnxruntime.dll', 'e_sqlite3.dll',
     'content/ui/engine-zh.json', 'content/ui/zh-CN.json', 'content/games/azur-promilia/navigation.json',
     'content/games/azur-promilia/visual/common/screens.json', $discoveryProfile,
     'content/games/azur-promilia/visual/zh-CN/screens.json',
+    'content/games/azur-promilia/visual/ja-JP/screens.json', 'content/games/azur-promilia/visual/ja-JP/boss-names.json',
     'content/games/azur-promilia/icons/egg.webp', 'content/games/azur-promilia/icons/special.webp',
     'content/games/azur-promilia/icons/cursor-500185.png', 'content/games/azur-promilia/icons/cursor-500360.png',
     'content/games/azur-promilia/kibo/v1/felis.json', 'content/games/azur-promilia/kibo/v1/sprout-valley.json',

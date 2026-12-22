@@ -32,6 +32,8 @@ internal static partial class Program
             throw new InvalidOperationException(wrong.Id);
         }
         Reject(spec with { Locale = "ja-JP" });
+        Reject(spec with { Locale = "zh-TW" });
+        PackFiles.Validate(spec with { Locale = "zh-TW" }, "test", host, "zh-CN", "zh-TW");
         PackFiles.Validate(spec with { MaxHost = "0.1.0" }, "test", new Version(0,1,0,0), "zh-CN");
         Reject(spec with { MinHost = "0.2.0" });
         Reject(spec with { MaxHost = "0.0.9" });

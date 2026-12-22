@@ -238,6 +238,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return shapes[id] = found;
     }
 
+    private string MatchText(string text) => rules.Locale == "zh-TW" ? ChineseText.Simplify(text) : text;
+
     private InteractionRow[] MapRows(IReadOnlyList<TextHit> words)
     {
         int Rank(string key, string text) => rules.Words.TryGetValue(key, out var rule)
@@ -246,8 +248,9 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         var centers = Area("mapOptionCenters");
         return words.Where(line => centers.Contains(line.Bounds.Center)).Select(line =>
         {
-            int node = Rank("nodeOption", line.Text);
-            return new InteractionRow(line.Text, line.Bounds, node > 0, Rank("otherOption", line.Text) > 0, node == 2);
+            string text = MatchText(line.Text);
+            int node = Rank("nodeOption", text);
+            return new InteractionRow(line.Text, line.Bounds, node > 0, Rank("otherOption", text) > 0, node == 2);
         }).ToArray();
     }
 
@@ -289,21 +292,22 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (scope is "duration" or "firstClock")
         {
             var joined = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
-            HomeLine(TextMatch.Compact(joined), area, scope);
+            HomeLine(MatchText(TextMatch.Compact(joined)), area, scope);
             if (scope == "firstClock") return;
         }
         if (scope == "cardPrompt" && rules.Words.TryGetValue(scope, out var prompt))
         {
             string sentence = string.Concat(words.OrderBy(w => w.Bounds.Center.X).Select(w => w.Text));
-            if (TextMatch.Accepts(sentence, prompt.Positive, exact: true)) hits[scope] = area;
+            if (TextMatch.Accepts(MatchText(sentence), prompt.Positive, prompt.Negative, exact: true)) hits[scope] = area;
         }
         foreach (var line in words)
         {
-            string text = TextMatch.Compact(line.Text);
+            string original = TextMatch.Compact(line.Text);
+            string text = MatchText(original);
             if (scope is "all" or "amount" or "queue" or "recipes" or "smeltRecipes" or "product") HomeLine(text, line.Bounds, scope);
             if (text.Length == 0) continue;
             if (Area("panelHeader").Contains(line.Bounds.Center) && Area("details").Contains(line.Bounds.Center))
-                panelLabels.Add(text);
+                panelLabels.Add(original);
             foreach (var (name, condition) in rules.Words)
             {
                 if (condition.Area == "mapOptions" || condition.Area == "interactArea" && scope != "interactArea") continue;

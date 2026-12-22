@@ -231,9 +231,10 @@ public sealed class Positioning(GameSession game)
                     // Starting a retry while the previous target is still open must not trap the route.
                     if (_dismissals++ >= 2 || !game.IsCurrent(frame)) return LocationState.Unavailable;
                     // The reason goes into the log: the view, the button, the title and the name read from the panel.
+                    string target = ChineseText.Simplify(TextMatch.Compact(_boss?.BossName ?? ""));
                     run.Log.Add("nav.reselect", $"{(view is null ? "noview" : $"off={view.Unproject(frame.Content.Center).DistanceTo(_anchor!.Value):F1}m")} " +
                         $"button={scene.Hits.ContainsKey("teleport")} title={scene.Hits.ContainsKey("teleportTitle")} " +
-                        $"named={scene.PanelLabels.Any(label => label.Contains(TextMatch.Compact(_boss?.BossName ?? ""), StringComparison.Ordinal))} " +
+                        $"named={target.Length > 0 && scene.PanelLabels.Any(label => ChineseText.Simplify(label).Contains(target, StringComparison.Ordinal))} " +
                         $"labels={string.Join(';', scene.PanelLabels.Take(6))}");
                     _requestedDetail = false;
                     _detailSeenAt = 0;

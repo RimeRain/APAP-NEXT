@@ -61,6 +61,7 @@
 .dashboard .overview-actions { grid-column:1; align-self:start }
 .resources {
   grid-area:1 / 2 / 3 / 3; display:grid; padding:10px 16px 12px; gap:0;
+  height:228px; grid-template-rows:auto minmax(0,1fr); align-self:center;
   border-radius:17px; border:1px solid color-mix(in srgb,var(--panel) 75%,var(--stroke));
   background:color-mix(in srgb,var(--panel) 94%,transparent); box-shadow:var(--shadow);
   backdrop-filter:blur(12px); font-size:13px;
@@ -70,7 +71,13 @@
 .resources header strong { color:var(--ink); font-size:14px }
 .resources .icon-button { margin-inline:auto -5px; width:28px; height:28px; color:var(--sub) }
 .resources .icon-button svg { width:15px }
-.resource-line { min-height:42px; color:var(--sub); border-top:1px solid var(--stroke); padding-block:5px }
+.resource-list { display:flex; flex-direction:column; overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain }
+.resource-line { flex:none; min-height:42px; color:var(--sub); border-top:1px solid var(--stroke); padding-block:5px }
+.resource-line[data-issue=true] { order:-1 }
+.resource-ocr { flex-wrap:wrap; row-gap:4px }
+.resource-ocr button { margin-left:auto; font-size:12px }
+.resource-ocr small { flex-basis:100%; color:var(--amber); line-height:1.5 }
+.resource-ocr small span { display:block }
 .resource-line > svg { flex:none; color:var(--dim) }
 .resource-line > :last-child { margin-left:auto; font-size:12px }
 .resource-pass { color:var(--green-text); gap:5px; font-weight:600 }
@@ -98,6 +105,7 @@
 @media(max-height:760px),(max-width:1080px) {
   .dashboard .overview-hero { --hero-inset:14px; min-height:184px; padding-left:22px; gap:13px }
   .resource-line { min-height:36px }
+  .resources { height:204px }
   .dashboard .overview-empty { min-height:74px }
   .dashboard .overview-actions { gap:8px }
   .dashboard .overview-actions .button { padding:0 13px; height:37px }

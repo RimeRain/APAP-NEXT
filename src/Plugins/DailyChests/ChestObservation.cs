@@ -7,6 +7,8 @@ namespace Apap.Plugins.DailyChests;
 public sealed partial class ChestHandoffController
 {
     private readonly ChestSweepWindow _window = new();
+    private readonly MouseCourse _course = new();
+    private bool _courseSeeded;
     private (double Heading, double Score)? _suspect;
     private double? _recheckHeading;
     private double? _lastBearing;
@@ -15,6 +17,34 @@ public sealed partial class ChestHandoffController
     private int _searchSide, _searchTurns, _aimTurns;
 
     private double SweepHeading => _recheckHeading ?? _angles[_angle];
+
+    private void ResetCameraCourse()
+    {
+        _course.Reset(keep: false);
+        _courseSeeded = false;
+    }
+
+    private double? ObserveFusedCamera(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
+    {
+        if (!_courseSeeded)
+        {
+            _courseSeeded = true;
+            if (run.Live.Steering is { Degrees: { } deg, CaptureId: var cid, CapturedMs: var ms } &&
+                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
+                _course.Seed(deg, ms);
+        }
+        if (run.Live.Confidence < 0.46)
+            Locate(frame, scene, run, cancel);
+        var mapCam = _game.Locator?.ReadCamera(frame, scene, _position, run.Live.Confidence);
+        bool stationary = scene.Flying && !_dashing;
+        double? initialArrow = !stationary ? scene.HeadingDeg : null;
+        double? facing = _course.Observe(mapCam, null, initialArrow, frame.CapturedMs, stationaryFlight: stationary);
+        run.Update(run.Live with
+        {
+            Steering = new SteeringView(facing, facing.HasValue ? _course.Source : "lost", frame.CaptureId, frame.CapturedMs)
+        });
+        return facing;
+    }
 
     private void ResetSweepEvidence()
     {

@@ -726,5 +726,23 @@ internal static partial class Program
         bool badOverheadRejected = false;
         try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
         Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
+
+        // Handoff camera fusion: Seed inherits transit steering, Turn integrates clamped mouse pixels, and a single +90deg glitch is rejected.
+        var handoffCourse = new MouseCourse();
+        handoffCourse.Seed(126.0, 1000);
+        int turnPx1 = Geometry.TurnPixels(125.8, 4.0);
+        handoffCourse.Turn(turnPx1, 4.0);
+        double expectedAfter1 = 126.0 + turnPx1 / 4.0;
+        double? afterTurn = handoffCourse.Observe(null, null, null, 1300, stationaryFlight: true);
+        Check(afterTurn is { } tDeg && Math.Abs(Geometry.Turn(tDeg, expectedAfter1)) < 0.1,
+            "seeded MouseCourse integrates clamped handoff Turn pixels accurately without raw CameraDeg");
+        int turnPx2 = Geometry.TurnPixels(Geometry.Turn(expectedAfter1, 251.8), 4.0);
+        handoffCourse.Turn(turnPx2, 4.0);
+        double? afterGlitch = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(341.0, 0.8, 0.9), null, null, 1500, stationaryFlight: true);
+        Check(afterGlitch is { } gDeg && Math.Abs(Geometry.Turn(gDeg, 251.8)) < 1.0,
+            "single +90deg conflicting camera reading is rejected instead of poisoning sweep bearing");
+        double? afterAtlas = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(254.0, 0.8, 0.95), null, null, 1700, stationaryFlight: true);
+        Check(afterAtlas is { } aDeg && Math.Abs(aDeg - 254.0) < 0.01 && handoffCourse.Source == "atlas",
+            "agreeing reliable atlas bearing locks MouseCourse cleanly");
     }
 }

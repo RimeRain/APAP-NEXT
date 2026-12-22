@@ -69,6 +69,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _mapDashUsed = _preDashDropped = _bodyAligned = false;
         ResetSweepEvidence();
         ResetAim();
+        ResetCameraCourse();
         ResetTouchdownState();
         ResetOverheadState();
         // Keep the popup watermark until the next run, including during transit.
@@ -137,6 +138,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             _dashing = false;
             _window.Reset();
             _ascendWindow.Reset();
+            ResetCameraCourse();
         }
         if (now < _ready) return Pending;
         if (frame.CapturedMs < _ready || scene.FrameId != frame.Sequence ||
@@ -152,6 +154,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         }
         (_lastSequence, _lastStamp) = (frame.Sequence, frame.CapturedMs);
         if (run.Live.Pose.HasValue) _position = currentPosition;
+        scene = scene with { CameraDeg = ObserveFusedCamera(frame, scene, run, cancel) };
 
         if (_touchdownPhase != TouchdownPhase.None)
             return await AdvanceTouchdownAsync(frame, scene, run, cancel).ConfigureAwait(false);

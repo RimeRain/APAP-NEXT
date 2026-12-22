@@ -68,7 +68,9 @@ public sealed partial class ChestHandoffController
 
     private HandoffStepResult Turn(RunContext run, double yaw, int? settleMs = null)
     {
-        run.Send(new(InputKind.Turn, Value: Geometry.TurnPixels(yaw, _turn.PixelsPerDegree)));
+        int pixels = Geometry.TurnPixels(yaw, _turn.PixelsPerDegree);
+        _course.Turn(pixels, _turn.PixelsPerDegree);
+        run.Send(new(InputKind.Turn, Value: pixels));
         _ready = run.NowMs + (settleMs ?? _options.TurnSettleMs);
         return Pending;
     }

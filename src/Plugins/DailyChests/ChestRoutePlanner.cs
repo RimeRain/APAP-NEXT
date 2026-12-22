@@ -158,7 +158,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         HashSet<string> AvoidTeleports,
         string? AfterChestId,
         string? PreferredTeleport,
-        bool SoloSegment)
+        bool SoloSegment,
+        double[][]? LevelDepartureMapXY)
     {
         public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;
@@ -273,7 +274,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             avoidTps,
             ov?.AfterChestId,
             ov?.PreferredTeleport,
-            ov?.SoloSegment ?? false);
+            ov?.SoloSegment ?? false,
+            ov?.LevelDepartureMapXY);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -633,6 +635,16 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             BossLocale: teleport.BossLocale));
 
         var currentPos = teleport.Position;
+        // A surveyed low exit belongs to this solo route, not other routes sharing the pin.
+        bool levelExit = orderedChests is [{ SoloSegment: true, LevelDepartureMapXY: not null } first] &&
+            string.Equals(first.PreferredTeleport, teleport.Name, StringComparison.OrdinalIgnoreCase);
+        if (levelExit)
+            teleport = teleport with
+            {
+                DepartureClearPoints = orderedChests[0].LevelDepartureMapXY!
+                    .Select(p => ChestCoordinateTransform.MapUnitsToWorld(atlas, p[0], p[1])).ToArray(),
+                DepartureLiftMeters = 1.0
+            };
         bool hasClear = teleport.DepartureClearPoints is { Length: > 0 };
         double? clearLaunchLift = hasClear ? Math.Clamp(teleport.DepartureLiftMeters ?? 1.0, 1.0, 6.0) : null;
         double currentAlt = teleport.GroundAltitudeMeters + (clearLaunchLift ?? _options.TakeoffInitialLiftMeters);
@@ -673,7 +685,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 bool isUnderCanopyHorizontalLeg = underCanopyEntry && t > 0;
                 var legGoal = legTargets[t];
 
-                if (!isUnderCanopyHorizontalLeg)
+                if (!levelExit && !isUnderCanopyHorizontalLeg)
                 {
                     double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
                         atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
@@ -717,7 +729,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 }
 
                 double descendSec = 0;
-                if (isCanopyEntryDrop || (isFinalViewpoint && !underCanopyEntry))
+                if (!levelExit && (isCanopyEntryDrop || (isFinalViewpoint && !underCanopyEntry)))
                 {
                     double descendDelta = targetViewpointAlt - currentAlt;
                     descendSec = ComputeAltitudeSeconds(descendDelta);

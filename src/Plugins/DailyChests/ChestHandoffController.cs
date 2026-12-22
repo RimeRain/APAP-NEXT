@@ -83,7 +83,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _position = arrivalPosition;
         _start = nowMs;
         _segment = _segments.FirstOrDefault(s =>
-            s.CheckpointsByWaypointIndex.TryGetValue(spec.WaypointIndex, out var checkpoint) && checkpoint == spec)
+            s.CheckpointsByWaypointIndex.TryGetValue(spec.WaypointIndex, out var checkpoint) &&
+            ChestFlightMath.MatchesCheckpointIdentity(checkpoint, spec))
             ?? throw new DataError("dailyChests.invalidSpec");
         double? arrival = _segment.WalkApproach != null
             ? Chest.Z

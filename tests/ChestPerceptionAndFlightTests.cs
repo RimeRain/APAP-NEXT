@@ -694,8 +694,13 @@ internal static partial class Program
         var lateSpec = new ChestCheckpointSpec(
             WaypointIndex: 1, WaypointId: "wp-late", ChestId: "c-late", SourceId: 100999,
             MapId: "sprout-valley", ChestPosition: new ChestPoint3D(0, 0, 100), ViewpointPosition: new WorldPoint(0, 0));
-        Check(ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 0).ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
+        var promotedFinal = ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 0);
+        Check(promotedFinal.ExitPolicy == ChestExitPolicy.SegmentEndTeleport,
             "final uncompleted chest in segment promotes to SegmentEndTeleport to skip redundant takeoff");
+        Check(ChestFlightMath.MatchesCheckpointIdentity(lateSpec, promotedFinal),
+            "promoted final segment checkpoint still matches planned checkpoint identity in handoff Begin");
+        Check(!ChestFlightMath.MatchesCheckpointIdentity(lateSpec, promotedFinal with { ChestId = "other" }),
+            "mismatched ChestId fails checkpoint identity check");
         Check(ChestFlightMath.ResolveEffectiveExitPolicy(lateSpec, 1).ExitPolicy == ChestExitPolicy.InPlaceTakeoff,
             "non-final chest in segment preserves InPlaceTakeoff");
         var latePolicy = new ChestCheckpointPolicy(new ChestCheckpointPolicyConfig());

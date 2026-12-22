@@ -574,6 +574,11 @@ public static class ChestFlightMath
             ? spec with { ExitPolicy = ChestExitPolicy.SegmentEndTeleport }
             : spec;
 
+    public static bool MatchesCheckpointIdentity(ChestCheckpointSpec planned, ChestCheckpointSpec active) =>
+        planned.WaypointIndex == active.WaypointIndex &&
+        planned.ChestId == active.ChestId &&
+        planned.WaypointId == active.WaypointId;
+
     public static bool ShouldCompleteOnLateReward(bool everPressedInteract, RewardEvidence reward, int minYuni) =>
         everPressedInteract && reward.MeetsThreshold(minYuni);
 

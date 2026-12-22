@@ -273,8 +273,7 @@ internal sealed partial class Shell
     {
         if (command == "start" && body.TryGetProperty("workflow", out var flow) &&
             flow.TryGetProperty("shutdown", out var seconds) && seconds.GetInt32() > 0)
-            return MessageBox.Show(this, T("wf.powerPrompt"), T("task.shutdown"), MessageBoxButton.YesNo,
-                MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes ? "confirmed" : null;
+            return WorkbenchDialog.Confirm(this, "task.shutdown", T("wf.powerPrompt"), "dialog.proceed") ? "confirmed" : null;
         if (command == "importPack" && body.GetProperty("folder").GetBoolean())
         {
             var picker = new OpenFolderDialog { Title = T("dialog.folder"), Multiselect = false };
@@ -351,6 +350,11 @@ internal sealed partial class Shell
         {
             using var doc = JsonDocument.Parse(json, new() { MaxDepth = 48 });
             var message = doc.RootElement;
+            if (message.TryGetProperty("dialogTheme", out var theme))
+            {
+                WorkbenchDialog.ApplyTheme(theme);
+                return;
+            }
             id = message.GetProperty("id").GetString();
             if (!Guid.TryParse(id, out _)) return;
             var command = message.GetProperty("command").GetString() ?? "";

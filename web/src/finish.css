@@ -82,16 +82,29 @@
 .resources header strong { color:var(--ink); font-size:14px }
 .resources .icon-button { margin-inline:auto -5px; width:28px; height:28px; color:var(--sub) }
 .resources .icon-button svg { width:15px }
-.resource-list { display:flex; flex-direction:column; overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain }
+.resource-list { display:flex; flex-direction:column; overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain; padding-right:4px }
 .resource-line { flex:none; min-height:42px; color:var(--sub); border-top:1px solid var(--stroke); padding-block:5px }
-.resource-line[data-issue=true] { order:-1 }
+.resource-line[data-issue=true],.resource-group[data-issue=true] { order:-1 }
+.resources .resource-line { min-height:33px; gap:6px; padding-block:4px; line-height:1.4; font-size:12px }
+.resource-group { flex:none }
+.resource-group summary { cursor:pointer; list-style:none }
+.resource-group summary::-webkit-details-marker { display:none }
+.resource-group summary:hover { color:var(--ink) }
+.resource-group[open] summary > svg:nth-of-type(2) { transform:rotate(180deg) }
+.resource-group > div.resource-line { padding:6px 8px; background:var(--muted); border:0; min-height:30px }
+.resource-name { min-width:0; line-height:1.45 }
+.resource-name small { display:block; color:var(--sub); font-size:11px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.resource-group .resource-name small { font-size:10px }
+.resource-group > div .resource-pass { font-size:11px; font-weight:500 }
 .resource-ocr { flex-wrap:wrap; row-gap:4px }
 .resource-ocr button { margin-left:auto; font-size:12px }
 .resource-ocr small { flex-basis:100%; color:var(--amber); line-height:1.5 }
 .resource-ocr small span { display:block }
 .resource-line > svg { flex:none; color:var(--dim) }
 .resource-line > :last-child { margin-left:auto; font-size:12px }
-.resource-pass { color:var(--green-text); gap:5px; font-weight:600 }
+.resource-pass { color:var(--green-text); gap:4px; font-weight:600 }
+.resource-pass,.resource-requirement { flex:none; white-space:nowrap }
+.resources .resource-requirement { display:flex; align-items:center; padding:3px 6px; font-size:11px }
 .resource-line button,.resource-requirement { background:var(--amber-wash); color:var(--amber); padding:5px 8px; border-radius:8px; gap:5px; font-weight:600 }
 .resource-line button:hover:enabled { box-shadow:inset 0 0 0 1px currentColor }
 .resource-maps { display:grid; justify-items:end; gap:4px }

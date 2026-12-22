@@ -9,6 +9,12 @@ internal sealed partial class Shell
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _background = Task.CompletedTask;
 
+    internal void BeginSessionExit()
+    {
+        IsEnabled = false;
+        _closing.Cancel();
+    }
+
     private void Finished()
     {
         if (--_pending == 0 && _closing.IsCancellationRequested) _drained.TrySetResult();

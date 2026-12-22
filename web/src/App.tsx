@@ -4,7 +4,7 @@ import {
   Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
   LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
-import { desktop, receive, request, useActive, useRunningMap, useSnapshot } from './bridge'
+import { desktop, receive, request, syncDialogTheme, useActive, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
@@ -200,6 +200,7 @@ function Shell() {
   })
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    syncDialogTheme()
     rememberAppearance('appearance', dark ? 'dark' : 'light')
   }, [dark])
   function fold() {
@@ -261,6 +262,7 @@ function PaletteChoice() {
       const value = event.currentTarget.value
       setPalette(value)
       applyPalette(value)
+      syncDialogTheme()
       try { localStorage.setItem('apap.palette', value) } catch { /* Session only. */ }
     }}>
     <option value="classic">{t('palette.classic')}</option>

@@ -252,7 +252,8 @@
       "exit_policy": "SegmentEndTeleport",
       "preferred_teleport": "tp-02",
       "solo_segment": true,
-      "before_transit_map_xy": [],
+      "before_transit_map_xy": [[900.0, -999.9]],
+      "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_ruins_wall_front_clear_viewpoint_solo_from_tp02"
     },

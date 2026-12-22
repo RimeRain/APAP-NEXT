@@ -142,6 +142,7 @@ internal sealed partial class Workbench
         switch (command)
         {
             case "confirmUpdate": UpdateInstaller.ConfirmStartup(); return true;
+            case "storageUsage": return StorageUsage(_root, cancel);
             case "setAutoCheck":
                 _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
@@ -393,6 +394,10 @@ internal sealed partial class Workbench
                     string note = ReadString(body, "detail").Trim();
                     return _journal.Mark("discovery.manual", position, markAtlas.Id, "local",
                         note[..Math.Min(note.Length, 512)]);
+                case "previewStorage":
+                case "cleanStorage":
+                    if (_engine.Active) throw new DataError("settings.running");
+                    return await ManageStorage(command, body, cancel).ConfigureAwait(false);
                 case "reviewDiscovery":
                     return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
                         ReadString(body, "state"));

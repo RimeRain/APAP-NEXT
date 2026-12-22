@@ -1,4 +1,20 @@
 .preferences { max-width: 1040px; margin: auto; }
+.storage-usage h2 strong { color: var(--green-text); margin-left: 6px; }
+.storage-usage small { overflow-wrap: anywhere; }
+.storage-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--muted); }
+.storage-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 38px; }
+.storage-items > div { display: flex; gap: 9px; align-items: center; font-size: 13px; }
+.storage-items i { width: 9px; height: 9px; border-radius: 3px; }
+.storage-items strong { margin-left: auto; }
+.storage-usage i.maps { background: #3688d6; }
+.storage-usage i.review { background: #19a472; }
+.storage-usage i.shots { background: #dc8941; }
+.storage-usage i.logs { background: #9b77d2; }
+.storage-usage i.exports { background: #cc6680; }
+.storage-usage i.database { background: #2aa6b4; }
+.storage-usage i.cache { background: #a4ae69; }
+.storage-usage i.other { background: #8893a3; }
+@media (max-width: 860px) { .storage-items { grid-template-columns: 1fr; } }
 .preferences .segments { background: color-mix(in srgb, var(--edge) 50%, var(--base)); }
 .preferences .page-scroll { padding: 1px 3px 2px 1px; }
 .preferences .three, .preferences .two { column-gap: 24px; row-gap: 16px; }

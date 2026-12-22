@@ -9,6 +9,36 @@ namespace Apap.Desktop;
 
 internal sealed class Diagnostics(RecentLog log)
 {
+    internal static (string? Level, string? Hint) Classify(string key) => key switch
+    {
+        "storage.exportConflict" => ("error", "hint.exportConflict"),
+        "storage.settings" => ("warning", "hint.settings"),
+        "device.missing" or "device.minimized" or "device.noFrame" or "device.black" => ("warning", "hint.capture"),
+        "atlas.required" or "atlas.invalid" or "atlas.digest" or "vision.mapImage" => ("error", "hint.map"),
+        "route.version" => ("error", "hint.routeVersion"),
+        "nav.locationFailed" or "nav.ambiguous" or "farmShiny.locationLost" => ("warning", "hint.locate"),
+        "nav.stallDetected" or "nav.stalled" or "nav.flightTimeout" or "patrol.skipped" or "nav.gap" => ("warning", "hint.stall"),
+        "nav.heightUnavailable" => ("warning", "hint.height"),
+        "nav.flightLost" or "nav.launchFailed" or "nav.stillMounted" => ("warning", "hint.flight"),
+        "session.blocked" or "session.needsReview" or "nav.menuBlocked" => ("warning", "hint.page"),
+        "ocr.required" or "ocr.installFailed" or "vision.ocr" or "vision.model" => ("error", "hint.ocr"),
+        "error.network" or "atlas.network" or "session.reconnectFailed" or "ocr.network" => ("warning", "hint.network"),
+        "storage.backlog" => ("error", "hint.backlog"),
+        "storage.locked" or "storage.access" or "storage.writeFailed" or "storage.io" or "diagnostics.exportFailed"
+            or "discovery.archiveFailed" or "discovery.cleanupFailed" => ("error", "hint.storage"),
+        "discovery.disabled" => ("error", "hint.detector"),
+        "app.error" => ("error", "hint.check"),
+        "task.exception" or "task.interrupted" => ("error", "hint.task"),
+        "task.partial" or "task.retry" or "task.exhausted" => ("warning", "hint.task"),
+        "storage.stale" => ("warning", "hint.stale"),
+        "storage.picturesSkipped" => ("warning", "hint.picturesSkipped"),
+        "diagnostics.logOnly" => ("warning", "hint.attachments"),
+        "diagnostics.incomplete" => ("warning", "hint.incomplete"),
+        _ when key.EndsWith("Failed", StringComparison.Ordinal) || key.EndsWith("Timeout", StringComparison.Ordinal)
+            || key.StartsWith("error.", StringComparison.Ordinal) && key != "error.cancelled" => ("warning", "hint.check"),
+        _ => default
+    };
+
     private const int MaxIncidentSnapshots = 15;
     private const int MaxPreviewThumbs = 3;
     private const int HdJpegQuality = 85;
@@ -250,7 +280,7 @@ internal sealed class Diagnostics(RecentLog log)
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
             settings.TurnPixelsPerDegree, settings.PreciseFlight, settings.TakeoffRise, settings.AirTeleportRise,
             settings.SwitchParty, settings.SwitchSeconds, task.Round, task.Rounds, task.Workflow, task.MeasuredCount,
-            task.Measured, markedAt, device, packs, lines
+            task.Measured, markedAt, device, packs, lines, snapshot.Focus, snapshot.Issues, snapshot.Context
         };
         return WritePackage(path, snapshot, zip =>
             {
@@ -265,6 +295,15 @@ internal sealed class Diagnostics(RecentLog log)
                 using (var writer = new StreamWriter(zip.CreateEntry("status.txt").Open(), Encoding.UTF8))
                 {
                     writer.WriteLine($"APAP NEXT {version} · {atlas.Id} {atlas.Version}");
+                    if (snapshot.Focus is { } issue)
+                    {
+                        writer.WriteLine($"{text("diagnostics." + issue.Level)} · {issue.Time:yyyy-MM-dd HH:mm:ss.fff}  {text(issue.Key)}  [{issue.Key}]  {issue.Detail}");
+                        writer.WriteLine(text(issue.Hint ?? "hint.check"));
+                        writer.WriteLine(text("diagnostics.context"));
+                        foreach (var entry in snapshot.Context)
+                            writer.WriteLine($"{entry.Time:HH:mm:ss.fff}  {text(entry.Key)}  {entry.Detail}");
+                        writer.WriteLine(text("diagnostics.atExport"));
+                    }
                     string label = task.RouteId == "" ? text(task.RouteName) : task.RouteName;
                     writer.WriteLine($"{label} {task.Live.GoalIndex}/{task.GoalCount}");
                     writer.WriteLine($"{text(task.Live.Page)} {text(task.Live.Overlay)} {text(task.Live.Status)}");

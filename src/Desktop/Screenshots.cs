@@ -90,7 +90,7 @@ internal sealed partial class Workbench
             }
             catch (Exception ex)
             {
-                _log.Add("diagnostics.exportFailed", ex.GetType().Name);
+                NoteFault(ex, "F11");
                 _feedbackMark = new(item.Index, null, false);
             }
             finally { item.Frame?.Dispose(); }

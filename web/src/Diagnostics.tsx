@@ -1,18 +1,38 @@
 import { useEffect, useState } from 'react'
-import { Archive, Camera, Copy, FileText, FolderOpen, LoaderCircle, RefreshCw } from 'lucide-react'
+import { Archive, Camera, CircleAlert, CircleCheck, Copy, FileText, FolderOpen, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { desktop, receive, request, useActive, useSnapshot } from './bridge'
 import { Frame, Logs, Progress, StateTag } from './Jobs'
-import { elapsed, pointLabel, t } from './text'
+import { elapsed, pointLabel, t, time } from './text'
 import { Caption, Dialog, Fact, Field, IconButton, notify, Switch, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './diagnostics.css'
 
+function IssueSummary() {
+  const data = useSnapshot()
+  const focus = data?.logFocus
+  if (!data) return null
+  const Icon = !focus ? CircleCheck : focus.level === 'error' ? CircleAlert : TriangleAlert
+  return <section className={'panel panel-section issue-summary copy event-' + (focus?.level ?? 'clear')}>
+    <Icon size={23} aria-hidden="true" />
+    <div>
+      <div className="caption">
+        <h2>{focus ? t('diagnostics.' + focus.level) + ' · ' + t(focus.key) : t('diagnostics.clear')}</h2>
+        {focus && <time>{time(focus.time, true)}</time>}
+      </div>
+      <p>{t(focus ? focus.hint ?? 'hint.check' : 'diagnostics.clearHelp')}</p>
+      {focus && <details>
+        <summary>{t('diagnostics.code')}</summary>
+        <small>{focus.key} {focus.detail}</small>
+      </details>}
+    </div>
+  </section>
+}
+
 function Export() {
-  const { home, saveSettings, savingSettings } = useWorkspace()
   const { run, busy } = useAction()
-  const active = useActive()
   const [images, setImages] = useState(15)
-  return <section className="panel stack panel-section">
+  const [saved, setSaved] = useState('')
+  return <section className="panel stack panel-section feedback-panel">
     <Caption>{t('diagnostics.title')}</Caption>
     <p>{t('diagnostics.text')}</p>
     <Field label={t('diagnostics.frames')} help={images > 0 ? t('diagnostics.privacy') : undefined}>
@@ -24,16 +44,16 @@ function Export() {
     </Field>
     <button className="button primary" disabled={!desktop || busy} onClick={() => run(async () => {
       const result = await request('diagnostics', { images })
-      if (result) notify(t(result.complete ? 'common.exported' : 'diagnostics.partial', { path: result.path }))
+      if (result) setSaved(t(result.complete ? 'diagnostics.saved' : 'diagnostics.partial', { path: result.path }))
     })}><Archive size={16} />{t('diagnostics.export')}</button>
-    <button className="button" disabled={!desktop || busy} onClick={() => run(() => request('openExports'))}>
-      <FolderOpen size={16} />{t('diagnostics.openExports')}
-    </button>
-    <small>{t('diagnostics.retention')}</small>
-    <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')} disabled={!home || busy || active || savingSettings}
-      checked={!!home?.settings.developer} onChange={developer => {
-        if (home) void run(() => saveSettings({ ...home.settings, developer }))
-      }} />
+    {saved && <small role="status" className="copy">{saved}</small>}
+    <div className="feedback-stop">
+      <p>{t('diagnostics.shortcut')}</p>
+      <small>{t('diagnostics.retention')}</small>
+      <button className="link" disabled={!desktop || busy} onClick={() => run(() => request('openExports'))}>
+        <FolderOpen size={16} />{t('diagnostics.openExports')}
+      </button>
+    </div>
   </section>
 }
 
@@ -60,7 +80,8 @@ export function ThirdParty() {
 }
 
 function Versions() {
-  const { home } = useWorkspace()
+  const { home, saveSettings, savingSettings } = useWorkspace()
+  const active = useActive()
   const { run, busy } = useAction()
   return <section className="panel panel-section stack">
     <Caption>{t('diagnostics.version')}</Caption>
@@ -73,6 +94,10 @@ function Versions() {
     <button className="button" disabled={busy || !desktop} onClick={() => run(() => request('openData'))}>
       <FolderOpen size={16} />{t('diagnostics.openData')}
     </button>
+    <Switch label={t('diagnostics.dev')} help={t(active ? 'settings.running' : 'diagnostics.devNote')}
+      disabled={!home || busy || active || savingSettings} checked={!!home?.settings.developer} onChange={developer => {
+        if (home) void run(() => saveSettings({ ...home.settings, developer }))
+      }} />
     <ThirdParty />
   </section>
 }
@@ -122,9 +147,9 @@ function Overview() {
       <div className="stat-grid">
         <Fact label={t('diagnostics.run')}>{data?.runId || null}</Fact>
         <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>
-        <Fact label={t('task.overlay')}>{data && (data.overlay ? t(data.overlay) : t('task.noObstacle'))}</Fact>
+        <Fact label={t('diagnostics.overlay')}>{data && (data.overlay ? t(data.overlay) : t('task.noObstacle'))}</Fact>
         <Fact label={t('task.status')}>{data && t(data.status)}</Fact>
-        <Fact label={t('diagnostics.time')}>{data && elapsed(data.frameAgeMs)}</Fact>
+        <Fact label={t('diagnostics.time')}>{data && data.frameAgeMs >= 0 ? elapsed(data.frameAgeMs) : null}</Fact>
       </div>
     </div>
     <div className="diag-overview stats">
@@ -143,7 +168,7 @@ function Overview() {
         <Fact label={t('task.direction')}>{angle(data?.headingDeg)}</Fact>
         <Fact label={t('task.camera')}>{angle(data?.cameraDeg)}</Fact>
         <Fact label={t('diagnostics.cameraSource')}>{data?.cameraSource && t('diagnostics.camera.' + data.cameraSource)}</Fact>
-        <Fact label={t('task.confidence')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
+        <Fact label={t('diagnostics.accuracy')}>{data?.pose && t('unit.pct', { n: Math.round(data.confidence * 100) })}</Fact>
         <Fact label={t('diagnostics.hotkey')}>{device && (device.hotkeyReady ? home?.settings.device.stopKey : t('diagnostics.noKey'))}</Fact>
       </div>
     </div>
@@ -152,9 +177,15 @@ function Overview() {
 
 export default function Diagnostics() {
   return <div className="page">
-    <div className="split fill">
-      <div className="stack page-scroll"><Overview /><Logs /></div>
-      <div className="stack page-scroll"><Export /><Versions /></div>
+    <div className="page-scroll fill stack diagnostic-page">
+      <div className="diagnostic-grid">
+        <div className="stack"><IssueSummary /><Logs /></div>
+        <Export />
+      </div>
+      <div className="diagnostic-grid">
+        <Overview />
+        <Versions />
+      </div>
     </div>
   </div>
 }

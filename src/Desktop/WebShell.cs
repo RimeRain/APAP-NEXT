@@ -288,6 +288,7 @@ internal sealed partial class Shell
     {
         if (!Trusted(args.Source) || sender != _web?.CoreWebView2) return;
         string? id = null;
+        string command = "";
         string json = args.WebMessageAsJson;
         string reply;
         try
@@ -296,7 +297,7 @@ internal sealed partial class Shell
             var message = doc.RootElement;
             id = message.GetProperty("id").GetString();
             if (!Guid.TryParse(id, out _)) return;
-            var command = message.GetProperty("command").GetString() ?? "";
+            command = message.GetProperty("command").GetString() ?? "";
             var body = message.GetProperty("body");
             if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
             int intent = _workspace.ReceiveControl(command);
@@ -312,7 +313,7 @@ internal sealed partial class Shell
         }
         catch (Exception error)
         {
-            string key = _workspace.NoteFault(error);
+            string key = _workspace.NoteFault(error, command);
             reply = JsonSerializer.Serialize(new { id, ok = false, error = key });
         }
         if (_closing.IsCancellationRequested || !ReferenceEquals(sender, _web?.CoreWebView2)) return;

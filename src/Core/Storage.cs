@@ -52,7 +52,7 @@ public static class JsonFile
     }
 }
 
-public sealed record LogLine(DateTimeOffset Time, string Key, string Detail);
+public sealed record LogLine(DateTimeOffset Time, string Key, string Detail, string? Level = null, string? Hint = null);
 
 public sealed class RecentLog : IDisposable
 {
@@ -61,10 +61,17 @@ public sealed class RecentLog : IDisposable
     private const int QueueLimit = 8192;
     private const int LiveCapacity = 80;
     private const int ExportCapacity = 400;
+    private const int IssueCapacity = 40;
+    private readonly Queue<LogLine> _issues = new(IssueCapacity);
+    private readonly List<LogLine> _context = new(17);
+    private int _following;
+    private LogLine? _focus;
     private readonly Queue<LogLine> _lines = new(ExportCapacity);
     private readonly Lock _gate = new();
     private readonly string? _path;
-    public sealed record Snapshot(LogLine[] Recent, Task<Boundary> End);
+    public sealed record Snapshot(LogLine[] Recent, Task<Boundary> End, LogLine[] Issues, LogLine? Focus, LogLine[] Context);
+    public Func<string, (string? Level, string? Hint)>? Classify { get; init; }
+    public LogLine? Focus { get { lock (_gate) return _focus; } }
     public sealed record Boundary(int Part, long Length, int Missing, byte[][] Tail);
     private volatile Boundary _written = new(0, 0, 0, []);
     private readonly Channel<(LogLine? Line, TaskCompletionSource<Boundary>? Marker, int Dropped)>? _sink;
@@ -86,11 +93,39 @@ public sealed class RecentLog : IDisposable
         }
     }
 
-    public void Add(string key, string detail = "")
+    public static string ExceptionDetail(Exception error)
     {
-        var entry = new LogLine(DateTimeOffset.Now, key, detail);
+        var cause = error.GetBaseException();
+        var method = cause.TargetSite;
+        string code = $"{cause.GetType().Name} 0x{cause.HResult:X8}";
+        return method == null ? code : $"{code} {method.DeclaringType?.FullName}.{method.Name}";
+    }
+
+    public void Add(string key, string detail = "", bool failure = false)
+    {
+        var (level, hint) = Classify?.Invoke(key) ?? default;
+        var entry = new LogLine(DateTimeOffset.Now, key, detail, failure ? "error" : level, hint);
         lock (_gate)
         {
+            if (entry.Level != null)
+            {
+                if (_issues.Count == IssueCapacity) _issues.Dequeue();
+                _issues.Enqueue(entry);
+            }
+            // Keep a specific error visible after the live tail rolls over. Generic task
+            // results and later recovery messages belong to its context.
+            if (entry.Level == "error" || (entry.Level == "warning" && _focus?.Level != "error"))
+            {
+                _focus = entry;
+                _context.Clear();
+                _context.AddRange(_lines.TakeLast(10));
+                _following = 7;
+            }
+            if (_following > 0)
+            {
+                _context.Add(entry);
+                _following--;
+            }
             if (_lines.Count == ExportCapacity) _lines.Dequeue();
             _lines.Enqueue(entry);
             // Reserve room for export boundaries even when the disk is stalled.
@@ -111,7 +146,7 @@ public sealed class RecentLog : IDisposable
         lock (_gate)
         {
             if (_sink?.Writer.TryWrite((null, marker, _dropped)) != true) marker.SetResult(_written with { Missing = -1 });
-            return new(_lines.ToArray(), marker.Task);
+            return new(_lines.ToArray(), marker.Task, _issues.ToArray(), _focus, _context.ToArray());
         }
     }
 

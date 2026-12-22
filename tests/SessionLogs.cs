@@ -6,6 +6,28 @@ internal static partial class Program
 {
     private static void SessionLogs()
     {
+        using var log = new RecentLog
+        {
+            Classify = key => key == "task.retry" ? ("warning", "hint.task") : default
+        };
+        for (int i = 0; i < 12; i++) log.Add("task.progress", i.ToString());
+        log.Add("task.retry");
+        Check(log.Focus is { Level: "warning", Hint: "hint.task" }, "show a warning when no error has occurred");
+        log.Add("route.version", failure: true);
+        log.Add("task.failed");
+        for (int i = 0; i < 41; i++) log.Add("task.retry", i.ToString());
+        for (int i = 0; i < 401; i++) log.Add("task.progress");
+        var snapshot = log.MarkSession();
+        Check(snapshot.Focus is { Key: "route.version", Level: "error" } && snapshot.Recent.All(line => line.Level == null),
+            "an error survives retries and log rotation");
+        Check(snapshot.Context.Length == 17 && snapshot.Context[0].Detail == "3" && snapshot.Context[10] == snapshot.Focus &&
+            snapshot.Context[^1].Detail == "4", "capture ten events before and six after the issue");
+        Check(snapshot.Issues.Length == 40 && snapshot.Issues[0].Detail == "1" && snapshot.Issues[^1].Detail == "40",
+            "bound the separate issue history");
+        log.Add("task.exception", failure: true);
+        Check(log.Focus?.Key == "task.exception" && snapshot.Focus?.Key == "route.version",
+            "an export keeps the issue at the time it was requested");
+
         var start = new DateTimeOffset(2026, 12, 19, 22, 0, 0, TimeSpan.FromHours(8));
         var boundary = new DateTimeOffset(2026, 12, 21, 20, 0, 0, TimeSpan.Zero);
         var current = LogRetention.NewSession(boundary);

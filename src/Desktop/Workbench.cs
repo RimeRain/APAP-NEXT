@@ -94,7 +94,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _root = Directory.CreateDirectory(root).FullName;
         _update = new AppUpdate(_root);
         _shots = new(root);
-        _log = new RecentLog(Path.Combine(_root, "records", "logs"));
+        _log = new RecentLog(Path.Combine(_root, "records", "logs")) { Classify = Diagnostics.Classify };
         _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
         if (!UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
@@ -135,7 +135,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
             {
-                _log.Add("storage.settings");
+                _log.Add("storage.settings", $"settings.json {RecentLog.ExceptionDetail(ex)}");
                 _settings = _settings with { PatrolRetentionDays = 0 };
                 _log.Add("storage.retentionPaused");
             }
@@ -331,14 +331,16 @@ internal sealed partial class Workbench : IAsyncDisposable
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
-            Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
+            Logs = _log.Lines(), LogFocus = _log.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
 
-    public string NoteFault(Exception error)
+    public string NoteFault(Exception error, string command = "")
     {
         string key = error switch
         {
+            IOException when command is "openExports" or "F11" && File.Exists(ExportFolder) => "storage.exportConflict",
+            _ when command == "F11" => "diagnostics.exportFailed",
             DataError issue => issue.Key,
             InvalidDataException when error.Message.StartsWith("vision.", StringComparison.Ordinal) => error.Message,
             InvalidDataException => "pack.manifest",
@@ -350,7 +352,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             ArgumentException when error.Message.StartsWith("device.", StringComparison.Ordinal) => error.Message,
             _ => "app.error"
         };
-        if (error is not OperationCanceledException) _log.Add(key, error.GetType().Name);
+        if (error is not OperationCanceledException && key is not ("error.cancelled" or "ocr.cancelled"))
+            _log.Add(key, $"{command} {RecentLog.ExceptionDetail(error)}".TrimStart(), failure: error is not DataError);
         return key;
     }
 

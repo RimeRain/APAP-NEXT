@@ -227,7 +227,45 @@ public sealed partial class KiboResources
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    internal bool ExpireReviews(string root, DateTime today, CancellationToken token)
+    public sealed record ReviewFile(string Path, string Hash, long Bytes, DateTimeOffset Time);
+
+    public static HashSet<ReviewFile> ReviewFiles(string root, DateTimeOffset cutoff, CancellationToken token)
+    {
+        var files = new HashSet<ReviewFile>();
+        VisitReviews(root, cutoff.Date, token, file =>
+        {
+            if (file.Time < cutoff) files.Add(file);
+        });
+        return files;
+    }
+
+    // Re-read the manifest and verify the image again. Only delete exact preview matches.
+    public (int Count, long Bytes) RemoveReviews(string root, DateTimeOffset cutoff, HashSet<ReviewFile> expected,
+        CancellationToken token)
+    {
+        int count = 0;
+        long bytes = 0;
+        VisitReviews(root, cutoff.Date, token, file =>
+        {
+            if (file.Time >= cutoff || !expected.Contains(file)) return;
+            DeleteReview(file);
+            count++;
+            bytes += file.Bytes;
+        });
+        return (count, bytes);
+    }
+
+    private void DeleteReview(ReviewFile file)
+    {
+        File.Delete(file.Path);
+        lock (_gate)
+            if (_evidence.Remove(file.Hash + ".jpg", out var old)) _retainedBytes -= old.Length;
+    }
+
+    internal bool ExpireReviews(string root, DateTime today, CancellationToken token) =>
+        VisitReviews(root, today.AddDays(-1), token, DeleteReview);
+
+    private static bool VisitReviews(string root, DateTime lastDay, CancellationToken token, Action<ReviewFile> visit)
     {
         string parent = Path.Combine(root, "minimap-review");
         if (!Directory.Exists(parent) || !Regular(root) || !Regular(parent)) return true;
@@ -236,7 +274,7 @@ public sealed partial class KiboResources
         foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
         {
             if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date) || date >= today) continue;
+                DateTimeStyles.None, out var date) || date > lastDay) continue;
             foreach (string session in Directory.EnumerateDirectories(day, "*", options))
             {
                 token.ThrowIfCancellationRequested();
@@ -260,9 +298,7 @@ public sealed partial class KiboResources
                         string file = Path.Combine(session, shot.File);
                         if (!Allowed(root, file) || ReadPicture(file) is not { } data ||
                             Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
-                        File.Delete(file);
-                        lock (_gate)
-                            if (_evidence.Remove(shot.Sha256 + ".jpg", out var old)) _retainedBytes -= old.Length;
+                        visit(new(file, shot.Sha256, data.LongLength, shot.Time));
                     }
                     catch (JsonException) { /* Leave unverified entries untouched. */ }
                     catch (IOException) { complete = false; }

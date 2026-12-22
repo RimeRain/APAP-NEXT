@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useRelief } from './map/TerrainMap'
 import { Activity, ChevronRight, FileInput, Scan } from 'lucide-react'
 import { desktop, request, useSnapshot } from './bridge'
@@ -103,18 +104,29 @@ export function RuntimePanel() {
 }
 export function Logs() {
   const data = useSnapshot()
+  const [issuesOnly, setIssuesOnly] = useState(false)
   const logs = data?.logs ?? []
+  const issues = logs.filter(line => line.level)
+  const visible = issuesOnly ? issues : logs
   if (desktop && !data) return <Loading />
   return <div className="panel log-panel stack">
-    <div className="panel-header"><Caption side={<small>{t('unit.count', { n: logs.length })}</small>}>
-      {t('task.events')}</Caption></div>
+    <div className="panel-header"><Caption side={<button type="button" className="link" aria-pressed={issuesOnly}
+      onClick={() => setIssuesOnly(!issuesOnly)}>{issuesOnly ? t('diagnostics.all') : t('diagnostics.filter', { n: issues.length })}</button>}>
+      {t('task.events')} · {visible.length}</Caption></div>
     <div className="panel-scroll">
-      {logs.length ? <ol className="log-list copy">
-        {logs.slice().reverse().map((line, index) =>
-          <li key={line.time + (logs.length - index)}><time>{time(line.time)}</time>
-            <div>{t(line.key)}{line.detail && <small>{line.detail}</small>}</div>
+      {visible.length ? <ol className="log-list copy">
+        {visible.slice().reverse().map((line, index) =>
+          <li className={line.level && 'event-' + line.level} key={line.time + (visible.length - index)}>
+            <time>{time(line.time)}</time>
+            <div>{line.level && <b>{t('diagnostics.' + line.level)} · </b>}{t(line.key)}
+              {issuesOnly && <small>{t(line.hint ?? 'hint.check')}</small>}
+              {(line.level || line.detail) && <details>
+                <summary>{t('diagnostics.details')}</summary>
+                <small>{line.key} {line.detail}</small>
+              </details>}
+            </div>
           </li>)}
-      </ol> : <div className="muted-row">{t('task.noEvents')}</div>}
+      </ol> : <div className="muted-row">{t(issuesOnly ? 'diagnostics.noRecent' : 'task.noEvents')}</div>}
     </div>
   </div>
 }

@@ -80,6 +80,9 @@ public sealed class RunContext
     public long NowMs => Environment.TickCount64;
 
     internal string Plugin { get; init; } = "";
+    internal string AttemptDetail { get; init; } = "";
+    internal string MapId { get; set; } = "";
+    internal string LogContext => $"run={Id} plugin={Plugin} map={MapId} {AttemptDetail}";
     internal string Summary { get; private set; } = "";
     internal readonly HashSet<string> Warnings = [];
     public void Describe(string key) => Summary = key;
@@ -104,7 +107,9 @@ public sealed class RunContext
     public void Fail(string key, string detail = "")
     {
         FailureReason = key;
-        Log.Add(key, detail);
+        var live = Live;
+        string context = $"{LogContext} goal={live.GoalIndex} page={live.Page} status={live.Status}";
+        Log.Add(key, detail.Length == 0 ? context : $"{detail} {context}", failure: true);
     }
 
     public StepResult Unavailable(string key, string detail = "")
@@ -394,7 +399,9 @@ public sealed partial class Engine : IAsyncDisposable
 
     private void ReportError(Exception error)
     {
-        _log.Add(error is DataError e ? e.Key : "task.exception", error.GetType().Name);
+        // The workflow reports task.failed after the attempt has already logged its cause.
+        string key = error is DataError e ? e.Key : "task.exception";
+        _log.Add(key, RecentLog.ExceptionDetail(error), failure: key != "task.failed");
     }
 
     private async Task<bool> ExecuteQueue(Job[] jobs, CancellationToken lifetime, Func<Job, IActivity> create,
@@ -438,7 +445,11 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-                        var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send) { Plugin = job.Plugin };
+                        var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send)
+                        {
+                            Plugin = job.Plugin,
+                            AttemptDetail = $"route={job.RouteId} round={round} retry={retry}"
+                        };
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
                         {
@@ -467,6 +478,7 @@ public sealed partial class Engine : IAsyncDisposable
                                 _count = goalCount = activity.Count;
                             }
                             _journal.Begin(run.Id, job.Plugin, activity.Label, activity.Count, job.RouteId, activity.MapId, slot);
+                            run.MapId = activity.MapId;
                             began = true;
                             StepResult outcome;
                             try { outcome = await ExecuteRound(activity, run, lifetime).ConfigureAwait(false); }
@@ -493,7 +505,7 @@ public sealed partial class Engine : IAsyncDisposable
                         catch (Exception ex)
                         {
                             if (!began) _journal.Begin(run.Id, job.Plugin, job.RouteId, 0, job.RouteId, job.Plan?.MapId ?? "", slot);
-                            run.Fail(ex is DataError problem ? problem.Key : "task.exception");
+                            run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
                             result = "task.failed";
                         }
                         finally
@@ -517,7 +529,9 @@ public sealed partial class Engine : IAsyncDisposable
                             _journal.Finish(run.Id, result, run.Live.GoalIndex, elapsed,
                                 result is "task.unavailable" or "task.failed" or "task.partial" ? run.FailureReason : "",
                                 slot.SampleKey(job, ok, run.WasPaused, run.Live.GoalIndex, goalCount));
-                            _log.Add(result);
+                            string context = $"{run.LogContext} goal={run.Live.GoalIndex}/{goalCount}";
+                            _log.Add(result, ok ? context : $"{context} reason={run.FailureReason}",
+                                failure: (result is "task.unavailable" or "task.failed") && run.FailureReason.Length == 0);
                         }
                         if (result is "task.failed" or "task.unavailable")
                         {
@@ -647,7 +661,7 @@ public sealed partial class Engine : IAsyncDisposable
                 run.Release();
                 if (++consecutiveErrors >= 3)
                 {
-                    run.Fail(ex is DataError problem ? problem.Key : "task.exception");
+                    run.Fail(ex is DataError problem ? problem.Key : "task.exception", RecentLog.ExceptionDetail(ex));
                     return StepResult.Unavailable;
                 }
                 ReportError(ex);

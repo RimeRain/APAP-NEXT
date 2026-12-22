@@ -171,6 +171,7 @@ export type OverlayOptions = {
   enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean
   size: number; range: number; opacity: number; icon: number
 }
+export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
   activeLine?: string
   discoveryRevision?: number
@@ -234,7 +235,8 @@ export type Snapshot = {
   prediction: Point[]
   rejoin: Point[]
   target?: Point | null
-  logs: { time: string; key: string; detail: string }[]
+  logs: LogLine[]
+  logFocus?: LogLine
   preview?: string | null
 }
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
@@ -396,6 +398,12 @@ export interface Commands {
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
+  storageUsage: [void, { partial: boolean; groups: Record<string, { count: number; bytes: number }> }]
+  previewStorage: [{ scope: string; days: number }, {
+    id: string; cutoff: string; count: number; bytes: number
+    history?: { batches: number; runs: number; samples: number; discoveries: number; reviewed: number }
+  }]
+  cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]
   patrolEstimates: [{ ids: string[] }, Record<string, PatrolDuration>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]

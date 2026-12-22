@@ -122,6 +122,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         run.Update(run.Live with { Rejoin = line, Prediction = null });
     }
 
+    internal void SeedHeading(double degrees, long capturedMs) => _course.Seed(degrees, capturedMs);
+
     private CameraBearing? ReadCamera(Frame frame, Scene scene, WorldPoint p, RunContext run, out int? score)
     {
         score = Locator?.CameraScore(p);

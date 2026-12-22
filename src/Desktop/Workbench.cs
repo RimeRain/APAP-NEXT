@@ -37,6 +37,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Diagnostics _diagnostics;
     private readonly AtlasTiles _tiles = new();
     private readonly RunJournal _journal;
+    private readonly Task _reviewCleanup;
     private readonly FarmShots _shots;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
     private readonly GameDevice _device;
@@ -161,6 +162,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         _log.OnAdded = OnLogAdded;
         StartQuickCaptureWriter();
         LoadOverlay();
+        _reviewCleanup = Task.Run(() => _kiboResources.ExpireReviewsAsync(_root, _log, _shotStop.Token));
     }
 
     private void Emergency() => Emergency(false);
@@ -676,6 +678,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Stop();
         }
         _overlayStop.Cancel();
+        await _reviewCleanup.ConfigureAwait(false);
         await _overlayTask.ConfigureAwait(false);
         _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }

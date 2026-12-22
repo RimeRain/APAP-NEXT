@@ -112,10 +112,12 @@ internal sealed partial class Shell
         if (kibo)
         {
             var bytes = _workspace.KiboImage(uri.AbsolutePath);
+            bool jpeg = uri.AbsolutePath.EndsWith(".jpg", StringComparison.Ordinal);
             args.Response = bytes == null
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
-                    "Content-Type: image/png\r\nCache-Control: private, max-age=300\r\nX-Content-Type-Options: nosniff");
+                    (jpeg ? "Content-Type: image/jpeg\r\nCache-Control: no-store" : "Content-Type: image/png\r\nCache-Control: private, max-age=300") +
+                    "\r\nX-Content-Type-Options: nosniff");
             return;
         }
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);

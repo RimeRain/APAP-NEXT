@@ -8,7 +8,7 @@ public sealed record Settings(
     string CatalogUrl = "", double TurnPixelsPerDegree = 3.2, double MiniPixelsPerMeter = 1 / Vision.MiniSearch.DefaultScale,
     double MoveMetersPerSecond = 6.5, bool ShowPreview = true,
     bool SwitchParty = true, double SwitchSeconds = 3, string PartyKeys = "1,2,3",
-    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 50,
+    bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
     double? TakeoffRise = FlightHeight.GroundRise,
     double? AirTeleportRise = FlightHeight.AirArrival,

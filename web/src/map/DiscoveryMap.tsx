@@ -25,14 +25,14 @@ import './discovery.css'
 
 const sources = [{ key: 'patrol', title: t('find.patrol') }, { key: 'farm', title: t('find.farm') }] as const
 const scopes = [{ key: 'today', title: t('map.today') }, { key: 'all', title: t('history.all') }] as const
-const options = { special: true, egg: true, farmShiny: true, manual: true, image: true, player: true }
+const options = { special: true, egg: true, suspect: true, farmShiny: true, manual: true, image: true, player: true }
 const locatorLayers = { ...defaults, coverage: false, prediction: false, measured: false, rejoin: false, target: false }
 type CategoryFilter = 'all' | Category
-const filterTabs: readonly CategoryFilter[] = ['all', 'special', 'egg', 'manual']
+const filterTabs: readonly CategoryFilter[] = ['all', ...categories]
 
 function itemSubtitle(item: Discovery, kind: Category, relief: Relief, allDates: boolean) {
   const parts = [time(item.time, allDates), item.unlocated ? t('find.noFix') : pointLabel(displayPoint(item), relief)]
-  if (!item.unlocated && item.counts?.key === 'discovery.estimate') parts.splice(1, 0, t('find.estimate'))
+  if (!item.unlocated && (kind === 'suspect' || item.counts?.key === 'discovery.estimate')) parts.splice(1, 0, t('find.estimate'))
   if (kind === 'manual') {
     const note = item.detail.trim()
     if (note) parts.push(note.slice(0, 55))

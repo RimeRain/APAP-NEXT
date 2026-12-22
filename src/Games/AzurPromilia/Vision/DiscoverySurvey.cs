@@ -72,6 +72,14 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         Review = ReviewEvent.None;
     }
 
+    private Sample? ReadSample(long at, WorldPoint origin, IconHit hit, string? image)
+    {
+        double radius = double.Hypot(hit.Dx, hit.Dy);
+        if (!double.IsFinite(radius) || radius < 1 || radius > 74 || !double.IsFinite(hit.Score)) return null;
+        return new(at, origin, new(origin.X + hit.Dx * miniMetersPerPixel, origin.Y + hit.Dy * miniMetersPerPixel),
+            radius >= 64, hit.Dx / radius, hit.Dy / radius, hit.InWorld, image);
+    }
+
     public IReadOnlyList<IconLocation> Add(long capturedMs, WorldPoint origin, IReadOnlyList<IconHit> hits,
         string? image = null)
     {
@@ -99,12 +107,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
             capturedMs - t.Samples[^1].At > (t.Verified ? 8000 : t.RetryAt > capturedMs ? 12000 : 2500));
         var samples = new List<(IconHit Hit, Sample Sample)>();
         foreach (var hit in hits)
-        {
-            double radius = double.Hypot(hit.Dx, hit.Dy);
-            if (!double.IsFinite(radius) || radius < 1 || radius > 74 || !double.IsFinite(hit.Score)) continue;
-            samples.Add((hit, new(capturedMs, origin, new(origin.X + hit.Dx * miniMetersPerPixel,
-                origin.Y + hit.Dy * miniMetersPerPixel), radius >= 64, hit.Dx / radius, hit.Dy / radius, hit.InWorld, image)));
-        }
+            if (ReadSample(capturedMs, origin, hit, image) is { } sample) samples.Add((hit, sample));
         // Resolve the closest pairs first, independent of score order. A peer that was visible
         // at the same time remains distinct even if later position estimates converge.
         bool singleSpecial = samples.Count(s => s.Hit.Kind == DiscoveryVision.Special) == 1;
@@ -288,13 +291,30 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
         // Use the bearing and origin from the same frame as the median range.
         var preferred = direct.Length > 0 ? direct : ranged.Length > 0 ? ranged : votes;
         var sample = preferred[preferred.Length / 2];
+        return Preview(sample, track.Proof(), track.Kind, 1, $"discovery.estimate|{track.Samples.Count}|{votes.Length}");
+    }
+
+    // A replay-only hit shares the same projection as a live preview, but cannot vote or seed a live track.
+    internal IconLocation? Suspect(long at, WorldPoint origin, IconHit hit, string image, string track, string[] peers)
+    {
+        if (hit.InWorld || hit.Kind is not (DiscoveryVision.Special or DiscoveryVision.Egg) || !atlas.Contains(origin)) return null;
+        var kind = hit.Kind == DiscoveryVision.Special ? KiboResources.SuspectSpecial : KiboResources.SuspectEgg;
+        const string detail = "discovery.reviewCandidate|1|0";
+        var proof = new DiscoveryProof(track, peers, at, at, null, null, image, origin);
+        return ReadSample(at, origin, hit, image) is { } sample
+            ? Preview(sample, proof, kind, 0, detail)
+            : new(kind, origin, 0, detail, proof with { Unlocated = true });
+    }
+
+    private IconLocation Preview(Sample sample, DiscoveryProof evidence, string kind, int quality, string detail)
+    {
         var span = sample.Pinned
             ? PatrolEstimate.Bearing(atlas, sample.Origin, sample.X, sample.Y, miniMetersPerPixel, sample.Range)
             : new DiscoverySpan(sample.Apparent, sample.Apparent);
         bool outside = !atlas.Contains(span.Start);
         var point = outside ? sample.Origin : Geometry.Lerp(span.Start, span.End, .5);
-        var proof = track.Proof() with { Estimate = span, Unlocated = outside, Origin = sample.Origin, Image = sample.Image };
-        return new(track.Kind, point, 1, $"discovery.estimate|{track.Samples.Count}|{votes.Length}", proof);
+        var proof = evidence with { Estimate = span, Unlocated = outside, Origin = sample.Origin, Image = sample.Image };
+        return new(kind, point, quality, detail, proof);
     }
 
     private IconLocation? Locate(Track track)
@@ -390,7 +410,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
 }
 
 public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, string? modelRoot,
-    double sampleMeters = 50, bool exploring = false, ReadText? read = null, string? locale = null) : IDisposable
+    double sampleMeters = 40, bool exploring = false, ReadText? read = null, string? locale = null) : IDisposable
 {
     private readonly WorldRange? _range = read != null && locale != null ? new(read, locale) : null;
     private readonly DiscoverySurvey _survey = new(atlas, miniMetersPerPixel, reviewSpecial: !exploring);
@@ -474,7 +494,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
             {
                 _day = now.Date;
                 _survey.Reset();
-                FinishDay();
+                QueueArchiveReview();
             }
             if (OpenVision(run) is not { } vision) return false;
             LastHits = vision.Observe(frame, region);
@@ -507,7 +527,7 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
         _review = Task.WhenAll(_review, archive.EncounterAsync(frame, mini, hit, position, run.Live.GoalIndex));
     }
 
-    private void FinishDay()
+    private void QueueArchiveReview()
     {
         if (_vision is not { } model) return;
         var archive = _archive;
@@ -525,7 +545,9 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 
     public void Dispose()
     {
-        FinishDay();
+        // The engine revokes input before disposing each route attempt, including every
+        // repeated round. Drain this round's JPG review before the next scanner starts.
+        QueueArchiveReview();
         _review.GetAwaiter().GetResult();
     }
 }

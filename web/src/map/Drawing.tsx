@@ -16,7 +16,7 @@ import { validWaypoint, type Editor } from './useEditor'
 
 export const defaults = {
   image: true, path: true, features: true, points: true,
-  egg: true, special: true, farmShiny: true, manual: true, otherRoutes: true,
+  egg: true, special: true, suspect: true, farmShiny: true, manual: true, otherRoutes: true,
   measured: true, coverage: true, prediction: true, rejoin: true, target: true, history: true, cooldown: true,
 }
 export type Layers = typeof defaults

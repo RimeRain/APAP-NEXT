@@ -44,7 +44,8 @@ public sealed record ChestWaypointOverride(
     string? AfterChestId = null,
     string? PreferredTeleport = null,
     bool SoloSegment = false,
-    double[][]? LevelDepartureMapXY = null);
+    double[][]? LevelDepartureMapXY = null,
+    bool DescendAtLastTransit = false);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -453,8 +454,11 @@ public static class ChestCoordinateTransform
                         levelDeparture.Any(p => p is not { Length: 2 } || !p.All(double.IsFinite)))
                         throw new DataError("dailyChests.invalidCatalog");
                 }
+                bool lateDrop = ov.TryGetProperty("descend_at_last_transit", out var drop) && drop.GetBoolean();
+                if (lateDrop && (!underCanopy || transits.Count < 2 || vp == null))
+                    throw new DataError("dailyChests.invalidCatalog");
                 overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
-                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture));
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop));
             }
         }
 

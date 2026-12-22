@@ -251,27 +251,29 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }).ToArray();
     }
 
+    private async ValueTask<IReadOnlyList<TextHit>> ReadArea(Frame source, Mat image, PixelRect area,
+        bool allowFallback, CancellationToken token)
+    {
+        if (ocrEngine == "onnx")
+        {
+            var result = model?.Invoke()?.Read(image, area, token);
+            if (result is { Count: > 0 }) return result;
+        }
+        var words = await readText(source, area, rules.Locale, token).ConfigureAwait(false);
+        if (ocrEngine == "hybrid" && allowFallback && words.Count == 0)
+            return model?.Invoke()?.Read(image, area, token) ?? words;
+        return words;
+    }
+
     private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
-        IReadOnlyList<TextHit>? words;
-        if (ocrEngine == "onnx")
-        {
-            words = model?.Invoke()?.Read(pixels, area, token);
-            if (words is null || words.Count == 0)
-                words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
-        }
-        else
-        {
-            words = await readText(frame, area, rules.Locale, token).ConfigureAwait(false);
-            // Blank optional controls are common in home views; only fall back to the model on page/menu entries.
-            bool allowFallback = isHomeTarget
-                ? scope is "all" or "homeEntry"
-                : scope is not ("rideArea" or "interactArea");
-            if (ocrEngine == "hybrid" && words.Count == 0 && allowFallback)
-                words = model?.Invoke()?.Read(pixels, area, token) ?? words;
-        }
+        // Avoid model retries on blank optional controls; missing recipe cards are retried individually.
+        bool allowFallback = isHomeTarget
+            ? scope is "all" or "homeEntry"
+            : scope is not ("rideArea" or "interactArea");
+        var words = await ReadArea(frame, pixels, area, allowFallback, token).ConfigureAwait(false);
 
         if (scope is "interactArea" or "mapOptions")
         {

@@ -341,6 +341,10 @@ public sealed class DailyChestsActivity : IActivity
                 Status = "dailyChests.transit"
             });
             _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length, keepMotion: !_freshResume);
+            if (point.Teleport == null && frame != null &&
+                run.Live.Steering is { Degrees: { } deg, Source: not "lost", CaptureId: var cid, CapturedMs: var ms } &&
+                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
+                _travel.SeedHeading(deg, ms);
             _freshResume = false;
             _targetSet = true;
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)

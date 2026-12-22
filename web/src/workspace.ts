@@ -5,7 +5,7 @@ import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
 import { initialPlans, savePlans } from './workflowMemory'
-import { appendJobs, utilityKinds, type Library } from './workflowPlan'
+import { appendJobs, type Library } from './workflowPlan'
 import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
@@ -80,7 +80,7 @@ export function useWorkspaceState() {
   const patrol = usePatrol(home)
   const farmShiny = useFarmShiny(home)
   const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
-    page === 'history' && historyTab === 'discoveries' && allDates)
+    page === 'history' && historyTab === 'discoveries' && allDates, home?.settings.gameLocale === 'ja-JP')
 
   useEffect(() => {
     if (!desktop) return
@@ -181,8 +181,7 @@ export function useWorkspaceState() {
     catch { return [] }
   })
   const japanese = home?.settings.gameLocale === 'ja-JP'
-  const unavailable = japanese ? ['farm', 'farm_shiny', ...utilityKinds, 'shutdown'] : []
-  const disabledPlugins = [...userDisabled, ...unavailable]
+  const disabledPlugins = userDisabled
   async function switchJapanese(enabled: boolean) {
     if (settingsEdits || savingSettings || starting) throw new Error('jp.saveFirst')
     setSavingSettings(true)
@@ -199,7 +198,6 @@ export function useWorkspaceState() {
     setPage(disabledPlugins.includes(next === 'map' ? 'patrol' : next) ? 'plugins' : next)
   }
   function togglePlugin(kind: string) {
-    if (unavailable.includes(kind)) return
     const next = userDisabled.includes(kind) ? userDisabled.filter(k => k !== kind) : [...userDisabled, kind]
     setDisabled(next)
     try { localStorage.setItem('apap.disabledPlugins', next.join(',')) } catch { /* Session only */ }
@@ -225,7 +223,6 @@ export function useWorkspaceState() {
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {
-    if (japanese && (workflow?.shutdown || jobs.some(job => job.plugin !== 'patrol'))) return report(new Error('jp.unsupported'))
     if (savingSettings) return
     if (jobs.some(job => disabledPlugins.includes(job.plugin === 'rewards' ? job.category : job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin))) {
       go('plugins')
@@ -262,7 +259,7 @@ export function useWorkspaceState() {
     return removed
   }
   return {
-    updateStatus, setUpdateStatus, resources, japanese, switchJapanese, unavailable,
+    updateStatus, setUpdateStatus, resources, japanese, switchJapanese,
     page, go, tab, setTab, configure, scrollToAtlas, historyTab, setHistory, home, patrol, farmShiny, today, failure, retry: () => retry(n => n + 1),
     settingsEdits, setSettingsEdits, savingSettings, saveSettings,
     discoveryTarget, showDiscoveries, allDates, setAllDates,

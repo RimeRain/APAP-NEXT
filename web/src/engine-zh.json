@@ -1,5 +1,4 @@
 {
-  "jp.unsupported": "日服适配仅支持巡航与扫图，请移除其他任务和关机操作。",
   "jp.bossUnknown": "该路线的首领没有日文名称映射，请改用普通传送点或补充日文名称。",
   "jp.resources": "日服识别资源缺失或无法加载，请检查安装包中的日文词表和 OCR 模型。",
   "update.registryFailed": "未能同步 Windows 已安装应用中的版本号，将在下次启动时重试。",
@@ -220,6 +219,8 @@
   "route.flightOrigin": "起飞点未绑定传送，仅供预览。",
   "route.flightCalibration": "含触底校准点的 飞行路线仅供预览。",
   "route.flightTerrain": "缺少与路线匹配的地形数据，或航点超出地形范围，仅供预览。",
+  "nav.regionCheck": "重新确认地图区域",
+  "nav.regionPause": "跨区定位失败，已暂停。请手动切至目标地区后继续。",
   "nav.openRegions": "打开世界地图",
   "nav.pickRegion": "选择路线所在区域",
   "nav.originFar": "未到起飞点附近，请核对所在地图与传送落点",

@@ -6,13 +6,14 @@ namespace Apap.Plugins.JapaneseClient;
 // A client profile, never a second navigation engine or a schedulable job.
 public static partial class JapaneseClient
 {
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
     public const string Locale = "ja-JP";
 
-    public static void CheckQueue(IEnumerable<Job> jobs, Workflow? workflow)
+    public static string BossName(string source, IReadOnlyDictionary<string, string> names)
     {
-        if (workflow is { Shutdown: not 0 } || jobs.Any(job => job?.Plugin != "patrol"))
-            throw new DataError("jp.unsupported");
+        if (!names.TryGetValue(ChineseText.Simplify(TextMatch.Compact(source)), out var name) || string.IsNullOrWhiteSpace(name))
+            throw new DataError("jp.bossUnknown");
+        return name;
     }
 
     // Keep imported and built-in routes portable: translate only the execution copy.
@@ -20,8 +21,7 @@ public static partial class JapaneseClient
     {
         var first = route.Points[0];
         if (string.IsNullOrEmpty(first.BossName) || route.ClientLocale == Locale) return route;
-        if (!names.TryGetValue(ChineseText.Simplify(TextMatch.Compact(first.BossName)), out var name) || string.IsNullOrWhiteSpace(name))
-            throw new DataError("jp.bossUnknown");
+        var name = BossName(first.BossName, names);
         var points = route.Points.ToArray();
         points[0] = first with { BossName = name, BossLocale = Locale };
         return route with { Points = points };

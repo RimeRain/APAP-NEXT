@@ -91,6 +91,12 @@ public sealed record ChestMapPlanConfig(
     CaveChainConfig[]? CaveChains = null,
     WalkChainConfig[]? WalkChains = null)
 {
+    internal ChestMapPlanConfig TranslateBosses(Func<string, string> translate, string locale) => this with
+    {
+        Teleports = [.. Teleports.Select(pin => pin is { BossLocale: "zh-CN", BossName: { } name }
+            ? pin with { BossName = translate(name), BossLocale = locale } : pin)]
+    };
+
     internal void ValidateCaves()
     {
         static bool ValidXY(double[]? xy) => xy is [var x, var y] && double.IsFinite(x) && double.IsFinite(y);

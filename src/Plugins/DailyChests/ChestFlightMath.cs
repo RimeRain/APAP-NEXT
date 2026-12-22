@@ -43,8 +43,10 @@ public sealed record ChestHandoffOptions
     public double PreDashMinViewpointAltMeters { get; init; } = 1.2;
     public int PreDashSettleMs { get; init; } = 150;
     public double OverheadDropRadiusMeters { get; init; } = 2.0;
-    public double OverheadRepositionClimbMeters { get; init; } = 1.0;
+    public double OverheadRepositionClimbMeters { get; init; } = 1.8;
     public int OverheadRepositionMaxHops { get; init; } = 3;
+    public int OverheadRepositionMaxTurns { get; init; } = 6;
+    public double OverheadRepositionAimToleranceDeg { get; init; } = 10.0;
     public int OverheadRepositionMinHopMs { get; init; } = 140;
     public int OverheadRepositionMaxHopMs { get; init; } = 800;
     public int OverheadRepositionBudgetMs { get; init; } = 4500;
@@ -146,6 +148,8 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(OverheadDropRadiusMeters) || OverheadDropRadiusMeters is < 0.8 or > 4.0 ||
             !double.IsFinite(OverheadRepositionClimbMeters) || OverheadRepositionClimbMeters is < 0 or > 3.0 ||
             OverheadRepositionMaxHops is < 1 or > 6 ||
+            OverheadRepositionMaxTurns is < 2 or > 10 ||
+            !double.IsFinite(OverheadRepositionAimToleranceDeg) || OverheadRepositionAimToleranceDeg is < 3.0 or > 25.0 ||
             OverheadRepositionMinHopMs is < 60 or > 500 ||
             OverheadRepositionMaxHopMs < OverheadRepositionMinHopMs || OverheadRepositionMaxHopMs > 1500 ||
             OverheadRepositionBudgetMs is < 1000 or > 12000 ||
@@ -573,6 +577,9 @@ public static class ChestFlightMath
         remainingUncompletedAfter <= 0 && spec.ExitPolicy != ChestExitPolicy.SegmentEndTeleport
             ? spec with { ExitPolicy = ChestExitPolicy.SegmentEndTeleport }
             : spec;
+
+    public static bool IsAboveBottomHud(ChestDetectionBox box, double excludeY) =>
+        double.IsFinite(box.CenterY) && box.CenterY < excludeY;
 
     public static bool MatchesCheckpointIdentity(ChestCheckpointSpec planned, ChestCheckpointSpec active) =>
         planned.WaypointIndex == active.WaypointIndex &&

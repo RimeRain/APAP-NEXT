@@ -669,8 +669,9 @@ internal static partial class Program
 
         // Option A defaults: pre-dash drop disabled, fresh bearing TTL, overhead XY reposition, coarse sweep tolerance, and tight dash aim.
         Check(calOpts.PreDashDropMeters == 0.0 && calOpts.ConfirmedBearingTtlMs == 2500 &&
-            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.0 &&
-            calOpts.OverheadRepositionMaxHops == 3 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
+            calOpts.OverheadDropRadiusMeters == 2.0 && calOpts.OverheadRepositionClimbMeters == 1.8 &&
+            calOpts.OverheadRepositionMaxHops == 3 && calOpts.OverheadRepositionMaxTurns == 6 &&
+            calOpts.OverheadRepositionAimToleranceDeg == 10.0 && calOpts.EmptyTouchdownHoverFloorMeters == 1.0 &&
             calOpts.DashAimToleranceDeg == 3.0 && calOpts.SweepAimToleranceDeg == 12.0 &&
             calOpts.InitialSweepMaxTurns == 6 && calOpts.MaxSweepTurnsPerAngle == 2,
             "option A defaults configured cleanly");
@@ -766,5 +767,9 @@ internal static partial class Program
         var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
         Check(noSecondBlind.Action == "turn",
             "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
+        Check(ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.57, 0.61, 0.08, 0.1, 0.90), 0.87),
+            "normal in-world chest above bottom HUD passes filter");
+        Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
+            "bottom-left/bottom-right HUD icon false positive at y=0.92 is filtered out");
     }
 }

@@ -59,8 +59,8 @@ pwsh -File .\tools\build.ps1 -CheckOnly
 pwsh -File .\tools\build.ps1 -LocalOnly
 # 本机版仅用于开发验证，官方更新仍使用完整版。
 # 带子会话的发布目录与 ZIP（独立宿主源码也可从对应完整版 notices/child-session/ 还原，见 docs/子会话验证.md）
-# 首次构建且没有宿主目录时获取 1.0.0-next.2；已有目录时跳过 clone，构建脚本会核验源码和产物摘要。
-git clone --single-branch --branch child-host/1.0.0-next.2 https://github.com/yunhesi-wind/APAP-NEXT.git ..\apap-child-host
+# 首次构建且没有宿主目录时获取 1.0.0-next.3；已有目录时跳过 clone，构建脚本会核验源码和产物摘要。
+git clone --single-branch --branch child-host/1.0.0-next.3 https://github.com/yunhesi-wind/APAP-NEXT.git ..\apap-child-host
 git -C ..\apap-child-host switch --detach 089cb1a2816d8ffeb5b812070e301142178c7b4d
 pwsh -File .\tools\build-child.ps1 -Repository ..\apap-child-host
 pwsh -File .\tools\build.ps1 -WithChild

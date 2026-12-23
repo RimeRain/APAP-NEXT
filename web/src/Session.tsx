@@ -216,18 +216,28 @@ export function SessionWindow() {
   const [interactive, setInteractive] = useState(false)
   const [busy, setBusy] = useState(false)
   const login = useRef(sessionLogin && snapshot?.state === 'idle' && !snapshot.hatchVisit && !starting)
+  const hidden = useRef(false)
 
   useLayoutEffect(() => {
     function hide() {
+      hidden.current = true
       bounds.current = undefined
       void request('sessionView', { x: 0, y: 0, width: 0, height: 0, interactive: false }).catch(report)
     }
+    function show() {
+      if (!hidden.current) return
+      hidden.current = false
+      setInteractive(false)
+    }
+    hidden.current = false
+    window.addEventListener('pageshow', show)
     window.addEventListener('pagehide', hide)
     if (login.current) {
       login.current = false
       void act('take')
     }
     return () => {
+      window.removeEventListener('pageshow', show)
       window.removeEventListener('pagehide', hide)
       hide()
     }
@@ -236,10 +246,11 @@ export function SessionWindow() {
   useLayoutEffect(() => {
     if (busy) return
     const element = slot.current!
-    let frame = 0
+    let timer = 0
     function update() {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (hidden.current) return
         const next = viewBounds(element)
         const old = bounds.current
         if (old && old.x === next.x && old.y === next.y && old.width === next.width && old.height === next.height) return
@@ -252,17 +263,19 @@ export function SessionWindow() {
           setInteractive(false)
           report(error)
         })
-      })
+      }, 100)
     }
     const observer = new ResizeObserver(update)
     observer.observe(element)
     observer.observe(element.parentElement!)
     window.addEventListener('resize', update)
+    window.addEventListener('pageshow', update)
     window.addEventListener('scroll', update, true)
     return () => {
-      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
       observer.disconnect()
       window.removeEventListener('resize', update)
+      window.removeEventListener('pageshow', update)
       window.removeEventListener('scroll', update, true)
     }
   }, [interactive, busy])
@@ -275,6 +288,7 @@ export function SessionWindow() {
       else {
         const next = viewBounds(slot.current!)
         await request('sessionView', { ...next, interactive: action === 'take' })
+        if (hidden.current) return
         bounds.current = next
         setInteractive(action === 'take' && next.width > 0 && next.height > 0)
         if (action === 'resume' && slot.current && clicked === currentControlEpoch()) receive(await request('resume'))

@@ -30,6 +30,21 @@ internal static partial class Program
             "batch references match the library keys and keep job parameters");
         Check(PlaylistRoutes.Open(batch, "abc").Lines!.SequenceEqual(batch.Lines!) &&
             PlaylistRoutes.Open(read[0], "other").Lines![0] != Key("b"), "external ids stay local, different packs stay distinct");
+        var settings = new FarmOverrides(Smart: false, Axis: ["E", "attack"], Scan: true);
+        var legacy = read[0] with { RouteId = "unused-local-id", Party = new(2, 1, 3), FarmSettings = settings };
+        var imported = PlaylistRoutes.Open(legacy, "abc");
+        Check(imported.Party == legacy.Party && imported.FarmSettings == settings &&
+            imported.Lines!.SequenceEqual([Key("b"), Key("a")]), "opening an older pack keeps its overrides");
+        var ground = queue[2] with { Axis = ["Q"], Delay = 350, FarmSettings = settings };
+        var exported = new[] { imported, ground }.Select(job => PlaylistRoutes.Bind(job,
+            id => id == Key("b") ? "routes/b.json" : id == Key("a") ? "routes/a.json" : $"routes/{id}.json")).ToArray();
+        var json = JsonSerializer.SerializeToElement(exported, JsonFile.Options);
+        Check(json.EnumerateArray().All(j => !j.TryGetProperty("party", out _) && !j.TryGetProperty("farmSettings", out _)) &&
+            exported[0] is { RouteId: "", Lines: ["routes/b.json", "routes/a.json"], Rounds: 3, IntervalSec: 12 } &&
+            exported[1] is { RouteId: "routes/c.json", Axis: ["Q"], Delay: 350 },
+            "re-export omits local overrides and stale ids while preserving the authored task");
+        Check(imported.Party == legacy.Party && imported.FarmSettings == settings && ground.FarmSettings == settings &&
+            imported.Lines!.SequenceEqual([Key("b"), Key("a")]) && ground.RouteId == "c", "export leaves the queue intact");
         bool Bad(Job job, string key)
         {
             try { PlaylistRoutes.Map([job], id => source.GetValueOrDefault(id) ?? throw new DataError("route.missing")); }

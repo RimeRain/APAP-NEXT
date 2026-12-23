@@ -929,7 +929,7 @@
   "queue.exportTitle": "导出任务组合",
   "queue.exportInfo": "ZIP 将保存当前方案中已选的 {n} 项任务的顺序和参数。文件名将用作任务组合名称。",
   "queue.exportRoutes": "压缩包还会包含以下 {n} 条路线的副本，包括航点坐标、道路和围栏。",
-  "queue.exportLocal": "仅保存到本机，不会上传。ZIP 不含底图或运行记录。",
+  "queue.exportLocal": "仅保存到本机，不会上传。ZIP 保留线路自带的参数，不含本机队伍与刷闪覆盖设置、底图或运行记录。",
   "queue.choosePath": "确认并选择保存位置",
   "queue.missing": "原路线已移除",
   "settings.device": "窗口与采集",

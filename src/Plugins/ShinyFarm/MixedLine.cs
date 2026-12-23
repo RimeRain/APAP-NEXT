@@ -104,7 +104,7 @@ internal sealed class MixedLine(GameSession game, Route route, AtlasInfo atlas, 
             if (step == StepResult.Continue) return FarmStep.Running;
             if (step != StepResult.Done) return FarmStep.Failed;
             _healing = false;
-            _finishedFrame = frame!.Sequence;
+            _finishedFrame = frame?.Sequence ?? -1;
             return FarmStep.Running;
         }
         if (_commands.Length == 0)

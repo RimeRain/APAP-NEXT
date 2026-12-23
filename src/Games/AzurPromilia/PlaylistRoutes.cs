@@ -12,16 +12,22 @@ internal static class PlaylistRoutes
         return prefix + "-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..12];
     }
 
-    // Use the same references on inspection, export and activation. A batch owns its ordered
-    // lines, even when an older client left an unrelated routeId on the job.
-    public static Job Bind(Job job, Func<string, string> bind) => job.Plugin switch
+    // Only the exported copy drops local overrides. Older packs may still supply them on open.
+    public static Job Bind(Job job, Func<string, string> bind) => Remap(job with
+    {
+        Party = null, FarmSettings = null,
+        RouteId = job.Plugin == RoutePurpose.FarmShiny ? "" : job.RouteId
+    }, bind);
+
+    // A batch owns its ordered lines, even when an older client left an unrelated routeId.
+    private static Job Remap(Job job, Func<string, string> bind) => job.Plugin switch
     {
         RoutePurpose.FarmShiny when job.Lines != null => job with { Lines = [.. job.Lines.Select(bind)] },
         RoutePurpose.Patrol or "farm" => job with { RouteId = bind(job.RouteId) },
         _ => job
     };
 
-    public static Job Open(Job job, string packId) => Bind(job, id => Embedded(id)
+    public static Job Open(Job job, string packId) => Remap(job, id => Embedded(id)
         ? PackageKey("workshop-" + packId, id["routes/".Length..]) : id);
 
     private static bool Embedded(string id) => id.StartsWith("routes/", StringComparison.Ordinal);

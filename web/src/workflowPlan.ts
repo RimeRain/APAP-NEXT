@@ -344,6 +344,22 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
   return { jobs, workflow }
 }
 
+// Compile once for both the confirmation and the ZIP. Keep only the shared loop parameters.
+export function playlistForExport(plan: Plan, patrol: Job[], routes: Summary[], lines: Summary[],
+  { rounds, multi, cooldownMin }: FarmLoop) {
+  const { jobs } = compile(plan, patrol, '', routes, { lines, loop: { rounds, multi, cooldownMin } })
+  const byId = new Map(routes.map(route => [route.id, route]))
+  // Match RoutePurpose.Named and the order in which the pack assigns filenames.
+  const ids = new Set(jobs.flatMap(job => job.plugin === 'farm_shiny' ? job.lines ?? [] :
+    job.plugin === 'patrol' || job.plugin === 'farm' ? [job.routeId] : []))
+  const included = [...ids].map(id => {
+    const route = byId.get(id)
+    if (!route) throw new Error('wf.missingRoutes')
+    return route
+  })
+  return { jobs, routes: included }
+}
+
 export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? (job.category === 'mail' ? 'mail' : 'daily') :
     job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin

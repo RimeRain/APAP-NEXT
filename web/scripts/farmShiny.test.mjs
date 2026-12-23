@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
+import { appendJobs, compile, farmPreferences, defaultFarmLoop, farmJobLoop, farmJobs, fromJob, groundDraft, playlistForExport, readChecked, readFarmLoop, row, valid } from '../src/workflowPlan.ts'
 import { editorGroup, editorRoutes } from '../src/routes.ts'
 import { parseQueue } from '../src/queueMemory.ts'
 import { FIGHT_LEASH_M } from '../src/farmShinyRange.ts'
@@ -27,6 +27,26 @@ test('normal party slots survive workflow and queue, without changing S batches 
   assert.deepEqual(mixed[0].lineParty, { pull: 0, entry: 1 })
   assert.deepEqual(readFarmLoop('{"party":{"pull":0,"entry":4,"main":0}}').party, { pull: 0 })
   assert.deepEqual(readFarmLoop('{"party":{"pull":"2","entry":2.5,"main":null}}'), defaultFarmLoop)
+})
+
+test('playlist preview lists each packed route at first use across maps and batches', () => {
+  const mixed = { ...lines[1], purpose: 'farm_mixed', lineParty: { main: 1 } }
+  const ground = { ...lines[0], id: 'g', flight: false, purpose: 'patrol' }
+  const library = [lines[2], lines[0], ground, mixed, lines[3]]
+  const checked = [mixed, lines[2], lines[0], lines[3]]
+  const workflow = plan({ ...row('patrol'), route: 'g' }, row('farm_shiny'), row('daily'),
+    { ...row('farm'), route: 'g', sharedFarm: true, axis: ['Q'] }, { ...row('farm_shiny'), map: 'felis' })
+  const loop = { ...farm.loop, party: { main: 2 }, settings: { scan: true } }
+  const exported = playlistForExport(workflow, [], library, checked, loop)
+  assert.deepEqual(exported.routes, [ground, mixed, lines[0], lines[2]])
+  assert.deepEqual(exported.jobs.filter(j => j.lines).map(j => j.lines), [['a2', 'a1'], ['b1'], ['b1']])
+  assert.ok(exported.jobs.every(j => !('party' in j) && !('farmSettings' in j)))
+  assert.deepEqual(exported.jobs.find(j => j.plugin === 'farm').axis, ['Q'])
+  assert.equal(exported.jobs[1].intervalSec, 600)
+  const live = compile(workflow, [], '', library, { lines: checked, loop }).jobs
+  assert.deepEqual(live[1].party, { main: 2 })
+  assert.deepEqual(live[1].farmSettings, { scan: true })
+  assert.throws(() => playlistForExport(workflow, [], lines, checked, loop), /wf.missingRoutes/)
 })
 
 test('the farm batch is the checked lines of its page, one batch per map', () => {

@@ -203,27 +203,61 @@ public sealed class ChildHost : IAsyncDisposable
         finally { gate.Release(); }
     }
 
-    // Called on the owner dispatcher. Keep its context across both waits.
+    // Called on the owner dispatcher. Keep its context across the gate wait.
+    CancellationTokenSource? scalingCheck;
     public async Task ViewAsync(nint parent, nint browser, int x, int y, int width, int height, bool interactive,
-        CancellationToken token)
+        CancellationToken token, Action<string, bool>? report = null)
     {
+        scalingCheck?.Cancel();
         await gate.WaitAsync(token);
         try
         {
             if (width <= 0 || height <= 0) { DetachView(); return; }
             token.ThrowIfCancellationRequested();
             var host = Online();
-            if (host.ScalingFailed) throw new IOException("session.scaleFailed");
             if (view?.Parent != parent || view.Browser != browser) DetachView();
-            view ??= new ChildView(parent, browser, (uint)host.Pid);
-            try { view.Place(x, y, width, height, interactive); }
-            catch
+            string detail = "";
+            try
             {
+                bool verify = view == null || (interactive && !view.Interactive);
+                view ??= new ChildView(parent, browser, (uint)host.Pid);
+                view.Place(x, y, width, height, interactive);
+                host.EnsureOnline();
+                bool mismatch = !view.Fits(width, height, out detail);
+                view.Reveal(interactive);
+                if (mismatch) report?.Invoke($"preview.layout {detail}", false);
+                if (verify) _ = VerifyScaling(host, detail, report);
+            }
+            catch (Exception ex)
+            {
+                string reason = ex.Message.StartsWith("session.", StringComparison.Ordinal) ? ex.Message : ex.GetType().Name;
+                if (ex is not OperationCanceledException)
+                    report?.Invoke($"preview.failed reason={reason} hr=0x{ex.HResult:X8} {detail}", true);
                 DetachView();
                 throw;
             }
         }
         finally { gate.Release(); }
+    }
+
+    // Serialize stdio with launch/shutdown, but never make input wait for a scaling reply.
+    async Task VerifyScaling(Connection host, string detail, Action<string, bool>? report)
+    {
+        using var check = scalingCheck = new CancellationTokenSource();
+        try
+        {
+            await gate.WaitAsync(check.Token);
+            try
+            {
+                if (current != host) return;
+                string result = await host.CheckScaling(check.Token);
+                if (result.Length != 0) report?.Invoke($"preview.layout {detail} {result}", false);
+            }
+            finally { gate.Release(); }
+        }
+        catch (OperationCanceledException) when (check.IsCancellationRequested) { }
+        catch (Exception ex) { report?.Invoke($"preview.layout {detail} smart={ex.GetType().Name}", false); }
+        finally { if (scalingCheck == check) scalingCheck = null; }
     }
 
     void DetachView()
@@ -286,7 +320,6 @@ public sealed class ChildHost : IAsyncDisposable
         public int Pid => process.Id;
         public GameVolume? Volume(GameVolume? change) => GameAudio.Volume(process, change);
         bool ConnectSent => startup.ConnectSent;
-        public volatile bool ScalingFailed;
         public volatile int SessionId;
 
         public Connection(string path, Action<string> lost, SessionStartup startup, int parent)
@@ -356,9 +389,6 @@ public sealed class ChildHost : IAsyncDisposable
                     }
                     else if (message.TryGetProperty("level", out var level) && level.GetString() is "warning" or "error")
                     {
-                        var detail = message.GetProperty("message").GetString();
-                        if (detail?.StartsWith("RDP could not apply SmartSizing:", StringComparison.Ordinal) == true)
-                            ScalingFailed = true;
                         Trace.TraceWarning("Child host: {0}", level.GetString());
                     }
                 }
@@ -376,6 +406,29 @@ public sealed class ChildHost : IAsyncDisposable
             CaptureLogon();
             try { process.StandardInput.WriteLine("cancel_connect"); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { Trace.TraceWarning("Host cancellation: {0}", ex.HResult); }
+        }
+
+        // SmartSizing is advisory. A late reply is skipped by SendAsync's request id check.
+        public async Task<string> CheckScaling(CancellationToken token)
+        {
+            string reason = "";
+            for (int retry = 0; retry <= 1; retry++)
+            {
+                if (retry != 0) await Task.Delay(100, token).ConfigureAwait(false);
+                EnsureOnline();
+                try
+                {
+                    var state = await SendAsync(new { cmd = "ensure_scaling" }, token, 2).ConfigureAwait(false);
+                    if (state.GetProperty("enabled").GetBoolean())
+                        return retry == 0 ? "" : $"smart=recovered initial={reason}";
+                    reason = $"0x{state.GetProperty("error").GetInt32():X8}";
+                }
+                catch (Exception ex) when (ex is TimeoutException or IOException or KeyNotFoundException or InvalidOperationException or FormatException)
+                {
+                    reason = $"{ex.GetType().Name}:0x{ex.HResult:X8}";
+                }
+            }
+            return $"smart=unverified retries=1 error={reason}";
         }
 
         public async Task<JsonElement> SendAsync(object command, CancellationToken token, int seconds = 15,

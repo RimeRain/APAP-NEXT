@@ -133,16 +133,34 @@ internal sealed class SessionController(string root, string content)
         if (problem.Length != 0) throw new DataError(problem);
     }
 
+    private static async Task LogPreview(SessionRpc worker, string detail, bool failure)
+    {
+        try { await worker.Ask("sessionLog", new { detail, failure }); }
+        catch (Exception ex) { Trace.TraceWarning("Preview log unavailable: {0}", ex.GetType().Name); }
+    }
+
+    private CancellationTokenSource? _placing;
+    private int _viewGeneration;
+
     public async Task ViewAsync(Shell shell, nint parent, int x, int y, int width, int height, bool interactive)
     {
+        if (shell == _shell && (width <= 0 || height <= 0))
+        {
+            _viewGeneration++;
+            _placing?.Cancel();
+        }
+        int generation = _viewGeneration;
         await _viewGate.WaitAsync();
         try
         {
             if (shell != _shell || _remote is not { } worker || _host is not { } host)
                 throw new DataError("session.disconnected");
+            if (generation != _viewGeneration) return;
             interactive &= width > 0 && height > 0;
             // Reserve before enabling input; release only after the viewer is read-only or gone.
             if (_preview == Preview.Reserved) await RollbackPreview(host, worker);
+            if (generation != _viewGeneration) return;
+            using var placement = _placing = new CancellationTokenSource();
             try
             {
                 bool entering = interactive && _preview == Preview.ReadOnly;
@@ -151,10 +169,11 @@ internal sealed class SessionController(string root, string content)
                     _preview = Preview.Reserved;
                     await worker.Ask("preview", true);
                 }
-                await host.ViewAsync(parent, shell.BrowserHandle, x, y, width, height, interactive, CancellationToken.None);
+                await host.ViewAsync(parent, shell.BrowserHandle, x, y, width, height, interactive, placement.Token,
+                    (detail, failed) => _ = LogPreview(worker, detail, failed));
                 if (entering)
                 {
-                    await worker.Ask("previewReady");
+                    await worker.Ask("previewReady").WaitAsync(placement.Token);
                     _preview = Preview.Interactive;
                 }
                 else if (!interactive && _preview == Preview.Interactive)
@@ -168,6 +187,7 @@ internal sealed class SessionController(string root, string content)
                 await RollbackPreview(host, worker);
                 throw;
             }
+            finally { _placing = null; }
         }
         finally { _viewGate.Release(); }
     }

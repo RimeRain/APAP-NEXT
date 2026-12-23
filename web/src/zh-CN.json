@@ -82,7 +82,6 @@
   "diagnostics.stream": "采集状态",
   "diagnostics.preferred": "首选采集通道",
   "session.captureError": "画面采集异常",
-  "session.scaleFailed": "子会话预览未能完整缩放，请调整工作台大小后重试。",
   "session.runtimeHint": "随包运行时不完整，请重新解压完整的 APAP NEXT 发布包。",
   "session.item.client": "游戏本体程序路径",
   "session.item.launcher": "游戏启动器路径",

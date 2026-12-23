@@ -163,6 +163,7 @@ internal static partial class Program
         TerrainChecks();
         OverlayPins();
         SessionEditions();
+        FlightTurnExpiry();
         var course = new MouseCourse();
         Check(!CameraQuality.Allows(CameraQuality.Score(35, 1)) && !CameraQuality.Allows(CameraQuality.Score(18, 0)) &&
             CameraQuality.Allows(CameraQuality.Score(19, 0)) && CameraQuality.Allows(null),

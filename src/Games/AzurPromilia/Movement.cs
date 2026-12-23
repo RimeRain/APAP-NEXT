@@ -103,7 +103,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             {
                 run.Send(new(InputKind.Tap, settings.Bindings["backward"], 55));
                 // The marker can turn backwards during braking. Wait for the post-brake observation.
-                _brakeUntil = run.NowMs + 320;
+                _brakeUntil = run.NowMs + MouseCourse.BrakeMs;
                 run.Update(run.Live with { Status = "nav.stopping", Prediction = null });
             }
             _lastForward = null;
@@ -229,7 +229,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             // Reacquire the bearing after the reverse tap. Do not climb on a horizontal loop.
             Halt(run, true, releaseAll: true);
             Reset();
-            _brakeUntil = now + 320;
+            _brakeUntil = now + MouseCourse.BrakeMs;
             run.Update(run.Live with { Status = "nav.flightReplan", Rejoin = null, Prediction = null });
             return DriveResult.Replanning;
         }
@@ -286,7 +286,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             Halt(run, true);
             run.Status("nav.heading");
             if (now - _unorientedAt <= 2200) return DriveResult.Moving;
-            run.Log.Add("nav.cameraFusion", $"reanchor=headingTimeout waitMs={now - _unorientedAt} turns={_turnsWithoutMotion}");
+            run.Log.Add("nav.cameraFusion", $"reanchor=headingTimeout waitMs={now - _unorientedAt} turns={_turnsWithoutMotion} turnCreditMs={_course.TurnCreditMs}");
             return DriveResult.Reanchor;
         }
         _unorientedAt = 0;
@@ -296,7 +296,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _nextBearingLog = now + 2000;
             string source = _course.Source;
             run.Log.Add("nav.cameraFusion", $"source={source} cell={cameraScore?.ToString() ?? "uncalibrated"} ageMs={_course.Age(frame.CapturedMs)} map={visual?.Angle:F1} prior={visual?.Prior:F2} live={visual?.Live:F2} steering={facing.Value:F1} " +
-                $"arrow={scene.HeadingDeg:F1} initial={_course.InitialArrow} travel={_travelHeading:F1} turns={_turnsWithoutMotion} recheck={recheck}");
+                $"arrow={scene.HeadingDeg:F1} initial={_course.InitialArrow} travel={_travelHeading:F1} turns={_turnsWithoutMotion} recheck={recheck} turnCreditMs={_course.TurnCreditMs}");
         }
         // Defer new input only. A disputed observation doesn't invalidate the current pulse or climb.
         if (recheck) return DriveResult.Moving;
@@ -308,6 +308,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         {
             if (_moving && ((precise && target.Kind != WaypointKind.Pass) || Math.Abs(yaw) > 42))
             {
+                if (flight != null && Math.Abs(yaw) > 42) _course.BrakeForTurn(frame.CapturedMs);
                 Halt(run, true);
                 return DriveResult.Moving;
             }
@@ -321,7 +322,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             }
             _beforeTurn = _course.Visual ? facing : null;
             run.Send(new(InputKind.Turn, Value: _lastTurn));
-            _course.Turn(_lastTurn, calibration.PixelsPerDegree, flight: flight != null);
+            _course.Turn(_lastTurn, calibration.PixelsPerDegree, flight: flight != null,
+                inPlaceAt: !_moving ? frame.CapturedMs : null);
             Publish(frame, run, _course.Angle);
             _turnUntil = now + 190;
             run.Status("nav.turn");

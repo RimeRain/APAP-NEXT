@@ -71,7 +71,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 // The details crop already covers the teleport button and the region switch.
                 if (detail != TeleportRead.None)
                 {
-                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                    await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                     scannedDetails = true;
                     scannedTeleportArea = true;
                 }
@@ -160,12 +160,17 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
             if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
         }
+        if (detail == TeleportRead.Marker && mini == null && !scannedDetails)
+        {
+            await RecognizeText("details", token, DetailsExtras, marker: true).ConfigureAwait(false);
+            scannedDetails = true;
+        }
         if (bossDetail && mini == null)
         {
             // A boss detail has the boss name instead of the ordinary teleport node title.
             // Re-read the right pane at its original scale, including costs and locked states.
             if (!scannedDetails)
-                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
             if (!hits.ContainsKey("teleport"))
                 await RecognizeText("teleportButton", token).ConfigureAwait(false);
             if (mapFastPath && panelLabels.Count == 0)
@@ -178,7 +183,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (mapFastPath && !scannedDetails && !hits.ContainsKey("teleport") &&
                 target == "ap.map" && !hits.ContainsKey("mapSwitch"))
             {
-                await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                 scannedDetails = true;
             }
             if (!hits.ContainsKey("teleport") && (hits.ContainsKey("teleportTitle") ||
@@ -187,7 +192,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (hits.ContainsKey("teleport"))
             {
                 if (mapFastPath && !scannedDetails)
-                    await RecognizeText("details", token, DetailsExtras).ConfigureAwait(false);
+                    await RecognizeText("details", token, DetailsExtras, marker: detail == TeleportRead.Marker).ConfigureAwait(false);
                 if (!hits.ContainsKey("teleportTitle"))
                     await RecognizeText("panelHeader", token, PanelHeaderExtras).ConfigureAwait(false);
             }
@@ -301,7 +306,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return words;
     }
 
-    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null)
+    private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null, bool marker = false)
     {
         var area = Area(scope);
         if (area.Width < 2 || area.Height < 2) return;
@@ -320,6 +325,29 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
                 return;
             }
             interactions = words.Select(line => new InteractionRow(line.Text, line.Bounds)).ToArray();
+        }
+        // Keep the original hits (including cost warnings). Only join fragments for the flag controls.
+        if (marker)
+        {
+            var lines = InteractionRows.Lines(words, area);
+            foreach (string key in new[] { "pinCreate", "pinTracked", "pinDelete" })
+            {
+                if (!rules.Words.TryGetValue(key, out var rule)) continue;
+                var button = Area(rule.Area);
+                bool Matches(TextHit line) => button.Contains(line.Bounds.Center) &&
+                    TextMatch.Accepts(line.Text, rule.Positive, rule.Negative, exact: true);
+                var matches = lines.Where(Matches).ToArray();
+                // Windows OCR can omit the two-character caption in the full-height panel.
+                // Only re-read its button when this is the active marker's edit panel.
+                if (key == "pinDelete" && matches.Length == 0 && hits.ContainsKey("pinTracked") &&
+                    !hits.ContainsKey("pinCreate") && button.Width > 0 && button.Height > 0)
+                {
+                    var crop = await readText(frame, button, rules.Locale, token).ConfigureAwait(false);
+                    matches = InteractionRows.Lines(crop, button).Where(Matches).ToArray();
+                }
+                if (matches.Length == 1) hits[key] = matches[0].Bounds;
+                else hits.Remove(key);
+            }
         }
         Dictionary<string, double> quality = [];
         if (scope is "duration" or "firstClock")
@@ -341,6 +369,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             foreach (var (name, condition) in rules.Words)
             {
                 if (name is "cardPrompt" or "confirmCard") continue; // Evaluate the whole dialog together.
+                if (name is "pinCreate" or "pinTracked" or "pinDelete") continue;
                 if (condition.Area == "mapOptions" || condition.Area == "interactArea" && scope != "interactArea") continue;
                 if (scope != "all" && condition.Area != scope && name != "danger" &&
                     !(scope == "revivePanel" && name == "purchaseOffer") &&
@@ -367,7 +396,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         }
     }
 
-    private PixelRect? DetectCompass(CancellationToken token)
+    internal PixelRect? DetectCompass(CancellationToken token = default)
     {
         var settings = rules.Hud;
         int cx = content.X + (int)Math.Round(settings.CenterX * scale);
@@ -381,7 +410,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             var candidate = Compass.Arrow(frame, x, y, r / settings.Radius);
             // Against bright scenery the translucent rim peaks inside its actual radius.
             // Verify the rim near a clear player arrow without rescaling the terrain crop.
-            if (ring < 2.7 && fixedHud && candidate.Score > .56)
+            if (ring < 2.7 && fixedHud && candidate.Score > Compass.HeadingThreshold)
             {
                 for (int inset = 1; inset <= Math.Ceiling(4 * scale); inset++)
                 {
@@ -393,7 +422,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             if (candidate.Score < .38 && ring < 8.2) return null;
             var mini = new PixelRect(x - r, y - r, 2 * r, 2 * r);
             heading = arrowTemplates?.Match(frame, mini, r / settings.Radius, token, fixedHud)?.Angle
-                ?? (candidate.Score > .56 ? candidate.Angle : (double?)null);
+                ?? (candidate.Score > Compass.HeadingThreshold ? candidate.Angle : (double?)null);
             return mini;
         }
 
@@ -419,7 +448,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return null;
     }
 
-    private PixelRect? FlightKeys()
+    internal PixelRect? FlightKeys()
     {
         PixelRect zone = Area("keys");
         if (zone.Width < 2 || zone.Height < 2) return null;
@@ -436,7 +465,7 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return null;
     }
 
-    private PixelRect? EnemyBar()
+    internal PixelRect? EnemyBar()
     {
         var area = Area("enemy");
         if (area.Width < 1 || area.Height < 1) return null;

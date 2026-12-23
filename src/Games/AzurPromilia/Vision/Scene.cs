@@ -2,7 +2,7 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public enum TeleportRead { None, Options, Boss }
+public enum TeleportRead { None, Options, Boss, Marker }
 
 /// <summary>All detections use a single frame, with coordinates in physical client pixels.</summary>
 public sealed record Scene(

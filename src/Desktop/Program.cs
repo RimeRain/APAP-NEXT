@@ -63,7 +63,11 @@ internal sealed partial class Shell : Window
         _controller = controller;
         _remote = remote;
         _workspace = workspace;
-        if (workspace != null) Loaded += (_, _) => new MapOverlay(workspace).Attach(this);
+        if (workspace != null) Loaded += (_, _) =>
+        {
+            new MapOverlay(workspace).Attach(this);
+            new CombatOverlay(workspace).Attach(this);
+        };
         Title = T("app.title");
         var logo = new DrawingGroup();
         using (var draw = logo.Open())

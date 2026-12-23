@@ -22,6 +22,7 @@
     <Content Include="../../web/src/zh-CN.json" Link="content/ui/zh-CN.json" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../web/dist/**/*" Link="web/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
     <Content Include="../../content/**/*" Link="content/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Remove="../../content/**/*.apnav;../../content/**/*.apnv;../../content/**/nav_packs/**/*"/>
     <Content Update="../../content/games/azur-promilia/routes/local/**/*" CopyToPublishDirectory="Never" />
   </ItemGroup>
   <ItemGroup>

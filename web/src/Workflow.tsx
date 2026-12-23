@@ -115,7 +115,10 @@ export default function Workflow() {
       notify(t('wf.exportSimple'))
       return
     }
-    try { setExport(compile(plan, patrol.jobs(), '', patrol.routes, { lines: farmShiny.checked, loop: farmShiny.loop }).jobs) }
+    try {
+      const { settings: _settings, party: _party, ...loop } = farmShiny.loop
+      setExport(compile(plan, patrol.jobs(), '', patrol.routes, { lines: farmShiny.checked, loop }).jobs)
+    }
     catch (error) { report(error) }
   }
   const routes = patrol.routes.filter(r => exporting?.some(job => job.routeId === r.id))

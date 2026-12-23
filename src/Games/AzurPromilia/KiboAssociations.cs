@@ -6,7 +6,8 @@ namespace Apap.Games.AzurPromilia;
 public sealed record KiboSpecies(string Id, string Name, int? Number, double? Probability, string Time,
     string? Portrait = null);
 public sealed record KiboSite(string Id, string Kind, string Category, string Label, double X, double Y,
-    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species);
+    int Capacity, bool Teleportable, double? Altitude, KiboSpecies[] Species,
+    WorldPoint? Landing = null, double? LandingAltitude = null);
 public sealed record KiboMap(string MapId, string Version, KiboSite[] Sites);
 
 internal static class PatrolEstimate

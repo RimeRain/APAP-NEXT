@@ -4,11 +4,22 @@ namespace Apap.Games.AzurPromilia;
 public sealed class VerticalMotion
 {
     private long? _sent;
+
     private long _partyAfter;
+    // Let a stationary climb or descent settle before starting forward motion.
+    internal const int ForwardSettleMs = 800;
+    private long _forwardAfter;
+    internal bool Settling(long now) => !Pending && now < _forwardAfter;
     private int _pulse;
     private int _remaining;
+    private int _duration;
     public bool Pending => _remaining > 0;
+    internal double CountedSeconds => (_duration - _remaining) / (Ascending ? 1000d : -1000d);
+    internal double? Rate { get; private set; }
+    internal double ProjectedMeters(double reference) =>
+        Rate is { } rate ? rate * _duration / (Ascending ? 1000d : -1000d) : reference;
     public bool Ascending { get; private set; }
+    internal bool SustainedClimb => Pending && Ascending && _sent.HasValue && _duration - _remaining >= 600;
 
     internal static (int Milliseconds, double Meters) Adjustment(FlightSpeed speed, long now, double delta, int limitMs)
     {
@@ -39,37 +50,87 @@ public sealed class VerticalMotion
         return attempts >= 3 ? null : speed.DurationForDistance(delta, AltitudeMode.Stop, now);
     }
 
+    internal bool Reached(double remaining) => Ascending ? remaining <= 0 : remaining >= 0;
+
+    internal void TrackHold(FlightHeight? height, long at, int ms) =>
+        height?.Hold(at, ms, Ascending ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop);
+
     public void Cancel()
     {
         _remaining = 0;
         _sent = null;
     }
 
-    public void Start(double seconds)
+    public void Start(double seconds) => Start(seconds, null);
+
+    // Authored time and measured distance are alternative inputs to the same hold.
+    // A residual has already been priced once and never receives a second launch lift.
+    internal (double Hold, double Meters, AltitudeMode Mode) StartRoute(FlightSpeed speed, long at,
+        bool sprinting, double seconds, AltitudeMode mode, double extra = 0, double? residual = null,
+        bool final = false)
+    {
+        // A final point has no outgoing leg. Convert the displacement, not the raw key time.
+        double meters = residual ?? (FlightSpeed.Meters(seconds, mode) + extra);
+        bool brake = final && mode == AltitudeMode.Smooth;
+        var execution = brake ? AltitudeMode.Stop : mode;
+        var rate = sprinting ? null : speed.MeasuredRate(execution, at);
+        double hold = residual.HasValue || brake && meters != 0
+            ? speed.ForMeters(meters, execution, at, rate)
+            : speed.RouteHold(seconds, mode, at, extra, rate);
+        Start(hold, rate);
+        return (hold, ProjectedMeters(meters), execution);
+    }
+
+    internal void Start(double seconds, double? rate)
     {
         if (Pending || !double.IsFinite(seconds) || Math.Abs(seconds) is <= 0 or > 30)
             throw new ArgumentOutOfRangeException(nameof(seconds));
         Ascending = seconds > 0;
+        Rate = rate;
         _remaining = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
+        _duration = _remaining;
         _sent = null;
     }
 
     // Pulses expire on the input thread, even if capture or recognition fails.
-    public int Pulse(long now)
+    public int Pulse(long now) => Pulse(now, null);
+
+    // A moving key may only share the remaining forward lease. It must not delay
+    // normal forward flight after release like a stationary Space/Ctrl hold does.
+    internal int Pulse(long now, int? forwardMs)
     {
-        Interrupt(now);
-        if (!Pending) return 0;
-        _pulse = Math.Min(300, _remaining);
-        _sent = now;
+        if (_sent.HasValue)
+            _remaining -= (int)Math.Clamp(now - _sent.Value, 0, _pulse);
+        _pulse = Math.Min(Math.Clamp(forwardMs ?? 300, 0, 300), _remaining);
+        if (_pulse == 0) { _sent = null; return 0; }
         _partyAfter = now + _pulse + 400;
+        if (!forwardMs.HasValue) _forwardAfter = now + _pulse + ForwardSettleMs;
+        _sent = now;
         return _pulse;
     }
 
-    // Charge the elapsed portion once. Losing a frame cannot refund an already held key.
-    public void Interrupt(long now)
+    internal double RemainingMeters(double meters, AltitudeMode mode)
     {
-        if (_sent is not { } sent) return;
-        _remaining -= (int)Math.Clamp(now - sent, 0, _pulse);
+        if (!Pending || meters == 0) return 0;
+        if (Rate is { } rate) return rate * _remaining / (Ascending ? 1000d : -1000d);
+        double active = Math.Abs(FlightSpeed.Meters(Math.CopySign(_duration / 1000d, meters), mode));
+        double done = Math.Abs(FlightSpeed.Meters(Math.CopySign((_duration - _remaining) / 1000d, meters), mode));
+        return active > 0 ? meters * Math.Clamp(1 - done / active, 0, 1) : 0;
+    }
+
+    public void Clear()
+    {
+        _remaining = 0;
         _sent = null;
     }
+
+    internal bool StopPulse(long now)
+    {
+        if (_sent is not { } sent || !Pending) return false;
+        _remaining -= (int)Math.Clamp(now - sent, 0, _pulse);
+        _sent = null;
+        return true;
+    }
+
+    public void Interrupt(long now) => StopPulse(now);
 }

@@ -25,6 +25,8 @@ public sealed class Positioning(GameSession game)
     private long _regionFrame = -1;
     public bool SwitchingRegion { get; private set; }
     private long? _unknownRegionSince;
+    private int _regionOpens;
+    private long _overviewSince;
     private long _landingUntil;
     private long _teleportClickedAt;
     private long _detailSeenAt;
@@ -74,8 +76,7 @@ public sealed class Positioning(GameSession game)
     // The session sees loading frames before Observe can confirm that the map closed.
     internal bool WaitingForWorld(Scene scene) =>
         (_confirmingTeleport || _landingUntil != 0 && _continuity.Landing) &&
-        scene.Overlay == null && !scene.Hits.ContainsKey("danger") &&
-        (scene.Page is "ap.unknown" or "ap.loading" || scene.Page == "ap.world" && scene.MiniMap == null);
+        OverlayRegion.LoadingView(scene.Page, scene.Overlay, scene.MiniMap != null, scene.Hits.ContainsKey("danger"));
 
     public bool InTransit(long now) => _landingUntil > now && (_confirmingTeleport || _continuity.Landing);
     internal bool LandingExpired(long now) => now >= _landingUntil;
@@ -105,6 +106,8 @@ public sealed class Positioning(GameSession game)
         _regionFrame = -1;
         SwitchingRegion = false;
         _unknownRegionSince = null;
+        _regionOpens = 0;
+        _overviewSince = 0;
         _selectorAttempts = _stalledPans = _zoomAttempts = _teleportClickTries = 0;
         _landingUntil = _teleportClickedAt = _detailSeenAt = 0;
         _projected = _priorTarget = null;
@@ -120,6 +123,13 @@ public sealed class Positioning(GameSession game)
         _registrationMisses = _pans = _dismissals = _teleportTries = _mapCycles = 0;
         _lastAcceptedId = -1;
         game.Navigation.Reset();
+    }
+
+    internal void ReacquireNear(WorldPoint point)
+    {
+        Reset(null, point);
+        _needMap = false;
+        _continuity.RecheckAfterMap();
     }
 
     public LocationState Observe(Frame frame, Scene scene, RunContext run, CancellationToken token, bool tolerateMissing = false,
@@ -148,11 +158,20 @@ public sealed class Positioning(GameSession game)
                 game.Navigation.Reset();
             }
         }
+        if (_confirmingTeleport && (scene.Overlay == "ap.teleport" || scene.Page is "ap.map" or "ap.region"))
+        {
+            if (LandingExpired(run.NowMs)) return LocationState.Unavailable;
+            if (Geometry.AwaitTeleport(_teleportClickedAt, frame.CapturedMs)) return LocationState.Observing;
+        }
         if (_confirmingTeleport && scene.Overlay != "ap.teleport" && scene.Page is "ap.map" or "ap.region")
         {
-            // A missed text detection on the map is not proof of a successful departure.
-            if (run.NowMs - _teleportClickedAt < 1600) return LocationState.Observing;
+            // Require actual terrain or an explicit region control. A map-like
+            // loading image must not disarm the black-screen guard.
+            if (!scene.Hits.ContainsKey("mapSwitch") && !OverlayRegion.Overview(scene.Hits.Keys) &&
+                game.ReadMap(frame, scene, token) == null) return LocationState.Observing;
             _confirmingTeleport = false;
+            _requestedDetail = false;
+            _detailSeenAt = 0;
             if (_teleportClickTries >= 3) return LocationState.Unavailable;
         }
         if (_confirmingTeleport && scene is { Page: "ap.world", Overlay: null, MiniMap: not null })
@@ -202,30 +221,34 @@ public sealed class Positioning(GameSession game)
                 }
                 else
                 {
-                    var wanted = "mapName." + game.TargetMap;
-                    var other = game.TargetMap == "felis" ? "mapName.sprout-valley" : "mapName.felis";
-                    bool selector = scene.Hits.ContainsKey("worldTitle") && !scene.Hits.ContainsKey("mapSwitch")
-                        && !scene.Hits.ContainsKey("adventureMap")
-                        && scene.Hits.ContainsKey(wanted) && scene.Hits.ContainsKey(other);
-                    if (selector && _selectorAttempts < 2 && scene.Hits.TryGetValue(wanted, out var region))
+                    if (OverlayRegion.Overview(scene.Hits.Keys))
                     {
+                        if (_overviewSince == 0) _overviewSince = run.NowMs;
+                        if (_selectorAttempts >= 2 || run.NowMs - _overviewSince >= 4500)
+                            return LocationState.Unavailable;
+                        if (OverlayRegion.Card(scene.Hits.Keys, game.TargetMap) is not { } card || !game.IsCurrent(frame))
+                            return LocationState.Observing;
+                        var region = scene.Hits[card];
                         // First try the label itself. Its illustration is directly above it on the world map.
                         var at = region.Center;
                         if (_selectorAttempts++ > 0) at = at with { Y = at.Y - (int)(frame.Height * .09) };
                         if (!frame.Content.Contains(at)) return LocationState.Unavailable;
                         game.Act(run, scene, new(InputKind.Click, From: at), 1800);
                         _pickedRegion = true;
-                        _registrationMisses = 0;
+                        _openedRegions = false;
+                        _projected = _priorTarget = null;
+                        _registrationMisses = _pans = _stalledPans = _zoomAttempts = _teleportTries = 0;
+                        _triedOtherLayer = false;
+                        game.Navigation.Reset();
+                        run.Log.Add("nav.pickRegion", $"map={game.TargetMap} try={_selectorAttempts} at={at.X},{at.Y}");
                         run.Status("nav.pickRegion");
                         return LocationState.Observing;
                     }
-                    if (_pans == 0 && !_openedRegions && !_pickedRegion && scene.Hits.ContainsKey(other) &&
-                        !scene.Hits.ContainsKey(wanted) && game.Click(run, scene, "mapSwitch", 1250))
+                    _overviewSince = 0;
+                    if (OverlayRegion.WrongRegion(scene.Hits.Keys, game.TargetMap))
                     {
-                        _openedRegions = true;
-                        _registrationMisses = 0;
-                        run.Status("nav.openRegions");
-                        return LocationState.Observing;
+                        if (!game.IsCurrent(frame)) return LocationState.Observing;
+                        return OpenRegions(scene, run) ? LocationState.Observing : LocationState.Unavailable;
                     }
                 }
             }
@@ -263,8 +286,7 @@ public sealed class Positioning(GameSession game)
                 }
                 if (_confirmingTeleport)
                 {
-                    // Wait briefly for the teleport overlay to close; if it stays open, the click missed—retry immediately.
-                    if (run.NowMs - _teleportClickedAt < 1600) return LocationState.Observing;
+                    // The same detail is still visible on a fresh, verified map.
                     _confirmingTeleport = false;
                     if (_teleportClickTries >= 3)
                     {
@@ -464,6 +486,17 @@ public sealed class Positioning(GameSession game)
         _region = game.NavigationPolicy?.Invoke(game.TargetMap);
     }
 
+    private bool OpenRegions(Scene scene, RunContext run)
+    {
+        if (_regionOpens >= 2 || _selectorAttempts >= 2 || !game.Click(run, scene, "mapSwitch", 1250)) return false;
+        _regionOpens++;
+        _openedRegions = true;
+        _registrationMisses = 0;
+        run.Log.Add("nav.openRegions", $"target={game.TargetMap} try={_regionOpens} pans={_pans}");
+        run.Status("nav.openRegions");
+        return true;
+    }
+
     private LocationState Register(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
         run.Status("nav.registering");
@@ -484,13 +517,8 @@ public sealed class Positioning(GameSession game)
             if (_region != null && _anchor != null && scene.Overlay == null &&
                 CheckRegion(frame, scene, run, true)) return LocationState.Observing;
             if (_region == null && _anchor != null && _pans == 0 && !_openedRegions && !_pickedRegion &&
-                !scene.Hits.ContainsKey("mapName." + game.TargetMap) && game.Click(run, scene, "mapSwitch", 1250))
-            {
-                _openedRegions = true;
-                _registrationMisses = 0;
-                run.Status("nav.openRegions");
+                !scene.Hits.ContainsKey("mapName." + game.TargetMap) && game.IsCurrent(frame) && OpenRegions(scene, run))
                 return LocationState.Observing;
-            }
             if (!_triedOtherLayer && scene.Page == "ap.map" && scene.Hits.ContainsKey("region"))
             {
                 _triedOtherLayer = true;

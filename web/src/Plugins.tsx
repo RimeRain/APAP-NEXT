@@ -8,7 +8,7 @@ import { utilityKinds } from './workflowPlan'
 import { t } from './text'
 import './plugins.css'
 
-const kinds = ['patrol', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
+const kinds = ['patrol', 'farm_shiny', 'farm', ...utilityKinds, 'convert', 'overlay'] as const
 
 export default function Plugins() {
   const { disabledPlugins, togglePlugin, starting, japanese, switchJapanese, settingsEdits, savingSettings, resources } = useWorkspace()

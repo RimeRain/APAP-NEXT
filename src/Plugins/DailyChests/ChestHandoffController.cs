@@ -746,7 +746,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     run.NowMs - _airInteractStartMs, _options.AirInteractFallbackMs,
                     snap.InteractPromptVisible, _options.AirInteractPromptGoneFallbackMs,
                     _position.DistanceTo(Chest.ToWorld2D()), _options.AirInteractOvershootMeters,
-                    _options.AirInteractOvershootFallbackMs))
+                    _options.AirInteractOvershootFallbackMs, dashed: _dashSegmentsDone > 0))
                 {
                     double pScore = (_vision as ChestPerceptionEngine)?.LastPromptScore ?? -1;
                     double dist = _position.DistanceTo(Chest.ToWorld2D());

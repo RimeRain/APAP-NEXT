@@ -561,12 +561,13 @@ public static class ChestFlightMath
     public static bool ShouldFallbackAirInteract(
         bool flying, bool awaitingReward, bool hasReward, bool hasThreat, bool alreadyUsed, long elapsedMs,
         int fallbackMs, bool promptVisible = true, int? promptGoneFallbackMs = null,
-        double? distanceToChestMeters = null, double overshootMeters = double.PositiveInfinity, int? overshootFallbackMs = null)
+        double? distanceToChestMeters = null, double overshootMeters = double.PositiveInfinity, int? overshootFallbackMs = null,
+        bool dashed = true)
     {
         int limit;
         if (promptVisible)
             limit = fallbackMs;
-        else if (distanceToChestMeters is { } dist && double.IsFinite(dist) && dist > overshootMeters && overshootFallbackMs is { } overMs)
+        else if (dashed && distanceToChestMeters is { } dist && double.IsFinite(dist) && dist > overshootMeters && overshootFallbackMs is { } overMs)
             limit = Math.Max(fallbackMs, Math.Min(overMs, promptGoneFallbackMs ?? overMs));
         else
             limit = Math.Max(fallbackMs, promptGoneFallbackMs ?? fallbackMs);

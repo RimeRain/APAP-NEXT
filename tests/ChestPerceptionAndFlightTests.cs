@@ -790,5 +790,9 @@ internal static partial class Program
               !ChestFlightMath.CanDashAfterBearingTurnCap(22.0, 12.0) &&
               !ChestFlightMath.CanDashAfterBearingTurnCap(double.NaN, 12.0),
             "bearing turn-cap fallback allows small residual offset and rejects large or invalid offsets");
+        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2800, 2000, false, 7500, 3.6, 3.5, 2500, dashed: false) &&
+              ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2800, 2000, false, 7500, 3.6, 3.5, 2500, dashed: true) &&
+              ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2100, 2000, true, 7500, 3.6, 3.5, 2500, dashed: false),
+            "non-dashed viewpoint F waits full prompt-gone window while dashed overshoot and still-visible F keep fast fallback");
     }
 }

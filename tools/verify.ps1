@@ -97,6 +97,9 @@ try {
         foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sha256") {
             $hostHashes[$line.Substring(66)] = $line.Substring(0,64)
         }
+        foreach ($inputName in 'ChildHost.patch', 'SessionCompatibility.cs', 'build-child.ps1', 'ChildHost.sha256') {
+            $required += "notices/child-session/$inputName.txt"
+        }
         $required += @($hostHashes.Keys) + @('notices/child-session/LICENSE.txt', 'System.Windows.Forms.dll',
             'System.Windows.Forms.Primitives.dll', 'System.ServiceProcess.ServiceController.dll', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll')
     }

@@ -7,7 +7,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Apap.Windows;
 
-public sealed record SessionEnvironmentItem(string Key, bool Ok, string? Detail = null);
+public sealed record SessionEnvironmentItem(string Key, bool Ok, string? Detail = null,
+    bool Experimental = false, string? Reason = null);
 public sealed record SessionEnvironmentReport(bool Ready, bool CanRepair, bool CanRestore,
     IReadOnlyList<SessionEnvironmentItem> Items, string? Error = null);
 
@@ -33,13 +34,13 @@ public static class SessionEnvironment
             }
         }
 
-        bool system = Read(Supported), child = Read(ChildEnabled);
+        SessionEnvironmentItem system = new("system", false, Reason: "session.system.unknown");
+        Read(() => (system = CheckSystem()).Ok);
+        bool child = Read(ChildEnabled);
         bool term = Read(() => Running(Term)), schedule = Read(() => Running(Schedule));
         bool gpu = Read(() => Value(Policy, Gpu) is 1);
         bool host = Read(ValidHost), runtime = Read(DesktopRuntime);
-        var version = Environment.OSVersion.Version;
-        string windows = $"Windows {(version.Build >= 22000 ? 11 : version.Major)} · {version.Build} · {RuntimeInformation.OSArchitecture}";
-        SessionEnvironmentItem[] items = [new("system", system, windows), new("child", child), new("term", term),
+        SessionEnvironmentItem[] items = [system, new("child", child), new("term", term),
             new("schedule", schedule), new("gpu", gpu), new("host", host), new("runtime", runtime)];
         bool restore = Read(() =>
         {
@@ -49,7 +50,7 @@ public static class SessionEnvironment
             error = "session.backupConflict";
             return false;
         });
-        bool fix = system && !(child && term && schedule && gpu);
+        bool fix = system.Ok && !(child && term && schedule && gpu);
         if (fix && !term && !Read(LocalOnly)) error ??= "session.remotePolicy";
         return new(items.All(i => i.Ok), fix && error == null, restore, items, error);
     }
@@ -63,15 +64,21 @@ public static class SessionEnvironment
         return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
     }
 
-    static bool Supported()
+    internal static SessionEnvironmentItem CheckSystem()
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(6, 2) || RuntimeInformation.OSArchitecture != Architecture.X64
-            || Value(Policy, "fDenyTSConnections") is 1) return false;
-        if (SLGetWindowsInformationDWORD("TerminalServices-RemoteConnectionManager-AllowRemoteConnections",
-            out uint allowed) == 0) return allowed != 0;
-        string[] excluded = ["Core", "Home", "Starter", "Cloud"];
-        return Value(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID") is string edition
-            && !excluded.Any(prefix => edition.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        const string current = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        var version = Environment.OSVersion.Version;
+        var arch = RuntimeInformation.OSArchitecture;
+        var edition = Value(current, "EditionID") as string;
+        var release = Value(current, "DisplayVersion") as string;
+        int? remote = SLGetWindowsInformationDWORD("TerminalServices-RemoteConnectionManager-AllowRemoteConnections",
+            out uint allowed) == 0 ? (int)allowed : null;
+        var result = SessionCompatibility.Evaluate(version, arch, edition, Value(Policy, "fDenyTSConnections"), remote);
+        string name = edition?.StartsWith("Server", StringComparison.OrdinalIgnoreCase) == true
+            ? "Windows Server" : $"Windows {(version.Build >= 22000 ? 11 : version.Major)}";
+        string detail = string.Join(" · ", new[] { name, edition, release, version.Build.ToString(), arch.ToString() }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        return new("system", result.Ok, detail, result.Experimental, result.Reason);
     }
 
     static bool LocalOnly() => Value(Policy, "fDenyTSConnections") == null && Value(Terminal, "fDenyTSConnections") is 1;

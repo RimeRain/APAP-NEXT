@@ -41,11 +41,23 @@ public sealed partial class GroundTravel
         if (!OwesMovingHold) return Arrival.Confirmed;
         long now = run.NowMs;
         if (!_legMeters.HasValue && !StartLeg(run, now)) return Skip(run, "nav.heightUnavailable");
-        double left = _vertical.RemainingMeters(_legMeters!.Value, AltitudeMode.Smooth);
+        double left = _vertical.RemainingMeters;
         _legMeters = null;
         _vertical.Cancel();
         if (left == 0) return Arrival.Confirmed;
         return FinishDisplacement(run, left);
+    }
+
+    private bool StartStationaryHold(double seconds, RunContext run, double extra)
+    {
+        long at = run.NowMs;
+        // Generated chest commands encode distances as reference seconds. Mixed input is authored time.
+        if (VerticalMotion.StationaryHold(_game.Speed, at, seconds, extra, _game.Hud.Sprinting, Mixed) is not double hold)
+            return false;
+        if (hold == 0) return true;
+        _vertical.Start(hold);
+        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
+        return true;
     }
 
     private Arrival FinishDisplacement(RunContext run, double meters)

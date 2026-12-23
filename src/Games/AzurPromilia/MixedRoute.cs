@@ -99,7 +99,7 @@ public static class MixedRoute
                 if (action == null || action.Automatic != null) throw new DataError("convert.action");
                 if (action.Kind is "ascend" or "descend")
                 {
-                    if (action.Seconds is not (> 0 and <= 30) || action.Mode is not (AltitudeMode.Stop or AltitudeMode.Smooth))
+                    if (action.Seconds is not (> 0 and <= FlightSpeed.MaxReferenceSeconds) || action.Mode is not (AltitudeMode.Stop or AltitudeMode.Smooth))
                         throw new DataError("route.flight");
                     if (action.HoldMeters is double amount)
                     {

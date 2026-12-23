@@ -439,8 +439,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         double descend = Math.Max(0.0, cruiseAlt - toTargetAlt);
         double timeSec =
             hDist / _options.HorizontalCruiseMetersPerSecond +
-            (climb / _options.AscendMetersPerSecond) * _options.ClimbTimePenaltyMultiplier +
-            (descend / _options.DescendMetersPerSecond) * _options.DescendTimePenaltyMultiplier;
+            FlightSpeed.Seconds(climb) * _options.ClimbTimePenaltyMultiplier +
+            Math.Abs(FlightSpeed.Seconds(-descend)) * _options.DescendTimePenaltyMultiplier;
         return new LegCost(timeSec, hDist, climb, descend);
     }
 
@@ -667,10 +667,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                         bool canMergeIntoDeparture = !checkpoints.ContainsKey(departureWaypointIdx) && dep.AltitudeSeconds >= 0;
                         if (canMergeIntoDeparture)
                         {
-                            double extraClimbSec = dep.AltitudeSeconds > 0
-                                ? Math.Max(0, climbSec - _options.AscendDeadSeconds)
-                                : climbSec;
-                            double mergedSec = Math.Clamp(dep.AltitudeSeconds + extraClimbSec, -_options.MaxAltitudeCommandSeconds, _options.MaxAltitudeCommandSeconds);
+                            double combined = FlightSpeed.Meters(dep.AltitudeSeconds, AltitudeMode.Stop) +
+                                FlightSpeed.Meters(climbSec, AltitudeMode.Stop);
+                            double mergedSec = Math.Min(FlightSpeed.Seconds(combined), _options.MaxAltitudeCommandSeconds);
                             waypoints[departureWaypointIdx] = dep with { AltitudeSeconds = Math.Round(mergedSec, 2), AltitudeMode = AltitudeMode.Stop };
                         }
                         else
@@ -747,12 +746,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
     private double ComputeAltitudeSeconds(double deltaMeters)
     {
         if (Math.Abs(deltaMeters) < 0.05) return 0;
-        bool up = deltaMeters > 0;
-        double rate = up ? _options.AscendMetersPerSecond : _options.DescendMetersPerSecond;
-        double dead = up ? _options.AscendDeadSeconds : _options.DescendDeadSeconds;
-        double raw = Math.Abs(deltaMeters) / rate;
-        if (raw < _options.MinAltitudeCommandSeconds) return 0;
-        double total = Math.CopySign(Math.Clamp(dead + raw, 0, _options.MaxAltitudeCommandSeconds), deltaMeters);
+        double seconds = FlightSpeed.Seconds(deltaMeters);
+        if (Math.Abs(seconds) < _options.MinAltitudeCommandSeconds) return 0;
+        double total = Math.Clamp(seconds, -_options.MaxAltitudeCommandSeconds, _options.MaxAltitudeCommandSeconds);
         return Math.Round(total, 2);
     }
 

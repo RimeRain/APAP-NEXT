@@ -127,7 +127,6 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(MaxStandingSlopeRatio) || MaxStandingSlopeRatio is < 0 or > 2.0 ||
             MaxStandingSlopeDeltaMeters < SurfaceToleranceMeters || MaxStandingSlopeDeltaMeters > 20.0 ||
             MaxVerticalHoldMs is < 500 or > 2000 ||
-            MaxVerticalHoldMs <= (int)Math.Ceiling(Math.Max(Flight.AscendDeadSeconds, Flight.DescendDeadSeconds) * 1000) + 100 ||
             !double.IsFinite(EmptyTouchdownDepthMeters) || EmptyTouchdownDepthMeters is < 1.0 or > 20.0 ||
             EmptyTouchdownMaxHoldMs is < 500 or > 2500 ||
             EmptyTouchdownSettleMs is < 100 or > 1500 ||
@@ -223,21 +222,22 @@ public static class ChestFlightMath
         return validGround ?? chestZ;
     }
 
-    public static double AfterPulse(double altitude, double seconds, ChestPlannerOptions flight) =>
-        altitude + seconds * (seconds > 0 ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond);
+    // Legacy pulses represent steady motion. Only a complete hold pays startup time.
+    private static double PulseRate(double signedValue) =>
+        FlightSpeed.PredictVerticalSpeed(FlightSpeed.ReferencePanel,
+            signedValue > 0 ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Stop)!.Value;
 
-    // Stop-mode vertical holds include FlightSpeed's measured startup dead time before steady-state rate applies.
-    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight, double? effectiveSpeed = null)
+    public static double AfterPulse(double altitude, double seconds, ChestPlannerOptions flight) =>
+        altitude + Math.Abs(seconds) * PulseRate(seconds);
+
+    public static int VerticalMs(double delta, ChestHandoffOptions options)
     {
-        if (seconds == 0) return altitude;
-        bool up = seconds > 0;
-        double dead = up ? flight.AscendDeadSeconds : flight.DescendDeadSeconds;
-        double effective = Math.Max(0, Math.Abs(seconds) - dead);
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = (up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond) * speedScale;
-        return altitude + Math.CopySign(effective * rate, seconds);
+        if (!double.IsFinite(delta) || Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
+        return Math.Sign(delta) * (int)Math.Clamp(Math.Round(1000 * delta / PulseRate(delta)), 1, options.VerticalPulseMs);
     }
+
+    public static double AfterHold(double altitude, double seconds, ChestPlannerOptions flight, double? effectiveSpeed = null) =>
+        altitude + FlightSpeed.Meters(seconds, AltitudeMode.Stop) * FlightSpeed.Scale(effectiveSpeed);
 
     // GroundTravel has already consumed the arrival waypoint's signed AltitudeSeconds.
     public static double ArrivalZ(double takeoffGroundZ, ReadOnlySpan<Waypoint> throughArrival, ChestHandoffOptions options,
@@ -253,36 +253,18 @@ public static class ChestFlightMath
         return z;
     }
 
-    public static int VerticalMs(double delta, ChestHandoffOptions options)
-    {
-        if (Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
-        double speed = delta > 0 ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond;
-        return Math.Sign(delta) * (int)Math.Clamp(Math.Round(1000 * Math.Abs(delta) / speed), 1, options.VerticalPulseMs);
-    }
-
-    // Computes a single continuous hold duration matching AfterHold startup dead time and steady-state speed.
     public static int VerticalHoldMs(double delta, ChestHandoffOptions options, double? effectiveSpeed = null)
     {
         if (!double.IsFinite(delta) || Math.Abs(delta) <= options.AltitudeToleranceMeters) return 0;
-        bool up = delta > 0;
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = (up ? options.Flight.AscendMetersPerSecond : options.Flight.DescendMetersPerSecond) * speedScale;
-        double dead = up ? options.Flight.AscendDeadSeconds : options.Flight.DescendDeadSeconds;
-        int rawMs = (int)Math.Round(1000 * (dead + Math.Abs(delta) / rate));
-        return Math.Sign(delta) * Math.Clamp(rawMs, 1, options.MaxVerticalHoldMs);
+        return Math.Sign(delta) * HoldMs(delta, effectiveSpeed, 1, options.MaxVerticalHoldMs);
     }
 
-    public static int TouchdownHoldMs(double depthMeters, double? effectiveSpeed, ChestHandoffOptions options)
-    {
-        if (!double.IsFinite(depthMeters) || depthMeters <= 0) return 0;
-        double speedScale = effectiveSpeed is { } s && double.IsFinite(s) && s is > 300 and < 2500
-            ? Math.Clamp(s / 900.0, 0.55, 1.85) : 1.0;
-        double rate = options.Flight.DescendMetersPerSecond * speedScale;
-        double dead = options.Flight.DescendDeadSeconds;
-        int rawMs = (int)Math.Round(1000 * (dead + depthMeters / rate));
-        return Math.Clamp(rawMs, 200, options.EmptyTouchdownMaxHoldMs);
-    }
+    public static int TouchdownHoldMs(double depthMeters, double? effectiveSpeed, ChestHandoffOptions options) =>
+        !double.IsFinite(depthMeters) || depthMeters <= 0 ? 0 :
+            HoldMs(-depthMeters, effectiveSpeed, 200, options.EmptyTouchdownMaxHoldMs);
+
+    private static int HoldMs(double delta, double? speed, int min, int max) =>
+        (int)Math.Clamp(Math.Round(1000 * Math.Abs(FlightSpeed.Seconds(delta / FlightSpeed.Scale(speed)))), min, max);
 
     // Dense 7x7 (49-point, +-1.5m at 0.5m step) walkability, ground-obstacle, and flatness audit within 4.0m drop.
     // Ignores overhead roofs/canopies above viewpointZ so open ground beneath high trees remains eligible.
@@ -440,10 +422,7 @@ public static class ChestFlightMath
     {
         double delta = clearLaunchLiftMeters - flight.TakeoffInitialLiftMeters;
         if (!double.IsFinite(delta) || Math.Abs(delta) <= 0.25) return 0;
-        bool up = delta > 0;
-        double rate = up ? flight.AscendMetersPerSecond : flight.DescendMetersPerSecond;
-        double dead = up ? flight.AscendDeadSeconds : flight.DescendDeadSeconds;
-        return Math.CopySign(Math.Round(dead + Math.Abs(delta) / rate, 2), delta);
+        return Math.Round(FlightSpeed.Seconds(delta), 2);
     }
 
     public static bool MatchesWalkBearing(WorldPoint position, WorldPoint chest, double? heading,

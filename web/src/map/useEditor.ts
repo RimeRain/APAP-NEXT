@@ -8,7 +8,7 @@ import type { Atlas, Point, Route, Waypoint } from '../model'
 import { t } from '../text'
 import { notify, useAction, validNumber } from '../ui'
 import { useWorkspace } from '../workspace'
-import { editorGroup, editWaypoint, insideAtlas, newWaypoint, validDefaults, validVertical, validDraft } from '../routes'
+import { maxReferenceSeconds, editorGroup, editWaypoint, insideAtlas, newWaypoint, validDefaults, validVertical, validDraft } from '../routes'
 
 export const waypointLimits = {
   radius: { min: 0.5, max: 60 },
@@ -23,7 +23,7 @@ export function validWaypoint(point: Waypoint) {
   const s = point.station
   return Number.isFinite(point.x) && Number.isFinite(point.y)
     && (!point.actions || point.actions.every(a => a.kind !== 'ascend' && a.kind !== 'descend'
-      || validNumber(a.seconds ?? NaN, { min: 0.001, max: 30 }) &&
+      || validNumber(a.seconds ?? NaN, { min: 0.001, max: maxReferenceSeconds }) &&
         (a.holdMeters == null || validNumber(a.holdMeters, { min: 0.001 }))))
     && validNumber(point.radius, waypointLimits.radius) && validNumber(point.layer, waypointLimits.layer)
     && validNumber(point.dwellSeconds ?? 0, { min: 0, max: 600 })

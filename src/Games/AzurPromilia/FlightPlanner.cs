@@ -171,7 +171,7 @@ public static partial class FlightPlanner
         for (int j = 0; j < result.Count; j++)
         {
             var p = result[j];
-            if (!(Math.Abs(p.AltitudeSeconds) <= 30)) return null;
+            if (!(Math.Abs(p.AltitudeSeconds) <= FlightSpeed.MaxReferenceSeconds)) return null;
             if (p.AltitudeSeconds == 0) continue;
             if (p.AltitudeMode == AltitudeMode.Smooth && j + 1 < result.Count) moving++;
             else stops++;
@@ -228,7 +228,7 @@ public static partial class FlightPlanner
     }
 
     private static double Capacity(double distance, bool up) =>
-        Math.Abs(FlightSpeed.Meters((up ? 1 : -1) * Math.Clamp(distance / Forward, 0, 30), AltitudeMode.Smooth));
+        Math.Abs(FlightSpeed.Meters((up ? 1 : -1) * Math.Max(distance / Forward, 0), AltitudeMode.Smooth));
 
     private static bool Sample(List<Node> nodes, Waypoint target, int index, double end,
         Func<WorldPoint, double?> elevation, FlightLayers? layers, double offset, double units, CancellationToken cancel)

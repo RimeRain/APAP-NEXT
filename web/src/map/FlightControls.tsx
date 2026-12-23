@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSnapshot } from '../bridge'
 import type { Waypoint } from '../model'
+import { maxReferenceSeconds } from '../routes'
 import { t } from '../text'
 import { Field, Numeric, Segments } from '../ui'
 import { holdStart, holdOffset } from './flightPlan'
@@ -39,11 +40,10 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
 }) {
   const snapshot = useSnapshot()
   const panel = snapshot?.flightSpeed
-  const patrol = !direction
   const sign = direction ?? 1
   const speed = panel ?? 900
-  const distance = (s: number) => sign * meters(sign * s, mode, patrol || amount != null)
-  const local = (s: number, inverse = false) => sign * flightTime(sign * s, mode, mode, speed, inverse, patrol)
+  const distance = (s: number) => sign * meters(sign * s, mode)
+  const local = (s: number, inverse = false) => sign * flightTime(sign * s, mode, mode, speed, inverse)
   const measured = mode === 'smooth' ? snapshot?.flightMovingRate : snapshot?.flightStopRate
   const estimate = amount != null ? sign * distanceTime(sign * amount, mode, speed, measured) : local(seconds)
   const tiny = seconds !== 0 && distance(seconds) === 0
@@ -55,7 +55,7 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
     { n: Math.round(speed) })
   return <div className="lift-entry">
     <Field label={label}>
-      <Numeric key={unit} min={direction ? .001 : convert(-30)} max={convert(30)} value={value}
+      <Numeric key={unit} min={direction ? .001 : convert(-maxReferenceSeconds)} max={convert(maxReferenceSeconds)} value={value}
         onChange={v => change(rounded(unit === 'meters' ? sign * duration(sign * v, mode)
           : unit === 'local' ? local(v, true) : v), unit, v)}/>
     </Field>
@@ -63,7 +63,7 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
       items={[{ key: 'meters', title: t('profile.unitMeters') }, { key: 'reference', title: t('mixed.sec') },
         ...(panel && panel !== 900 ? [{ key: 'local' as const, title: t('profile.local') }] : [])]}/>
     {tiny && <small>{t('profile.tap', { s: seconds })}</small>}
-    {Math.abs(estimate) > 30 && <small className="warn-ink">{t('profile.limitHold')}</small>}
+    {Math.abs(seconds) > maxReferenceSeconds && <small className="warn-ink">{t('profile.limitHold')}</small>}
   </div>
 }
 
@@ -105,15 +105,15 @@ export function HoldFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         { key: 'time', title: t('profile.manual') }]}/>
     <LiftMode mode={mode} canMove={!last} change={next => {
       if (pin || wp.holdMeters != null) patch({ altitudeMode: next })
-      else patch({ altitudeMode: next, altitudeSeconds: rounded(flightTime(seconds, mode, next, 900, false, true)) })
+      else patch({ altitudeMode: next, altitudeSeconds: rounded(flightTime(seconds, mode, next, 900)) })
     }}/>
     {pin ? <>
       <Field label={t(control === 'z' ? 'profile.targetZ' : target === ed.index ? 'profile.hereClearance' : 'profile.nextClearance')}>
         <Numeric key={control} min={control === 'z' ? -2000 : 0} max={5000} value={pin.z ?? pin.aboveGround!}
           onChange={v => patch({ holdTarget: control === 'z' ? { z: v, tolerance: pin.tolerance } : { aboveGround: v, tolerance: pin.tolerance } }, control)}/>
       </Field>
-      {Math.abs(estimate) > 30 && <small className="warn-ink">{t('profile.limitHold')}</small>}
-      {Number.isFinite(seconds) && Math.abs(seconds) <= 30
+      {Math.abs(seconds) > maxReferenceSeconds && <small className="warn-ink">{t('profile.limitHold')}</small>}
+      {Number.isFinite(seconds) && Math.abs(seconds) <= maxReferenceSeconds
         ? <small>{t('profile.compiled', { m: distance.toFixed(2), local: estimate.toFixed(2) })}</small>
         : <small role="alert" className="danger">{t('profile.unresolved')}</small>}
     </> : <>

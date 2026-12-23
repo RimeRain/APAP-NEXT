@@ -42,6 +42,8 @@ internal static partial class Program
         Check(Time(flight) == new PatrolDuration(30000, 0), "different mode uses flight, teleport and dwell fallback");
         var start = timed.Points[0] with { Kind = WaypointKind.Takeoff, AltitudeSeconds = 4 };
         var hold = timed with { Points = [start, timed.Points[1]] };
+        Check(Time(hold with { Points = [start with { AltitudeSeconds = -65 }, timed.Points[1]] }).DurationMs == 95000,
+            "patrol estimate includes the entire long descent");
         var moving = hold with { Points = [start with { AltitudeMode = AltitudeMode.Smooth }, timed.Points[1]] };
         Check(Time(hold).DurationMs == 34000 && Time(moving).DurationMs == 30000 &&
             Time(hold, 800).DurationMs - Time(moving, 800).DurationMs > 4000,

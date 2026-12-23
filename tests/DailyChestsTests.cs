@@ -91,7 +91,7 @@ internal static partial class Program
         foreach (var (index, stop) in stops)
         {
             double target = stop.ChestPosition.Z + stop.ViewpointAltitudeAboveChestMeters;
-            Check(ChestFlightMath.VerticalMs(target - Arrival(segment, index), handoff) == 0,
+            Check(ChestFlightMath.VerticalHoldMs(target - Arrival(segment, index), handoff) == 0,
                 "rounding never requests an upward correction at these cave stops");
         }
         var multiple = segment with { TouchdownResetsByWaypointIndex = new Dictionary<int, CaveTouchdownResetSpec>

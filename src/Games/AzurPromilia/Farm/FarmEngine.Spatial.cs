@@ -143,18 +143,18 @@ public sealed partial class FarmEngine
         if (_verticalAt == 0)
         {
             if (VerticalMotion.Plan(_game.Speed, now, delta, point.Vertical?.Tolerance ?? .1,
-                _adjustments, !inside) is not double seconds) return Failed(run, "nav.heightUnavailable");
-            if (seconds == 0)
+                _adjustments, !inside, _game.Hud.Sprinting) is not { } plan) return Failed(run, "nav.heightUnavailable");
+            if (plan.Seconds == 0)
             {
                 if (!_departure) return null;
                 _departure = false;
                 _adjustments = 0;
                 return FarmStep.Running;
             }
-            _vertical.Start(seconds);
+            _vertical.StartDistance(plan);
             _verticalAt = now;
             _adjustments++;
-            run.Log.Add("nav.flightHold", $"point={(_departure ? 1 : _index + 1)} precise={predicted.HasValue} target={target:F2} delta={delta:F2} hold={seconds:F3}s");
+            run.Log.Add("nav.flightHold", $"point={(_departure ? 1 : _index + 1)} precise={predicted.HasValue} target={target:F2} delta={delta:F2} hold={plan.Seconds:F3}s");
         }
         else if (_vertical.Pending && predicted.HasValue && _vertical.Reached(delta))
         {

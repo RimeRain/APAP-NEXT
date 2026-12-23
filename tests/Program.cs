@@ -476,7 +476,7 @@ internal static partial class Program
         Check(plan.Legs.Length == 2 && plan.Legs.All(x => !x.Gap && x.Travel == Travel.Air), "flight preview");
         Close(plan.Distance, Math.Sqrt(20), "flight length");
         foreach (var bad in new Route[] {sample with { Loop = true }, sample with { Flight = false },
-            sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = 31 }] },
+            sample with { Points = [air] }, sample with { Points = [takeoff, air with { AltitudeSeconds = FlightSpeed.MaxReferenceSeconds + 1 }] },
             sample with { Points = [takeoff, air with { Travel = Travel.Ground }] }})
         {
             bool rejected = false;

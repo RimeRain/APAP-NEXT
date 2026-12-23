@@ -36,14 +36,7 @@ public sealed partial class ChestHandoffController
         if (!double.IsFinite(delta) || Math.Abs(delta) <= _options.AltitudeToleranceMeters) return false;
         long now = run.NowMs;
         var (ms, meters) = _game.StationaryAdjustment(now, delta, _options.MaxVerticalHoldMs);
-        if (ms <= 0)
-        {
-            double? speed = EffectiveFlightSpeed(now);
-            int fallbackMs = ChestFlightMath.VerticalHoldMs(delta, _options, speed);
-            if (fallbackMs == 0) return false;
-            ms = Math.Abs(fallbackMs);
-            meters = ChestFlightMath.AfterHold(_z, fallbackMs / 1000.0, _options.Flight, speed) - _z;
-        }
+        if (ms <= 0) return false;
         ClearWait();
         string binding = delta > 0 ? "jump" : "descend";
         double before = _z;

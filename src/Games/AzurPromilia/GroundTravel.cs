@@ -37,6 +37,7 @@ public sealed partial class GroundTravel : IRouteTravel
     private long? _dwellStart;
     private int _adjustments;
     private double? _movingLimit;
+    private FlightDisplacement _movingAction;
     private double _ridge, _movingDelta;
     private long _movingStart, _movingEnd, _movingUntil, _switchAfter;
     private bool _checkedLeg;
@@ -258,6 +259,7 @@ public sealed partial class GroundTravel : IRouteTravel
         {
             // Settle the preceding interval before a new HUD estimate can change its rate.
             _height?.Advance(frame.CapturedMs);
+            _vertical.Advance(frame.CapturedMs);
             var (food, sample) = _game.Hud.Observe(frame, scene, token, calibrating: true,
                 cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.LightEffect(frame.CapturedMs));
             if (food is { } ratio) _game.Speed.Food(ratio);
@@ -449,7 +451,7 @@ public sealed partial class GroundTravel : IRouteTravel
                     // Apply departure correction separately before an opposite command.
                     _movement.Halt(run, true);
                     _arrived = true;
-                    StartStationaryHold(adjustment, run, lift);
+                    if (!StartStationaryHold(adjustment, run, lift)) return Skip(run, "nav.heightUnavailable");
                     return Arrival.Approaching;
                 }
                 return FinishFlight(target, run, lift);
@@ -625,13 +627,16 @@ public sealed partial class GroundTravel : IRouteTravel
             if (lease == 0 || !_movement.Cruising(now)) return;
             _movingDelta = limit - start;
             if (Math.Abs(_movingDelta) <= target.Vertical!.Tolerance ||
-                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now) is not double seconds)
+                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now, _game.Hud.Sprinting) is not double seconds)
             {
                 _movingLimit = null;
                 return;
             }
             _movingStart = now;
-            _movingEnd = now + (long)Math.Round(Math.Abs(seconds) * 1000);
+            int duration = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
+            _movingEnd = now + duration;
+            _movingAction = new(_movingDelta, AltitudeMode.Smooth, duration,
+                _game.Hud.Sprinting ? null : _game.Speed.MeasuredRate(AltitudeMode.Smooth, now));
             run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s");
         }
         else if (lease == 0 || now > _movingUntil || now >= _movingEnd || (_movingDelta > 0 ? start >= limit : start <= limit))
@@ -644,7 +649,8 @@ public sealed partial class GroundTravel : IRouteTravel
         _movingUntil = now + ms;
         _switchAfter = _movingUntil + 400;
         run.Send(new(InputKind.Hold, _game.Settings.Bindings[up ? "jump" : "descend"], ms));
-        _height?.Hold(now, ms, up ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Smooth);
+        _height?.Hold(now, ms, up ? VerticalDirection.Up : VerticalDirection.Down, AltitudeMode.Smooth,
+            _movingAction, (int)(now - _movingStart));
     }
 
     private void EndMovingHold(long now, RunContext? run = null)
@@ -660,7 +666,7 @@ public sealed partial class GroundTravel : IRouteTravel
         long end = Math.Min(now, _movingUntil);
         _height?.Release(end);
         // Fast mode uses the scheduled budget, never the live altimeter. Charge only the consumed portion.
-        _plannedZ += FlightSpeed.MovingBudget(_movingDelta, _movingEnd - _movingStart, end - _movingStart);
+        _plannedZ += _movingDelta - _movingAction.PlannedRemaining((int)(end - _movingStart));
         _movingUntil = 0;
         _movingLimit = null;
         if (end >= _movingEnd && _target is { Kind: WaypointKind.Pass, Vertical: { } vertical } &&
@@ -693,24 +699,16 @@ public sealed partial class GroundTravel : IRouteTravel
             if (!_atDestination || _position.Position.DistanceTo(point.Position) > point.Radius)
                 return Arrival.Approaching;
         }
-        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly) is not double seconds)
+        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly, _game.Hud.Sprinting) is not { } plan)
             return Skip(run, "nav.heightUnavailable");
-        if (seconds == 0) return null;
+        if (plan.Seconds == 0) return null;
         _movement.Halt(run, true);
         _dwellStart = null;
-        _vertical.Start(seconds);
+        _vertical.StartDistance(plan);
         _plannedZ = goal;
         _adjustments++;
-        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop precise={predicted.HasValue} target={goal:F2} delta={delta:F2} hold={seconds:F3}s");
+        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop precise={predicted.HasValue} target={goal:F2} delta={delta:F2} hold={plan.Seconds:F3}s");
         return Arrival.Approaching;
-    }
-
-    private void StartStationaryHold(double seconds, RunContext run, double extra)
-    {
-        long at = run.NowMs;
-        double hold = _game.Speed.Duration(seconds, AltitudeMode.Stop, at, extra);
-        _vertical.Start(hold);
-        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
     }
 
     private Arrival FinishFlight(Waypoint point, RunContext run, double extra = 0)
@@ -720,7 +718,7 @@ public sealed partial class GroundTravel : IRouteTravel
         if (_commandLaunch == null || point.AltitudeSeconds == 0 && extra == 0) return Arrival.Confirmed;
         _movement.Halt(run, true);
         if (Mixed && point.HoldMeters is double meters) return FinishDisplacement(run, meters);
-        StartStationaryHold(point.AltitudeSeconds, run, extra);
+        if (!StartStationaryHold(point.AltitudeSeconds, run, extra)) return Skip(run, "nav.heightUnavailable");
         _finishAfterVertical = true;
         return Arrival.Approaching;
     }

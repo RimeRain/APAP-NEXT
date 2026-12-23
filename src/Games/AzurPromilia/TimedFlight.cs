@@ -47,6 +47,13 @@ public sealed partial class TimedFlight : IRouteTravel
         _planner = new GroundPlanner(atlas, route, game.NavMesh);
         _movement = new Movement(game.Settings, _planner, game.Calibration, game.Speed) { Locator = game.Locator };
         _movement.OnRelease = at => _vertical.StopPulse(at);
+        _height = new(game.Speed);
+        if (route.Flight)
+        {
+            game.Spatial.Requested |= SpatialFields.Panel | SpatialFields.Motion | SpatialFields.Terrain;
+            _height.Publish(game.Spatial, () => _returnPoint == null && _correctedZ == null &&
+                _movement.LastClimb == null && (_index != 0 || _departureHandled));
+        }
         if (route.Flight && route.Purpose == RoutePurpose.Patrol &&
             game.NavMesh is { Layers: { } layers } mesh && layers.Matches(atlas))
         {
@@ -55,7 +62,7 @@ public sealed partial class TimedFlight : IRouteTravel
             var marker = first.Teleport is { } tp && string.IsNullOrWhiteSpace(first.BossName)
                 && game.TeleportAt(tp) is { Landing: { } landing } node && new WorldPoint(landing.X * atlas.MetersPerPixel, landing.Y * atlas.MetersPerPixel).DistanceTo(first.Position) < 2
                 ? node.LandingAltitude : null;
-            _originZ = _terrain.Origin(first.Position, marker);
+            _height.Restore(_terrain.Origin(first.Position, marker), 0);
         }
         _anchors = route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
     }
@@ -71,6 +78,9 @@ public sealed partial class TimedFlight : IRouteTravel
 
     public void Target(int index, WorldPoint? lastMeasured, bool continuous, bool lastPoint, Waypoint? localStop = null)
     {
+        // Only a cold checkpoint has no executed actions to replay. A skipped point adds no lift.
+        if (_target == null && index > 0)
+            _height.Restore(_height.Origin, Altitude.Planned(0, _route, index, false));
         _index = index;
         _localStop = localStop != null;
         var point = localStop ?? _route.Points[index];
@@ -150,6 +160,8 @@ public sealed partial class TimedFlight : IRouteTravel
         if (scene == null || frame == null) return Arrival.Approaching;
         if (_route.Flight)
         {
+            // Settle the previous rate up to this capture before applying new HUD evidence.
+            _vertical.Advance(frame.CapturedMs);
             bool climbing = _vertical.SustainedClimb || _correction.SustainedClimb;
             bool sample = _pin == null && !_reviewing && !_rotation.LightEffect(frame.CapturedMs) &&
                 (climbing || _movement.SustainedFlight(frame.CapturedMs));
@@ -171,7 +183,7 @@ public sealed partial class TimedFlight : IRouteTravel
             _movement.Halt(run, false);
             Reobserve();
         }
-        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs));
+        var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
         if (!_game.IsCurrent(frame)) return Arrival.Approaching;
         if (state == LocationState.Unavailable)
             return _returnPoint != null ? Review(run, "location") : Recovery(run, "nav.locationFailed");
@@ -249,6 +261,8 @@ public sealed partial class TimedFlight : IRouteTravel
             {
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
+                if (!_departureHandled && _index == 0)
+                    _height.Restore(_height.Origin, Altitude.TakeoffHeight - (compensate ? Altitude.HoverCompensation : 0));
                 if (!_departureHandled && _launchedAt != 0) _game.Speed.Launch(_launchedAt);
                 _departureHandled = true;
                 if (compensate && (target.HoldTarget != null || target.HoldMeters != null ||
@@ -342,14 +356,10 @@ public sealed partial class TimedFlight : IRouteTravel
     private void StartVertical(double seconds, AltitudeMode mode, RunContext run, double extra, double? residual = null, bool final = false)
     {
         long at = run.NowMs;
-        var action = _vertical.StartRoute(_game.Speed, at, _game.Hud.Sprinting, seconds, mode, extra, residual, final);
+        var action = _vertical.StartRoute(_game.Speed, at, _game.Hud.Sprinting, seconds, mode, extra, residual, final, _height);
         _actionMode = action.Mode;
-        // A resumed hold replaces only the unfinished part already in the profile.
-        double reference = residual ?? (FlightSpeed.Meters(seconds, mode) + extra);
-        _actionMeters = action.Meters;
-        _modelOffset += _actionMeters - reference;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode={_actionMode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={action.Hold:F3}s extra={extra:F1}m " +
-            $"estimate={_actionMeters:F3} rate={_vertical.Rate:F2} " +
+            $"estimate={action.Meters:F3} rate={_vertical.Rate:F2} " +
             $"panel={_game.Speed.Estimate?.Panel.ToString() ?? "fallback"} tp={_position.Teleported} launched={_launchedAt != 0}");
     }
 
@@ -357,7 +367,7 @@ public sealed partial class TimedFlight : IRouteTravel
     {
         int at = Altitude.ReferenceIndex(point, index);
         double? floor = point.HoldTarget?.AboveGround == null ? null :
-            at == 0 ? _originZ : _game.Spatial.Surface(_route.Points[at].Position);
+            at == 0 ? _height.Origin : _game.Spatial.Surface(_route.Points[at].Position);
         return Altitude.Adjustment(point, current, floor);
     }
 
@@ -390,8 +400,6 @@ public sealed partial class TimedFlight : IRouteTravel
             {
                 if (!_game.Speed.FitsHold(meters, _lastPoint ? AltitudeMode.Stop : point.AltitudeMode, run.NowMs, _game.Hud.Sprinting))
                     return Skip(run, "nav.heightUnavailable");
-                // Profile already includes the authored fallback on the next point. Replace it once.
-                _modelOffset += meters - (point.HoldMeters ?? FlightSpeed.Meters(point.AltitudeSeconds, point.AltitudeMode));
             }
             else run.Log.Add("nav.targetFallback", $"point={_index + 1}");
         }

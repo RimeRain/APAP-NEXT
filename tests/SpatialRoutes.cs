@@ -105,6 +105,9 @@ internal static partial class Program
         }
         Check(!legacy.PreviewOnly && legacy.Points[1] is { AltitudeSeconds: -2, Altitude: 100, Vertical: null },
             "legacy time and recorded height retain independent meanings");
+        var longHold = air with { AltitudeSeconds = -65, HoldMeters = FlightSpeed.Meters(-65, AltitudeMode.Stop), AltitudeMode = AltitudeMode.Stop };
+        Check(RoundTrip(migrated with { Points = [takeoff, longHold] }).Points[1].AltitudeSeconds == -65,
+            "long signed meter commands survive validation and serialization");
         foreach (var invalid in new Route[] {
             migrated with { Points = [takeoff, air with { HoldMeters = 1, HoldTarget = new(1, Z: 10) }] },
             migrated with { Points = [takeoff, air with { HoldMeters = 10, AltitudeSeconds = -1 }] },
@@ -112,7 +115,7 @@ internal static partial class Program
             migrated with { Points = [takeoff, pinned.Points[1]] },
             route with { Points = [origin, relative with { HoldMeters = 0 }] },
             migrated with { FlightReference = 800 }, migrated with { Points = [takeoff, absolute] },
-            migrated with { Points = [takeoff, air with { AltitudeSeconds = 31 }] },
+            migrated with { Points = [takeoff, air with { AltitudeSeconds = FlightSpeed.MaxReferenceSeconds + 1 }] },
             configured with { Purpose = RoutePurpose.FarmShiny }, route with { Defaults = new(30, 0, 4) },
             route with { Points = [origin, relative with { Kind = WaypointKind.Pass, DwellSeconds = 5 }] },
             route with { Points = [origin, relative with { DwellSeconds = 601 }] },

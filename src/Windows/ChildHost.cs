@@ -72,6 +72,9 @@ public sealed class ChildHost : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (current != null) throw new InvalidOperationException("session.busy");
+            var system = SessionEnvironment.CheckSystem();
+            if (!system.Ok) throw new InvalidOperationException(system.Reason);
+            Trace.TraceInformation("Child session: {0}, experimental={1}", system.Detail, system.Experimental);
             var path = HostPath;
             using var verified = new VerifiedHost();
             token.ThrowIfCancellationRequested();
@@ -109,9 +112,11 @@ public sealed class ChildHost : IAsyncDisposable
                             throw new InvalidDataException("session.invalidId");
                         return id;
                     }
-                    catch
+                    catch (Exception error)
                     {
                         await host.CloseAsync().ConfigureAwait(false);
+                        if (system.Experimental && error.Message is "session.hostCommand" or "session.hostTimeout")
+                            throw new IOException("session.homeConnectFailed", error);
                         throw;
                     }
                 }, token).ConfigureAwait(false);
@@ -311,6 +316,13 @@ public sealed class ChildHost : IAsyncDisposable
                     if (!reply.GetProperty("ok").GetBoolean())
                     {
                         Trace.TraceError("Child host {0}: {1}", request["cmd"], reply);
+                        if (reply.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+                        {
+                            if (message.GetString() == "Windows credential prompt was canceled.")
+                                throw new IOException("session.credentialsCancelled");
+                            if (message.GetString() == "session.system.unsupported")
+                                throw new IOException("session.environment");
+                        }
                         throw new IOException("session.hostCommand");
                     }
                     return reply.TryGetProperty("data", out var data) ? data : default;

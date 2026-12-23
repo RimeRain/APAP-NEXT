@@ -88,7 +88,6 @@ public sealed partial class RunJournal : IAsyncDisposable
             CREATE TABLE IF NOT EXISTS batch_plans (
                 batch INTEGER NOT NULL, slot INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(batch,slot));
             UPDATE batches SET closed=2 WHERE closed=0;
-            UPDATE runs SET status='task.interrupted' WHERE status='task.running';
             -- The farm batch used to be called farm, before the farm task arrived.
             UPDATE line_events SET scope='farm_shiny' WHERE scope='farm';
             UPDATE discoveries SET origin='farm_shiny:' || substr(origin, 6) WHERE origin LIKE 'farm:%';
@@ -108,12 +107,15 @@ public sealed partial class RunJournal : IAsyncDisposable
             if ((long)check.ExecuteScalar()! == 0)
                 Execute(db, $"ALTER TABLE samples ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0");
         }
-        foreach (var column in new[] { "batch", "slot", "iteration", "retry" })
+        foreach (var column in new[] { "batch", "slot", "iteration", "retry", "interrupted_at" })
         {
             using var check = Query(db, "SELECT count(*) FROM pragma_table_info('runs') WHERE name=$0", column);
             if ((long)check.ExecuteScalar()! == 0)
                 Execute(db, $"ALTER TABLE runs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0");
         }
+        // Recovery time is a conservative retention boundary, not measured task duration.
+        Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         Execute(db, "CREATE INDEX IF NOT EXISTS runs_batch ON runs(plugin,batch,id)");
         var today = DateOnly.FromDateTime(DateTime.Now);
         using (var counts = Query(db, """

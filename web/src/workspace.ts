@@ -4,6 +4,7 @@ import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
+import { scanStart } from './map/patrolTime'
 import { initialPlans, savePlans } from './workflowMemory'
 import { appendJobs, type Library } from './workflowPlan'
 import { routesFor } from './routes'
@@ -11,7 +12,7 @@ import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
 
 export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
-export type Preferences = 'device' | 'keys' | 'map' | 'general'
+export type Preferences = 'device' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
@@ -108,7 +109,7 @@ export function useWorkspaceState() {
   }
   function showDiscoveries(mapId?: string, mark?: Discovery) {
     setDiscoveryTarget({ mapId, mark, group: (mark ? mark.farm : page === 'farm') ? 'farm' : 'patrol' })
-    setAllDates(!!mark && Date.parse(mark.time) < new Date().setHours(0, 0, 0, 0))
+    setAllDates(!!mark && Date.parse(mark.time) < scanStart())
     setHistoryTab('discoveries')
     setHighlight(undefined)
     go('history')

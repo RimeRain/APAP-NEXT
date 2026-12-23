@@ -132,7 +132,8 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     seenMark.current = feedbackMark.sequence
     if (!feedbackMark.file) notify(t('task.captureFeedbackFailed'))
     else if (!feedbackMark.complete) notify(t('diagnostics.partial', { path: feedbackMark.file }))
-    else notify(t(feedbackMark.hasImage ? 'task.captureFeedbackDone' : 'task.captureFeedbackLogOnly', { path: feedbackMark.file }))
+    else if (feedbackMark.reason) notify(t('task.captureFeedbackReason', { reason: t(feedbackMark.reason), path: feedbackMark.file }))
+    else notify(t('task.captureFeedbackDone', { path: feedbackMark.file }))
   }, [feedbackMark])
   const active = data?.state === 'running' || data?.state === 'paused'
   const paused = data?.state === 'paused'
@@ -141,11 +142,13 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     switch (status) {
       case 'device.idle': status = active || starting ? 'session.waitingGame' : 'session.connected'; break
       case 'device.missing': status = 'session.waitingGame'; break
-      case 'device.live': status = 'session.captureLive'; break
       case 'device.noFrame': case 'device.black': status = 'session.captureError'; break
     }
   }
-  const indicator = ['device.live', 'session.connected', 'session.captureLive'].includes(status) ? 'good'
+  if (status === 'device.live' && data?.pageCurrent) {
+    status = data.overlay ? 'vision.overlay' : !data.page || data.page === 'ap.unknown' ? 'vision.unread' : 'vision.recognized'
+  }
+  const indicator = ['vision.recognized', 'session.connected'].includes(status) ? 'good'
     : ['device.noFrame', 'device.black', 'session.captureError'].includes(status) ? 'failed'
       : status === 'session.waitingGame' || data?.device.windowId ? 'paused' : ''
   return <header className="topbar">
@@ -158,7 +161,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     })}</small>}
     {page === 'home' && <><SessionSwitch /><PaletteChoice /></>}
-    {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={t('settings.device')}>
+    {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={`${t(status)} · ${t('settings.device')}`}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
     </button>}

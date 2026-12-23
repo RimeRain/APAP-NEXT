@@ -10,6 +10,13 @@ internal static class Program
     private static readonly string Content = Path.Combine(AppContext.BaseDirectory, "content");
     public static string Text(string key) => _words.GetValueOrDefault(key, key);
 
+    internal static void LoadText()
+    {
+        _words = JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "engine-zh.json"));
+        foreach (var entry in JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "zh-CN.json")))
+            _words.TryAdd(entry.Key, entry.Value);
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -17,13 +24,26 @@ internal static class Program
         int index = Array.IndexOf(args, "--data");
         if (index >= 0 && index + 1 < args.Length) data = Path.GetFullPath(args[index + 1]);
         bool child = args.FirstOrDefault() == "--next-child";
-        if (!child && Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
+        bool restart = args.FirstOrDefault() == "--wait-parent";
+        if (!restart && !child && Elevation.RelaunchIfNeeded(data, index >= 0 && index + 1 < args.Length)) return 0;
         try
         {
-            _words = JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "engine-zh.json"));
-            foreach (var entry in JsonFile.Read<Dictionary<string, string>>(Path.Combine(Content, "ui", "zh-CN.json")))
-                _words.TryAdd(entry.Key, entry.Value);
             if (child) return SessionRpc.WorkerAsync(args, data, Content).GetAwaiter().GetResult();
+            LoadText();
+            if (restart)
+            {
+                if (args.Length != 4 || index != 2 || !int.TryParse(args[1], out int pid) || pid <= 0) return 1;
+                try
+                {
+                    using var parent = System.Diagnostics.Process.GetProcessById(pid);
+                    if (!parent.WaitForExit(60000))
+                    {
+                        MessageBox.Show(Text("session.restartTimeout"), Text("app.title"));
+                        return 1;
+                    }
+                }
+                catch (ArgumentException) { /* Already exited. */ }
+            }
             using var single = new Mutex(true, @"Global\ApapNext.Workbench", out bool first);
             using var legacy = new Mutex(true, @"Local\ApapNext.Workbench", out bool localFirst);
             if (!first || !localFirst)
@@ -93,7 +113,7 @@ internal sealed partial class Shell : Window
         Loaded += async (_, _) => await OpenWeb();
         Closed += (_, _) =>
         {
-            _workspace?.Stop();
+            _workspace?.Stop("exit");
             _closing.Cancel();
             _web?.Dispose();
         };

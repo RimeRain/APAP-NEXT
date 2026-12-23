@@ -395,13 +395,14 @@
     {
       "chest_id": "chest-100-100909",
       "viewpoint_override_map_xy": [
-        -1202.0,
-        285.0
+        -1229.8,
+        203.3
       ],
       "viewpoint_altitude_above_chest_meters": 1.6,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
-      "before_transit_map_xy": [],
+      "before_transit_map_xy": [[-1202.0, 285.0]],
+      "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "manual_f11_mushroom_canopy_c"
     },

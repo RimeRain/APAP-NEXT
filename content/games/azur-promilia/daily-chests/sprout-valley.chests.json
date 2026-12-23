@@ -487,6 +487,14 @@
       "under_canopy": true,
       "is_review_flagged": false,
       "review_reason": "fly_level_to_clear_point_before_climb"
+    },
+    {
+      "chest_id": "chest-100-101010",
+      "viewpoint_override_map_xy": [1187.8, 553.1],
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "exit_policy": "InPlaceTakeoff",
+      "is_review_flagged": false,
+      "review_reason": "manual_f9_route3_chest2_tent_front_viewpoint"
     }
   ],
   "teleports": [

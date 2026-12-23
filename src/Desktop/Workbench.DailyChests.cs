@@ -11,11 +11,14 @@ internal sealed partial class Workbench
     private volatile ChestDisplay? _chestDisplay;
     private volatile string _lastChestTarget = "";
 
-    private AtlasInfo ResolveDiagnosticAtlas(RunView state)
-    {
-        string mapId = state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display
+    private string DiagnosticMap(RunView state) => state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display
             ? display.Map
-            : _runMaps.GetValueOrDefault(state.RouteId, "");
+            : _runMaps.GetValueOrDefault(state.RouteId, _library.Atlas.Id);
+
+    private AtlasInfo ResolveDiagnosticAtlas(RunView state) => ResolveDiagnosticAtlas(DiagnosticMap(state));
+
+    private AtlasInfo ResolveDiagnosticAtlas(string mapId)
+    {
         if (!string.IsNullOrWhiteSpace(mapId) && GameLibrary.Supported(mapId))
         {
             try { return _library.AssetsFor(mapId).Atlas; }
@@ -26,71 +29,48 @@ internal sealed partial class Workbench
 
     private void OnLogAdded(LogLine entry)
     {
-        if (entry.Key is "dailyChests.target" or "dailyChests.handoff" or "dailyChests.result" &&
+        if (entry.Key is "dailyChests.target" or "dailyChests.handoff" or "dailyChests.result" or
+            "dailyChests.sweepEmpty" or "dailyChests.review" &&
             !string.IsNullOrWhiteSpace(entry.Detail))
             _lastChestTarget = $"{entry.Key}: {entry.Detail}";
 
-        if (_closed || _engine == null || _device == null) return;
-
-        if (entry.Key == "dailyChests.sweepCenter")
-        {
-            var centerFrame = _device.Acquire();
-            if (centerFrame == null) return;
-            var centerState = _engine.View();
-            double? centerSpeed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-            _diagnostics.QueueIncidentSnapshot("sweep_center", entry.Detail, centerFrame, centerState,
-                ResolveDiagnosticAtlas(centerState), centerSpeed, isPendingSweepCenter: true, bypassThrottle: true);
-            return;
-        }
-
-        if (entry.Key == "dailyChests.result" && entry.Detail.Contains(" sweep_empty ", StringComparison.Ordinal))
-        {
-            string summaryDetail = $"{entry.Key} {entry.Detail}".Trim();
-            if (_diagnostics.TryCommitPendingSweepEmpty(summaryDetail)) return;
-            var emptyFrame = _device.Acquire();
-            if (emptyFrame == null) return;
-            var emptyState = _engine.View();
-            double? emptySpeed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-            _diagnostics.QueueIncidentSnapshot("sweep_empty", summaryDetail, emptyFrame, emptyState,
-                ResolveDiagnosticAtlas(emptyState), emptySpeed, isSweepEmpty: true, bypassThrottle: true);
-            return;
-        }
+        if (!_settings.Developer || _closed || _engine == null || _device == null) return;
 
         string? reason = entry.Key switch
         {
             "nav.regionPause" => "region_pause",
             "nav.reanchor" or "nav.flightLost" or "nav.stallDetected" => "nav_anomaly",
             "dailyChests.bossEscape" => "boss_escape",
-            "dailyChests.result" when entry.Detail.Contains(" Review ", StringComparison.Ordinal) => "chest_review",
+            "dailyChests.review" => "chest_review",
+            "dailyChests.sweepCenter" => "sweep_center",
+            "dailyChests.sweepEmpty" => "sweep_empty",
             _ => null
         };
         if (reason == null) return;
 
+        var state = _engine.View(false, false);
+        if (reason == "sweep_empty" && _diagnostics.TryCommitPendingSweepEmpty(state, entry.Detail)) return;
         var frame = _device.Acquire();
         if (frame == null) return;
-        var state = _engine.View();
         double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-        _diagnostics.QueueIncidentSnapshot(reason, $"{entry.Key} {entry.Detail}".Trim(), frame, state,
-            ResolveDiagnosticAtlas(state), speed, isSweepEmpty: reason == "sweep_empty");
+        _diagnostics.QueueIncidentSnapshot(reason, entry.Detail, frame, state, ResolveDiagnosticAtlas(state), speed,
+            bypassThrottle: reason is "sweep_center" or "sweep_empty");
     }
 
-    private object BuildDailyChestsDiagnosticSummary(RunView state, DeviceStatus device)
+    private object? BuildDailyChestsDiagnosticSummary(RunView state, DeviceStatus device)
     {
+        if (state.Plugin != DailyChestsActivity.Spec.Id) return null;
         var now = DateTimeOffset.UtcNow;
         var cycle = _chestLedger.ResolveCycleDate(now);
-        string[] completed;
-        lock (_progress)
-        {
-            if (_loadedChestLedgerCycle != cycle) LoadChestLedger(cycle);
-            completed = _chestLedger.CompletedChestIds(cycle).OrderBy(id => id, StringComparer.Ordinal).ToArray();
-        }
+        // Capture only the running activity's in-memory ledger. Never load another cycle on F11.
+        var completed = _chestLedger.CompletedChestIds(cycle).OrderBy(id => id, StringComparer.Ordinal).ToArray();
         var display = _chestDisplay;
-        var (incidents, hasEmpty) = _diagnostics.IncidentStats();
+        var (incidents, hasEmpty) = _diagnostics.IncidentStats(state.StartId);
         return new
         {
             cycleDate = cycle.ToString("yyyy-MM-dd"),
             mapId = display?.Map ?? _library.Atlas.Id,
-            activeSegmentId = display?.Id ?? (state.Plugin == DailyChestsActivity.Spec.Id ? state.RouteId : ""),
+            activeSegmentId = display?.Id ?? state.RouteId,
             activeSegmentTitle = display?.Title ?? "",
             lastChestEvent = _lastChestTarget,
             completedCount = completed.Length,
@@ -187,6 +167,7 @@ internal sealed partial class Workbench
     private DailyChestsFactory.Plan PrepareChests(Job job, GameAssets target, DateOnly cycle)
     {
         _chestDisplay = null;
+        _lastChestTarget = "";
         lock (_progress)
         {
             LoadChestLedger(cycle);

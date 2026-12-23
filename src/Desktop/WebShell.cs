@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Threading;
 using Apap.Windows;
@@ -18,7 +17,26 @@ internal sealed partial class Shell
     private bool _publisher;
     private bool _previewPage;
     private int _pageGeneration;
+    private int _pauseSequence;
     internal int PendingCommands { get; private set; }
+
+    internal void InvalidatePendingControl()
+    {
+        if (_remote == null) return;
+        Interlocked.Increment(ref _pauseSequence);
+        EpochChanged();
+    }
+
+    // Sample on the dispatcher, never enqueue an older value from a stop thread.
+    private void EpochChanged() => Dispatcher.InvokeAsync(SendEpoch);
+
+    private void SendEpoch()
+    {
+        if (_closing.IsCancellationRequested) return;
+        int epoch = _remote == null ? _workspace!.ControlEpoch : _remote.Epoch + Volatile.Read(ref _pauseSequence);
+        try { _web?.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "controlEpoch", epoch })); }
+        catch (InvalidOperationException) { _ready = false; }
+    }
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
@@ -68,11 +86,19 @@ internal sealed partial class Shell
                 _ready = e.IsSuccess;
                 _pageGeneration++;
                 if (!_ready) ShowProblem(T("app.webview"));
+                else SendEpoch();
             };
             core.Navigate(Origin + "index.html");
             if (!_publisher)
             {
                 _publisher = true;
+                if (_remote != null) _remote.EpochChanged += EpochChanged;
+                else _workspace!.EpochChanged += EpochChanged;
+                Closed += (_, _) =>
+                {
+                    if (_remote != null) _remote.EpochChanged -= EpochChanged;
+                    else _workspace!.EpochChanged -= EpochChanged;
+                };
                 StateChanged += (_, _) => _visible = WindowState != WindowState.Minimized && IsVisible;
                 IsVisibleChanged += (_, _) => _visible = IsVisible && WindowState != WindowState.Minimized;
                 _ = Publish();
@@ -95,83 +121,35 @@ internal sealed partial class Shell
         if (uri.Scheme is "blob" or "data") return;
         if (uri.Scheme == "https" && uri.Host == Host && uri.IsDefaultPort && args.Request.Method == "GET") return;
         // The static WebView folder mapping takes precedence over handlers. Keep private image data on its own origin.
-        bool webp = uri.AbsolutePath is "/icons/egg.webp" or "/icons/special.webp";
-        bool icon = webp || uri.AbsolutePath is "/icons/cursor-500185.png" or "/icons/cursor-500360.png";
-        bool cursor = uri.AbsolutePath.StartsWith("/cursors/", StringComparison.Ordinal)
-            && uri.AbsolutePath.EndsWith(".png", StringComparison.Ordinal);
-        bool kibo = uri.AbsolutePath.StartsWith("/kibo/", StringComparison.Ordinal);
-        bool tile = uri.AbsolutePath == "/tile";
-        bool overview = uri.AbsolutePath == "/overview.jpg";
-        bool found = uri.AbsolutePath == "/found.jpg";
-        if (uri.Scheme != "https" || uri.Host != "atlas.next.invalid" || !uri.IsDefaultPort ||
-            (!icon && !cursor && !kibo && !tile && !overview && !found && uri.AbsolutePath != "/current.png") || args.Request.Method != "GET")
+        if (args.Request.Method != "GET" || SessionResource.Parse(uri) is not { } image)
         {
             args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
             return;
         }
+        if (image.Kind == ResourceKind.InvalidTile)
+        {
+            args.Response = core.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "");
+            return;
+        }
         if (_remote != null)
         {
-            ServeGenerated(core, args, () => _remote.Image(uri), tile || icon ? "private, max-age=300" : "no-store");
+            ServeGenerated(core, args, image, () => _remote.Image(uri));
             return;
         }
         if (_workspace == null) return;
-        if (cursor)
+        if (image.Generated)
         {
             var cancel = _closing.Token;
-            ServeGenerated(core, args, () => _workspace.CursorImage(uri.AbsolutePath[9..^4], cancel), "private, max-age=3600");
+            ServeGenerated(core, args, image, () => image.Generate(_workspace, cancel));
             return;
         }
-        if (kibo)
-        {
-            var bytes = _workspace.KiboImage(uri.AbsolutePath);
-            bool jpeg = uri.AbsolutePath.EndsWith(".jpg", StringComparison.Ordinal);
-            args.Response = bytes == null
-                ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
-                : core.Environment.CreateWebResourceResponse(new MemoryStream(bytes, writable: false), 200, "OK",
-                    (jpeg ? "Content-Type: image/jpeg\r\nCache-Control: no-store" : "Content-Type: image/png\r\nCache-Control: private, max-age=300") +
-                    "\r\nX-Content-Type-Options: nosniff");
-            return;
-        }
-        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        var map = query["map"];
-        if (tile)
-        {
-            if (!int.TryParse(query["z"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int z) ||
-                !int.TryParse(query["x"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) ||
-                !int.TryParse(query["y"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
-            {
-                args.Response = core.Environment.CreateWebResourceResponse(null, 400, "Bad Request", "");
-                return;
-            }
-            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasTile(map, z, x, y)));
-            return;
-        }
-        if (overview)
-        {
-            ServeGenerated(core, args, () => Task.FromResult(_workspace.AtlasOverview(map)));
-            return;
-        }
-        if (found)
-        {
-            // A picture kept when a special kibo was found. Only names the workbench handed out resolve to a file.
-            args.Response = _workspace.FoundImage(query["name"] ?? "") is { } shot
-                ? core.Environment.CreateWebResourceResponse(
-                    new FileStream(shot, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), 200, "OK",
-                    "Content-Type: image/jpeg\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff")
-                : core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
-            return;
-        }
-        string? path = icon ? _workspace.IconPath(Path.GetFileName(uri.AbsolutePath))
-            : _workspace.AtlasPath(map);
+        string? path = image.FilePath(_workspace);
         if (path != null)
         {
             try
             {
                 var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-                string cache = !icon && !string.IsNullOrEmpty(query["v"])
-                    ? "private, max-age=31536000, immutable" : "no-store";
-                args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK",
-                    $"Content-Type: {(webp ? "image/webp" : "image/png")}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
+                args.Response = core.Environment.CreateWebResourceResponse(stream, 200, "OK", image.Headers());
                 return;
             }
             catch (IOException) { }
@@ -180,7 +158,7 @@ internal sealed partial class Shell
     }
 
     private async void ServeGenerated(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs args,
-        Func<Task<(byte[] Bytes, string ContentType)?>> render, string cache = "private, max-age=31536000, immutable")
+        SessionResource image, Func<Task<(byte[] Bytes, string ContentType)?>> render)
     {
         var deferral = args.GetDeferral();
         _pending++;
@@ -191,8 +169,7 @@ internal sealed partial class Shell
             args.Response = result == null
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : core.Environment.CreateWebResourceResponse(new MemoryStream(result.Value.Bytes, writable: false),
-                    200, "OK",
-                    $"Content-Type: {result.Value.ContentType}\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff");
+                    200, "OK", image.Headers(result.Value.ContentType));
         }
         catch (Exception error)
         {
@@ -234,11 +211,11 @@ internal sealed partial class Shell
                 _pending++;
                 try
                 {
-                    payload = _remote != null ? await _remote.Ask("tick", new { preview, paint }) : await Task.Run(() =>
+                    payload = _remote != null ? await _remote.Ask("tick", new { preview, paint, fullLogs = prior == null }) : await Task.Run(() =>
                     {
                         _workspace!.PreviewRequested = preview;
                         if (!paint) return null;
-                        var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage);
+                        var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
                         return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
                     }, cancel);
                 }
@@ -256,6 +233,7 @@ internal sealed partial class Shell
             {
                 if (!cancel.IsCancellationRequested)
                 {
+                    prior = null;
                     _workspace?.NoteFault(error);
                     await Task.Delay(850);
                 }
@@ -283,6 +261,7 @@ internal sealed partial class Shell
         {
             "chooseMap" => new OpenFileDialog { Title = T("dialog.map"), Filter = T("filter.image") },
             "chooseExe" => new OpenFileDialog { Title = T("dialog.client"), Filter = T("filter.exe") },
+            "chooseLauncher" => new OpenFileDialog { Title = T("dialog.launcher"), Filter = T("filter.exe") },
             "exportWorkflow" => new SaveFileDialog
             {
                 Title = T("wf.export"), Filter = T("wf.filter"), DefaultExt = ".json",
@@ -303,7 +282,7 @@ internal sealed partial class Shell
         return dialog?.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
-    private async Task<string> InvokeRemote(string id, string command, JsonElement body, string? file, CancellationToken cancel)
+    private async Task<string> InvokeRemote(string id, string command, JsonElement body, string? file, int? epoch, CancellationToken cancel)
     {
         string root = _controller.Root;
         string? folder = command switch
@@ -316,9 +295,13 @@ internal sealed partial class Shell
         string? shot = null;
         if (folder == null)
         {
-            int epoch = _remote!.Epoch;
-            if (command is "start" or "explore" or "resume") await _controller.WaitForView(cancel);
-            string reply = await _remote.Ask("invoke", new { id, command, body, file }, 600, epoch);
+            if (command is "start" or "explore" or "resume")
+            {
+                int pause = Volatile.Read(ref _pauseSequence);
+                await _controller.WaitForView(cancel);
+                if (pause != Volatile.Read(ref _pauseSequence) || epoch != _remote!.Epoch) throw new DataError("error.cancelled");
+            }
+            string reply = await _remote!.Ask("invoke", new { id, command, body, file }, 600, epoch);
             if (command != "copyScreenshot") return reply;
             using var doc = JsonDocument.Parse(reply);
             if (!doc.RootElement.GetProperty("ok").GetBoolean()) return reply;
@@ -342,6 +325,7 @@ internal sealed partial class Shell
     {
         if (_closing.IsCancellationRequested || !IsEnabled || !Trusted(args.Source) || sender != _web?.CoreWebView2) return;
         string? id = null;
+        string command = "";
         string json = args.WebMessageAsJson;
         string reply;
         PendingCommands++;
@@ -350,6 +334,11 @@ internal sealed partial class Shell
         {
             using var doc = JsonDocument.Parse(json, new() { MaxDepth = 48 });
             var message = doc.RootElement;
+            if (message.TryGetProperty("controlReady", out _))
+            {
+                SendEpoch();
+                return;
+            }
             if (message.TryGetProperty("dialogTheme", out var theme))
             {
                 WorkbenchDialog.ApplyTheme(theme);
@@ -357,17 +346,26 @@ internal sealed partial class Shell
             }
             id = message.GetProperty("id").GetString();
             if (!Guid.TryParse(id, out _)) return;
-            var command = message.GetProperty("command").GetString() ?? "";
-            if (_repairing && command is not ("stop" or "pause" or "ping" or "readiness"))
+            command = message.GetProperty("command").GetString() ?? "";
+            if (_repairing && command is not ("stop" or "feedbackMark" or "pause" or "ping" or "readiness"))
                 throw new DataError("session.guard.busy");
-            if (_remote != null && command == "stop")
+            if (_remote != null && command is "stop" or "feedbackMark")
             {
-                _remote.Emergency();
-                command = "ping"; // Return a snapshot without replaying stop after a later start.
+                if (command == "feedbackMark") await _remote.FeedbackButton();
+                else _remote.StopButton();
             }
             var body = message.GetProperty("body");
             if (command == "watchPreview") _previewPage = body.GetProperty("visible").GetBoolean();
-            int intent = _workspace?.ReceiveControl(command) ?? 0;
+            int? epoch = message.TryGetProperty("epoch", out var stamp) && stamp.ValueKind == JsonValueKind.Number &&
+                stamp.TryGetInt32(out int value) ? value : null;
+            if (_remote != null && command == "pause") InvalidatePendingControl();
+            if (_remote != null && command is "start" or "explore" or "resume" or "sessionLaunch")
+            {
+                // The renderer counts pauses too; only emergency edges advance the worker pipe.
+                epoch -= Volatile.Read(ref _pauseSequence);
+                if (epoch != _remote.Epoch) throw new DataError("error.cancelled");
+            }
+            int intent = _workspace?.ReceiveControl(command, epoch) ?? 0;
             if (_remote != null && command == "start" && body.TryGetProperty("workflow", out var workflow) &&
                 workflow.TryGetProperty("shutdown", out var power) && power.GetInt32() > 0)
                 throw new DataError("session.power");
@@ -379,10 +377,14 @@ internal sealed partial class Shell
             cancel.ThrowIfCancellationRequested();
             if (session)
             {
-                object data = await SessionCommand(command, body);
+                object? data = await SessionCommand(command, body, epoch);
                 reply = JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }
-            else reply = _remote != null ? await InvokeRemote(id, command, body, file, cancel) : await Task.Run(async () =>
+            // Return a snapshot without replaying the urgent edge after a later start.
+            else if (_remote != null && command == "feedbackMark")
+                reply = JsonSerializer.Serialize(new { id, ok = true, data = true }, JsonFile.Options);
+            else reply = _remote != null ? await InvokeRemote(id, command == "stop" ? "ping" : command,
+                body, file, epoch, cancel) : await Task.Run(async () =>
             {
                 object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
@@ -391,7 +393,7 @@ internal sealed partial class Shell
         }
         catch (Exception error)
         {
-            string key = _workspace?.NoteFault(error) ?? (error is DataError problem ? problem.Key :
+            string key = _workspace?.NoteFault(error, command) ?? (error is DataError problem ? problem.Key :
                 error.Message.StartsWith("session.", StringComparison.Ordinal) ? error.Message : "session.failed");
             reply = JsonSerializer.Serialize(new { id, ok = false, error = key });
         }

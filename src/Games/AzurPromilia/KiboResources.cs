@@ -227,7 +227,49 @@ public sealed partial class KiboResources
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    internal bool ExpireReviews(string root, DateTime today, CancellationToken token)
+    public sealed record ReviewFile(string Path, string Hash, long Bytes, DateTimeOffset Time);
+
+    public static HashSet<ReviewFile> ReviewFiles(string root, DateTimeOffset cutoff, CancellationToken token)
+    {
+        var files = new HashSet<ReviewFile>();
+        VisitReviews(root, cutoff.Date, token, file => files.Add(file), cutoff);
+        return files;
+    }
+
+    // Re-read the manifest and verify the image again. Only delete exact preview matches.
+    public (int Count, long Bytes) RemoveReviews(string root, DateTimeOffset cutoff, HashSet<ReviewFile> expected,
+        CancellationToken token)
+    {
+        int count = 0;
+        long bytes = 0;
+        VisitReviews(root, cutoff.Date, token, file =>
+        {
+            if (file.Time >= cutoff || !expected.Contains(file)) return;
+            if (!DeleteReview(root, file)) return;
+            count++;
+            bytes += file.Bytes;
+        }, cutoff, expected);
+        return (count, bytes);
+    }
+
+    private bool DeleteReview(string root, ReviewFile file)
+    {
+        // Manual cleanup and the daily sweep can reach the same verified file.
+        lock (_gate)
+        {
+            if (!Regular(root) || !Allowed(root, file.Path) || Vision.DiscoveryArchive.InUse(Path.GetDirectoryName(file.Path)!))
+                return false;
+            File.Delete(file.Path);
+            if (_evidence.Remove(file.Hash + ".jpg", out var old)) _retainedBytes -= old.Length;
+            return true;
+        }
+    }
+
+    internal bool ExpireReviews(string root, DateTime today, CancellationToken token) =>
+        VisitReviews(root, today.AddDays(-1), token, file => DeleteReview(root, file));
+
+    private static bool VisitReviews(string root, DateTime lastDay, CancellationToken token, Action<ReviewFile> visit,
+        DateTimeOffset? cutoff = null, HashSet<ReviewFile>? expected = null)
     {
         string parent = Path.Combine(root, "minimap-review");
         if (!Directory.Exists(parent) || !Regular(root) || !Regular(parent)) return true;
@@ -236,33 +278,33 @@ public sealed partial class KiboResources
         foreach (string day in Directory.EnumerateDirectories(parent, "*", options))
         {
             if (!DateTime.TryParseExact(Path.GetFileName(day), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                DateTimeStyles.None, out var date) || date >= today) continue;
+                DateTimeStyles.None, out var date) || date > lastDay) continue;
             foreach (string session in Directory.EnumerateDirectories(day, "*", options))
             {
                 token.ThrowIfCancellationRequested();
                 if (Path.GetFileName(session).Split('-') is not [var number, var suffix] ||
-                    !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long run) ||
+                    !long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out long run) || run <= 0 ||
                     !Guid.TryParseExact(suffix, "N", out _)) continue;
                 if (Vision.DiscoveryArchive.InUse(session)) { complete = false; continue; }
                 string manifest = Path.Combine(session, "frames.jsonl");
                 if (!Directory.EnumerateFiles(session, "*.jpg", options).Any() || !Allowed(root, manifest) ||
                     new FileInfo(manifest).Length > 16 * 1024 * 1024) continue;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string line in File.ReadLines(manifest).Take(512))
                 {
                     token.ThrowIfCancellationRequested();
                     try
                     {
                         var shot = JsonSerializer.Deserialize<Shot>(line, JsonSerializerOptions.Web);
-                        if (shot == null || shot.Run != run || shot.Time.Date != date ||
+                        if (shot == null || shot.Run != run || shot.Time.Date != date || shot.Time >= cutoff ||
                             shot.File is not { Length: >= 10 } name || name[4] != '-' ||
                             !name.EndsWith(".jpg", StringComparison.Ordinal) || !name[..4].All(char.IsAsciiDigit) ||
                             !name[5..^4].All(char.IsAsciiDigit)) continue;
                         string file = Path.Combine(session, shot.File);
+                        if (expected != null && !expected.Contains(new(file, shot.Sha256, new FileInfo(file).Length, shot.Time))) continue;
                         if (!Allowed(root, file) || ReadPicture(file) is not { } data ||
-                            Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256) continue;
-                        File.Delete(file);
-                        lock (_gate)
-                            if (_evidence.Remove(shot.Sha256 + ".jpg", out var old)) _retainedBytes -= old.Length;
+                            Convert.ToHexString(SHA256.HashData(data)) != shot.Sha256 || !seen.Add(name)) continue;
+                        visit(new(file, shot.Sha256, data.LongLength, shot.Time));
                     }
                     catch (JsonException) { /* Leave unverified entries untouched. */ }
                     catch (IOException) { complete = false; }

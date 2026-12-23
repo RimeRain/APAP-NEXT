@@ -128,6 +128,7 @@ export type Settings = {
   developer: boolean
   autoRestart: boolean
   gameExe: string
+  launcherExe: string
   catalogUrl: string
   turnPixelsPerDegree: number
   miniPixelsPerMeter: number
@@ -202,6 +203,7 @@ export type OverlayOptions = {
   enabled: boolean; mini: boolean; large: boolean; locked: boolean; special: boolean; egg: boolean
   size: number; range: number; opacity: number; icon: number
 }
+export type LogLine = { time: string; key: string; detail: string; level?: 'error' | 'warning'; hint?: string }
 export type Snapshot = {
   activeLine?: string
   discoveryRevision?: number
@@ -210,7 +212,7 @@ export type Snapshot = {
   wiki?: { version: string; updated: string; count: number; done: number }
   overlayStatus?: string
   screenshot?: { sequence: number; file?: string; error?: string }
-  feedbackMark?: { sequence: number; file?: string | null; hasImage: boolean; complete: boolean }
+  feedbackMark?: { sequence: number; file?: string | null; complete: boolean; reason?: string | null }
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
@@ -239,6 +241,7 @@ export type Snapshot = {
   queue: Job[]
   status: string
   page: string
+  pageCurrent?: boolean
   overlay: string
   frameAgeMs: number
   device: {
@@ -268,7 +271,10 @@ export type Snapshot = {
   rejoinHeight?: number | null
   rejoin: Point[]
   target?: Point | null
-  logs: { time: string; key: string; detail: string }[]
+  logs: LogLine[]
+  logIssues: LogLine[]
+  logSession: LogLine[]
+  logFocus?: LogLine
   preview?: string | null
 }
 export type Cycles = Record<string, 'reward.received' | 'reward.none'>
@@ -361,7 +367,9 @@ type ById = { id: string }
 type Version = ById & { version: string }
 
 export type CursorItem = { id: string; no: string; name: string; variants: string[] }
+export type UpdateProxy = { mode: 'system' | 'direct' | 'http' | 'socks5'; port: number }
 export interface UpdateStatus {
+  proxy: UpdateProxy
   state: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing'
   allowPreview: boolean
   autoCheck: boolean
@@ -380,20 +388,26 @@ export type SessionCheck = {
   canRestore: boolean
   items: { key: string; ok: boolean; detail?: string | null; experimental?: boolean; reason?: string | null }[]
   error?: string | null
+  warning?: string | null
 }
 
+export type GameVolume = { level: number; muted: boolean }
+
 export interface Commands {
+  sessionVolume: [GameVolume | null, GameVolume | null]
   sessionCheck: [void, SessionCheck]
+  sessionElevate: [void, boolean]
   sessionRepair: [void, SessionCheck]
   sessionRestore: [void, SessionCheck]
-  sessionSwitch: [void, boolean]
+  sessionSwitch: [void, SessionCheck | true]
   sessionLaunch: [void, boolean]
   sessionView: [{ x: number; y: number; width: number; height: number; interactive: boolean }, boolean]
   checkUpdate: [{ startup?: boolean }, UpdateStatus]
   setAutoCheck: [{ enabled: boolean }, UpdateStatus]
+  setUpdateProxy: [UpdateProxy, UpdateStatus]
   setPreviewUpdates: [{ enabled: boolean }, UpdateStatus]
   downloadUpdate: [{ source: string }, UpdateStatus]
-  testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number }]
+  testUpdateSource: [{ source: string }, { available: number; total: number; host?: string; latencyMs?: number; error?: string }]
   updateStatus: [void, UpdateStatus]
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
@@ -415,6 +429,7 @@ export interface Commands {
   windows: [void, WindowItem[]]
   settings: [{ settings: Settings }, Settings]
   chooseExe: [void, string | null]
+  chooseLauncher: [void, string | null]
   chooseMap: [Calibration, Atlas | null]
   downloadMap: [{ id: string; source: string }, boolean]
   mapProgress: [void, { phase: string; count: number } | null]
@@ -451,6 +466,13 @@ export interface Commands {
   history: [PageQuery & { plugin?: HistoryGroup }, PageResult<HistoryRow>]
   resetTurn: [void, Snapshot]
   patrolResults: [void, Record<string, boolean>]
+  logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
+  storageUsage: [void, { partial: boolean; groups: Record<string, { count: number; bytes: number }> }]
+  previewStorage: [{ scope: string; days: number }, {
+    id: string; cutoff: string; count: number; bytes: number
+    history?: { batches: number; runs: number; defaultRuns: number; japaneseRuns: number; samples: number; discoveries: number; reviewed: number }
+  }]
+  cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]
   patrolEstimates: [{ ids: string[] }, Record<string, PatrolDuration>]
   lastPatrol: [void, HistoryRow | null]
   discoveries: [PageQuery, PageResult<Discovery>]

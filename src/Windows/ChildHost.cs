@@ -49,23 +49,29 @@ public sealed class ChildHost : IAsyncDisposable
     bool disposed;
 
     public event Action<string>? Lost;
+    public static string CleanupCode(Exception error) => error is HostExit exit
+        ? $"HostExit=0x{exit.Code:X8}" : $"Host=0x{error.HResult:X8}";
+    sealed class HostExit(int code) : IOException("session.hostCommand") { public int Code => code; }
 
-    static void CheckCompetitors(string path, int ownPid = 0)
+    internal static void RestoreStartup()
     {
-        string[] names = ["apap_child_session_host", Path.GetFileNameWithoutExtension(path)];
-        foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
+        using var verified = new VerifiedHost();
+        if (HostRunning()) throw new InvalidOperationException("session.busy");
+        using var process = Process.Start(new ProcessStartInfo(HostPath, "--restore-startup")
         {
-            var matches = Process.GetProcessesByName(name);
-            try
-            {
-                if (matches.Any(p => p.Id != ownPid && !p.HasExited))
-                    throw new InvalidOperationException("session.busy");
-            }
-            finally { foreach (var p in matches) p.Dispose(); }
-        }
+            WorkingDirectory = AppContext.BaseDirectory, UseShellExecute = false, CreateNoWindow = true
+        }) ?? throw new IOException("session.hostStart");
+        if (!process.WaitForExit(15000) || process.ExitCode != 0) throw new IOException("session.restoreFailed");
     }
 
-    public async Task<int> ConnectAsync(CancellationToken token)
+    internal static bool HostRunning(int ownPid = 0)
+    {
+        var matches = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(HostName));
+        try { return matches.Any(p => p.Id != ownPid && !p.HasExited); }
+        finally { foreach (var p in matches) p.Dispose(); }
+    }
+
+    public async Task<int> ConnectAsync(SessionStartup startup, CancellationToken token)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -73,14 +79,15 @@ public sealed class ChildHost : IAsyncDisposable
             ObjectDisposedException.ThrowIf(disposed, this);
             if (current != null) throw new InvalidOperationException("session.busy");
             var system = SessionEnvironment.CheckSystem();
+            startup.Experimental = system.Experimental;
             if (!system.Ok) throw new InvalidOperationException(system.Reason);
             Trace.TraceInformation("Child session: {0}, experimental={1}", system.Detail, system.Experimental);
             var path = HostPath;
             using var verified = new VerifiedHost();
             token.ThrowIfCancellationRequested();
-            CheckCompetitors(path);
+            if (HostRunning()) throw new InvalidOperationException("session.busy");
             using var parent = Process.GetCurrentProcess();
-            var host = current = new Connection(path, reason => Lost?.Invoke(reason));
+            var host = current = new Connection(path, reason => Lost?.Invoke(reason), startup, parent.SessionId);
             try
             {
                 var env = await host.SendAsync(new { cmd = "check_env" }, token).ConfigureAwait(false);
@@ -92,49 +99,75 @@ public sealed class ChildHost : IAsyncDisposable
                 if (HasChild(env))
                     throw new InvalidOperationException("session.busy");
 
-                CheckCompetitors(path, host.Pid);
-                int sid = await MuMuGuard.DuringConnectAsync(async () =>
+                if (HostRunning(host.Pid)) throw new InvalidOperationException("session.busy");
+                if (!SessionExit.BeforeConnect()) throw new IOException("session.checkFailed");
+                startup.Advance(StartupStage.Guard);
+                int sid = await MuMuGuard.DuringConnectAsync(async restoreViewer =>
                 {
                     token.ThrowIfCancellationRequested();
-                    try
+                    async Task<int> ConnectDesktop()
                     {
-                        // EOF drains the native command queue; it does not interrupt connect.
-                        // Once sent, await its reply before acting on caller cancellation.
-                        host.ConnectSent = true;
+                        token.ThrowIfCancellationRequested();
+                        host.EnsureOnline();
+                        // Interrupt the native wait but drain ownership events before returning cancellation.
+                        startup.ConnectSent = true;
                         var result = await host.SendAsync(new
                         {
                             cmd = "connect", width = 1920, height = 1080, show_preview = false,
-                            read_only = false, suppress_startup = true, logoff_on_exit = true
-                        }, CancellationToken.None, 150).ConfigureAwait(false);
-                        token.ThrowIfCancellationRequested();
+                            read_only = false, suppress_startup = true, logoff_on_exit = true,
+                            existing_desktops = SessionExit.ExistingDesktops
+                        }, CancellationToken.None, 150, token).ConfigureAwait(false);
                         int id = result.GetProperty("session_id").GetInt32();
-                        if (id <= 0 || id == parent.SessionId || result.GetProperty("state").GetString() != "connected")
-                            throw new InvalidDataException("session.invalidId");
+                        if (!host.Remember(id) || result.GetProperty("state").GetString() != "connected")
+                            throw new InvalidDataException(startup.HandoffSession > 0 ? "session.reconnectFailed" : "session.invalidId");
+                        token.ThrowIfCancellationRequested();
                         return id;
                     }
-                    catch (Exception error)
+                    try
                     {
-                        await host.CloseAsync().ConfigureAwait(false);
-                        if (system.Experimental && error.Message is "session.hostCommand" or "session.hostTimeout")
-                            throw new IOException("session.homeConnectFailed", error);
+                        int id = await ConnectDesktop().ConfigureAwait(false);
+                        if (restoreViewer)
+                        {
+                            startup.HandoffSession = id;
+                            await ViewerConsole.RestoreAsync(parent.SessionId, id, startup, async () =>
+                            {
+                                host.EnsureOnline();
+                                SessionExit.Remember(id);
+                                if (!SessionExit.Matches(id)) throw new IOException("session.detachFailed");
+                                var state = await host.SendAsync(new { cmd = "detach_console", session_id = id },
+                                    CancellationToken.None, 10).ConfigureAwait(false);
+                                if (state.GetProperty("state").GetString() != "detached" || state.GetProperty("session_id").GetInt32() != id)
+                                    throw new IOException("session.detachFailed");
+                            }, ConnectDesktop, token).ConfigureAwait(false);
+                        }
+                        return id;
+                    }
+                    catch
+                    {
+                        try { await host.CloseAsync().ConfigureAwait(false); }
+                        catch (Exception cleanup) { startup.Cleanup = CleanupCode(cleanup); }
                         throw;
                     }
                 }, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
+                if (startup.HandoffSession > 0 && (startup.ReplacementSeen || !SessionExit.Matches(sid) || !ViewerConsole.Present(parent.SessionId) ||
+                    !SessionEnvironment.WTSGetChildSessionId(out uint actual) || actual != sid || SessionExit.State(sid) != 0))
+                    throw new IOException("session.reconnectFailed");
                 host.SessionId = sid;
                 host.EnsureOnline();
                 return sid;
             }
-            catch (Exception failure)
+            catch
             {
                 try
                 {
                     await host.CloseAsync().ConfigureAwait(false);
                     current = null;
                 }
-                catch (Exception error) when (failure.Message == "session.guardFailed")
+                catch (Exception error)
                 {
-                    // Report restoration first; DisposeAsync will rethrow the cleanup failure.
+                    startup.Cleanup = CleanupCode(error);
+                    current = null; // ShutdownAsync has already disposed the process.
                     Trace.TraceError("Host cleanup: {0}", error);
                 }
                 throw;
@@ -206,6 +239,18 @@ public sealed class ChildHost : IAsyncDisposable
         return host;
     }
 
+    public async Task<GameVolume?> VolumeAsync(GameVolume? change, CancellationToken cancel)
+    {
+        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            var host = Online();
+            return await Task.Run(() => host.Volume(change), cancel).ConfigureAwait(false);
+        }
+        catch (System.Runtime.InteropServices.COMException ex) { throw new Apap.Core.DataError("audio.failed", ex); }
+        finally { gate.Release(); }
+    }
+
     public Task DisconnectAsync() => CloseAsync(false);
     public ValueTask DisposeAsync() => new(CloseAsync(true));
 
@@ -233,15 +278,21 @@ public sealed class ChildHost : IAsyncDisposable
         readonly Process process;
         readonly Channel<JsonElement> replies = Channel.CreateUnbounded<JsonElement>();
         readonly Action<string> lost;
+        readonly SessionStartup startup;
+        readonly int parent;
+        readonly Task reader;
         int sequence, ended;
         Task? closing;
         public int Pid => process.Id;
-        public bool ConnectSent;
+        public GameVolume? Volume(GameVolume? change) => GameAudio.Volume(process, change);
+        bool ConnectSent => startup.ConnectSent;
         public volatile bool ScalingFailed;
         public volatile int SessionId;
 
-        public Connection(string path, Action<string> lost)
+        public Connection(string path, Action<string> lost, SessionStartup startup, int parent)
         {
+            this.startup = startup;
+            this.parent = parent;
             this.lost = lost;
             var start = new ProcessStartInfo(path)
             {
@@ -251,7 +302,22 @@ public sealed class ChildHost : IAsyncDisposable
                 ArgumentList = { "--parent-pid", Environment.ProcessId.ToString() }
             };
             process = Process.Start(start) ?? throw new IOException("session.hostStart");
-            _ = ReadAsync();
+            reader = ReadAsync();
+        }
+
+        public bool Remember(int id)
+        {
+            if (!startup.Remember(id, parent)) return false;
+            CaptureLogon();
+            return true;
+        }
+
+        // Never learn a replacement login during UU reconnect or from an empty slot.
+        void CaptureLogon()
+        {
+            if (SessionId == 0 && Volatile.Read(ref ended) == 0 && startup.Disconnect == null &&
+                startup.HandoffSession == 0 && !startup.ReplacementSeen)
+                SessionExit.Remember(startup.OwnedSession);
         }
 
         public void EnsureOnline()
@@ -262,7 +328,7 @@ public sealed class ChildHost : IAsyncDisposable
         void End()
         {
             if (Interlocked.Exchange(ref ended, 1) == 0 && SessionId > 0)
-                _ = Task.Run(() => lost("session.disconnected"));
+                _ = Task.Run(() => lost(startup.Disconnect ?? "Host.EOF"));
         }
 
         async Task ReadAsync()
@@ -272,11 +338,20 @@ public sealed class ChildHost : IAsyncDisposable
                 while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
                     var message = JsonSerializer.Deserialize<JsonElement>(line);
+                    if (message.GetProperty("type").GetString() == "event")
+                    {
+                        if (message.GetProperty("event").GetString() == "state_changed" &&
+                            message.GetProperty("state").GetString() is "connecting" or "connected" &&
+                            message.TryGetProperty("session_id", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out int sid))
+                            Remember(sid);
+                        if (Volatile.Read(ref ended) == 0) startup.Observe(message);
+                        if (startup.Stage is StartupStage.Logon or StartupStage.Desktop) CaptureLogon();
+                    }
                     if (message.GetProperty("type").GetString() == "response")
                         replies.Writer.TryWrite(message);
                     else if (message.TryGetProperty("state", out var state) && state.GetString() == "disconnected")
                     {
-                        Trace.TraceInformation("Child host: {0}", message);
+                        Trace.TraceInformation("Child host disconnected");
                         End();
                     }
                     else if (message.TryGetProperty("level", out var level) && level.GetString() is "warning" or "error")
@@ -284,7 +359,7 @@ public sealed class ChildHost : IAsyncDisposable
                         var detail = message.GetProperty("message").GetString();
                         if (detail?.StartsWith("RDP could not apply SmartSizing:", StringComparison.Ordinal) == true)
                             ScalingFailed = true;
-                        Trace.TraceWarning("Child host: {0}", detail);
+                        Trace.TraceWarning("Child host: {0}", level.GetString());
                     }
                 }
             }
@@ -296,7 +371,15 @@ public sealed class ChildHost : IAsyncDisposable
             }
         }
 
-        public async Task<JsonElement> SendAsync(object command, CancellationToken token, int seconds = 15)
+        void CancelConnect()
+        {
+            CaptureLogon();
+            try { process.StandardInput.WriteLine("cancel_connect"); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { Trace.TraceWarning("Host cancellation: {0}", ex.HResult); }
+        }
+
+        public async Task<JsonElement> SendAsync(object command, CancellationToken token, int seconds = 15,
+            CancellationToken cancelConnect = default)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
@@ -308,6 +391,7 @@ public sealed class ChildHost : IAsyncDisposable
                 deadline.Token.ThrowIfCancellationRequested();
                 await process.StandardInput.WriteLineAsync(request.ToJsonString().AsMemory(), deadline.Token)
                     .ConfigureAwait(false);
+                using var interrupt = cancelConnect.Register(CancelConnect);
                 while (true)
                 {
                     var reply = await replies.Reader.ReadAsync(deadline.Token).ConfigureAwait(false);
@@ -315,20 +399,16 @@ public sealed class ChildHost : IAsyncDisposable
                     if (reply.GetProperty("id").GetInt32() != id) continue;
                     if (!reply.GetProperty("ok").GetBoolean())
                     {
-                        Trace.TraceError("Child host {0}: {1}", request["cmd"], reply);
-                        if (reply.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
-                        {
-                            if (message.GetString() == "Windows credential prompt was canceled.")
-                                throw new IOException("session.credentialsCancelled");
-                            if (message.GetString() == "session.system.unsupported")
-                                throw new IOException("session.environment");
-                        }
+                        cancelConnect.ThrowIfCancellationRequested();
+                        if (request["cmd"]?.GetValue<string>() is "connect" or "launch" || !ConnectSent)
+                            startup.Reject(reply);
+                        Trace.TraceError("Child host failed: {0}", request["cmd"]);
                         throw new IOException("session.hostCommand");
                     }
                     return reply.TryGetProperty("data", out var data) ? data : default;
                 }
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            catch (OperationCanceledException) when (!token.IsCancellationRequested && !cancelConnect.IsCancellationRequested)
             {
                 throw new TimeoutException("session.hostTimeout");
             }
@@ -340,6 +420,7 @@ public sealed class ChildHost : IAsyncDisposable
 
         async Task ShutdownAsync()
         {
+            CaptureLogon();
             Interlocked.Exchange(ref ended, 1);
             using (process)
             {
@@ -354,10 +435,7 @@ public sealed class ChildHost : IAsyncDisposable
                     {
                         await SendAsync(new { cmd = "disconnect", logoff = true }, CancellationToken.None, 20)
                             .ConfigureAwait(false);
-                        // A failed native login can lose the session ID before disconnect.
-                        var env = await SendAsync(new { cmd = "check_env" }, CancellationToken.None, 10)
-                            .ConfigureAwait(false);
-                        if (HasChild(env)) throw new IOException("session.busy");
+                        if (!SessionExit.ChildSlotEmpty()) throw new IOException("session.busy");
                     }
                     await SendAsync(new { cmd = "shutdown", logoff = ConnectSent }, CancellationToken.None, 10)
                         .ConfigureAwait(false);
@@ -368,9 +446,10 @@ public sealed class ChildHost : IAsyncDisposable
                     finally
                     {
                         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                        await reader.ConfigureAwait(false);
+                        if (process.ExitCode != 0) throw new HostExit(process.ExitCode);
                     }
                 }
-                if (process.ExitCode != 0) throw new IOException("session.hostCommand");
             }
         }
     }

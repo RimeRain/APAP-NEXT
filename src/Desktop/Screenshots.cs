@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Apap.Games.AzurPromilia;
-using OpenCvSharp;
 using System.Windows.Media.Imaging;
 
 namespace Apap.Desktop;
@@ -9,7 +8,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     private sealed record ShotResult(int Sequence, string? File, string? Error);
-    private sealed record FeedbackMarkResult(int Sequence, string? File, bool HasImage, bool Complete = true);
+    private sealed record FeedbackMarkResult(int Sequence, string? File, bool Complete = true, string? Reason = null);
     private sealed record QuickCaptureItem(
         int Index,
         DateTimeOffset CapturedAt,
@@ -18,7 +17,8 @@ internal sealed partial class Workbench
         DeviceStatus Device,
         double? FlightSpeed,
         Settings Settings,
-        RecentLog.Snapshot Snapshot);
+        RecentLog.Snapshot Snapshot,
+        string MapId, object Packs, object? Chests);
 
     private volatile ShotResult _shot = new(0, null, null);
     private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
@@ -74,7 +74,8 @@ internal sealed partial class Workbench
         int index = Interlocked.Increment(ref _quickCaptureIndex);
         double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
         _log.Add("diagnostics.mark", $"{now:O} run={state.RunId} plugin={state.Plugin} goal={state.Live.GoalIndex}");
-        if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, device, speed, _settings, _log.MarkSession())))
+        if (!_quickCaptures.Writer.TryWrite(new(index, now, live, state, device, speed, _settings, _log.MarkSession(),
+            DiagnosticMap(state), _library.Workshop.ActiveVersions(), BuildDailyChestsDiagnosticSummary(state, device))))
         {
             live?.Dispose();
             _feedbackMark = new(index, null, false);
@@ -92,7 +93,7 @@ internal sealed partial class Workbench
             }
             catch (Exception ex)
             {
-                _log.Add("diagnostics.exportFailed", ex.GetType().Name);
+                NoteFault(ex, "F11");
                 _feedbackMark = new(item.Index, null, false);
             }
             finally { item.Frame?.Dispose(); }
@@ -103,51 +104,57 @@ internal sealed partial class Workbench
     {
         var stamp = item.CapturedAt.ToOffset(TimeSpan.FromHours(8)).ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
         var file = Path.Combine(Directory.CreateDirectory(ExportFolder).FullName, $"F11-{_log.SessionId}-{stamp}-{item.Index}.zip");
-        try { WriteFeedbackPackage(item, file); }
+        string? reason = item.Frame == null ? "diagnostics.noFrame" : null;
+        bool complete;
+        try
+        {
+            var atlas = ResolveDiagnosticAtlas(item.MapId);
+            Diagnostics.IncidentSnapshot? shot = null;
+            if (item.Frame is { } frame)
+            {
+                try
+                {
+                    shot = Diagnostics.EncodeIncident("user_mark", "f11", item.CapturedAt,
+                        frame, item.State, atlas, item.FlightSpeed);
+                }
+                catch (Exception ex)
+                {
+                    reason = "diagnostics.imageFailed";
+                    _log.Add(reason, ex.GetType().Name);
+                }
+                if (item.Settings.Developer && shot != null)
+                {
+                    try { WriteQuickCapture(item, frame, shot, _shotStop.Token); }
+                    catch (Exception ex) { _log.Add("diagnostics.captureCopyFailed", ex.GetType().Name); }
+                }
+            }
+            else _log.Add("diagnostics.noFrame");
+            complete = _diagnostics.Export(file, 0, item.State, item.Settings, atlas, item.Device, VersionText, item.Packs,
+                _text, item.Chests, item.CapturedAt, shot, item.Snapshot, reason);
+        }
         catch (Exception ex)
         {
             _log.Add("diagnostics.logOnly", ex.GetType().Name);
-            bool complete = _diagnostics.WritePackage(file, item.Snapshot);
-            _feedbackMark = new(item.Index, file, false, complete);
-        }
-    }
-
-    private void WriteFeedbackPackage(QuickCaptureItem item, string file)
-    {
-        var atlas = ResolveDiagnosticAtlas(item.State);
-        Diagnostics.IncidentSnapshot? shot = null;
-        try
-        {
-            if (item.Frame is { } frame)
+            complete = _diagnostics.WritePackage(file, item.Snapshot, zip =>
             {
-                shot = _diagnostics.RecordIncidentFromFrame("user_mark", "f11", item.CapturedAt,
-                    frame, item.State, atlas, item.FlightSpeed);
-                if (item.Settings.Developer) WriteQuickCapture(item, frame, atlas, _shotStop.Token);
-            }
+                using var writer = new StreamWriter(zip.CreateEntry("status.txt").Open());
+                writer.WriteLine($"[diagnostics.logOnly] {_text("diagnostics.logOnly")} ({ex.GetType().Name})");
+                if (reason != null) writer.WriteLine($"[{reason}] {_text(reason)}");
+                writer.WriteLine($"F11 {item.CapturedAt:O} start={item.State.StartId} run={item.State.RunId}");
+            });
+            reason = "diagnostics.logOnly";
         }
-        catch (Exception ex)
-        {
-            _log.Add("diagnostics.imageFailed", ex.GetType().Name);
-        }
-        var chest = item.State.Plugin == Apap.Plugins.DailyChests.DailyChestsActivity.Spec.Id
-            ? BuildDailyChestsDiagnosticSummary(item.State, item.Device) : null;
-        var packs = _library.Workshop.Items().Where(i => i.Active != "").Select(i => new { i.Id, i.Active }).ToArray();
-        bool complete = _diagnostics.Export(file, 0, item.State, item.Settings, atlas, item.Device, VersionText, packs,
-            _text, chest, item.CapturedAt, shot, item.Snapshot);
-        _feedbackMark = new(item.Index, file, shot != null, complete);
+        _feedbackMark = new(item.Index, file, complete, reason);
+        LogRetention.TrimExports(ExportFolder, _log.SessionId, file);
     }
 
-    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, AtlasInfo atlas, CancellationToken cancel)
+    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, Diagnostics.IncidentSnapshot shot, CancellationToken cancel)
     {
         string dayFolder = Path.Combine(QuickCaptureRoot, item.CapturedAt.ToString("yyyy-MM-dd"));
         string file = $"f11_{item.CapturedAt:HHmmss_fff}_n{item.Index:D4}_{frame.Width}x{frame.Height}.png";
         WriteScreenshotAs(dayFolder, file, frame, cancel);
 
         var live = item.State.Live;
-        double? poseMapX = live.Pose is { } p && atlas.MetersPerPixel > 0 ? Math.Round(p.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
-        double? poseMapY = live.Pose is { } p2 && atlas.MetersPerPixel > 0 ? Math.Round(atlas.Height / 2.0 - p2.Y / atlas.MetersPerPixel, 2) : null;
-        double? targetMapX = live.Target is { } t && atlas.MetersPerPixel > 0 ? Math.Round(t.X / atlas.MetersPerPixel - atlas.Width / 2.0, 2) : null;
-        double? targetMapY = live.Target is { } t2 && atlas.MetersPerPixel > 0 ? Math.Round(atlas.Height / 2.0 - t2.Y / atlas.MetersPerPixel, 2) : null;
 
         var record = new
         {
@@ -161,17 +168,17 @@ internal sealed partial class Workbench
             runState = item.State.State.ToString(),
             status = live.Status,
             goalIndex = live.GoalIndex,
-            mapId = atlas.Id,
+            mapId = shot.MapId,
             page = live.Page,
             overlay = live.Overlay,
             poseWorldX = live.Pose?.X,
             poseWorldY = live.Pose?.Y,
-            poseMapX,
-            poseMapY,
+            poseMapX = shot.PoseMapX,
+            poseMapY = shot.PoseMapY,
             targetWorldX = live.Target?.X,
             targetWorldY = live.Target?.Y,
-            targetMapX,
-            targetMapY,
+            targetMapX = shot.TargetMapX,
+            targetMapY = shot.TargetMapY,
             headingDeg = live.HeadingDeg,
             cameraDeg = live.CameraDeg,
             mounted = live.Mounted,
@@ -181,7 +188,7 @@ internal sealed partial class Workbench
         string line = JsonSerializer.Serialize(record) + Environment.NewLine;
         File.AppendAllText(Path.Combine(dayFolder, "manifest.jsonl"), line);
 
-        string poseText = poseMapX.HasValue && poseMapY.HasValue ? $"({poseMapX:F1},{poseMapY:F1})" : "none";
+        string poseText = shot.PoseMapX.HasValue && shot.PoseMapY.HasValue ? $"({shot.PoseMapX:F1},{shot.PoseMapY:F1})" : "none";
         string camText = live.CameraDeg is { } cam ? $"{cam:F0}" : "null";
         _log.Add("dailyChests.capture", $"{file} mapXY={poseText} cam={camText} fly={live.Flying} status={live.Status}");
     }
@@ -222,10 +229,7 @@ internal sealed partial class Workbench
 
     private static string WriteScreenshotAs(string folder, string name, Frame frame, CancellationToken cancel)
     {
-        using var raw = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, frame.Pixels, frame.Stride);
-        using var image = new Mat();
-        Cv2.CvtColor(raw, image, ColorConversionCodes.BGRA2BGR);
-        var data = image.ToBytes(".png", [new ImageEncodingParam(ImwriteFlags.PngCompression, 1)]);
+        var data = Diagnostics.EncodePixels(frame, lossless: true);
         cancel.ThrowIfCancellationRequested();
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, name);

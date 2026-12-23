@@ -4,6 +4,8 @@
     <Compile Include="../src/Games/AzurPromilia/FlightClearance.cs" Link="FlightClearance.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightAltitude.cs" Link="FlightAltitude.cs"/>
     <Compile Include="../src/Windows/SessionCompatibility.cs" Link="SessionCompatibility.cs"/>
+    <Compile Include="../src/Windows/SessionStartup.cs" Link="SessionStartup.cs"/>
+    <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightMigration.cs" Link="Spatial/FlightMigration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>

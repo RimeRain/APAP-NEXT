@@ -12,6 +12,7 @@ internal sealed partial class Workbench
     // Imported by the x64 inference runtime. Accept both app-local and system deployment.
     private static readonly string[] RuntimeFiles = ["msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"];
     private string? _chosenExe;
+    private string? _chosenLauncher;
     private CancellationTokenSource? _preview;
     private CancellationTokenSource? _mapDownload;
     private volatile AtlasProgress? _mapProgress;
@@ -159,7 +160,7 @@ internal sealed partial class Workbench
 
     private async Task<object?> ExecuteAsync(string command, JsonElement body, string? file, int intent, CancellationToken cancel)
     {
-        if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "downloadUpdate"
+        if (_child && command is "setAutoCheck" or "setPreviewUpdates" or "setUpdateProxy" or "downloadUpdate"
             or "testUpdateSource" or "cancelUpdate" or "applyUpdate" or "openReleases" or "installOcr" or "downloadRuntime")
             throw new DataError("session.guard.install");
         switch (command)
@@ -167,6 +168,12 @@ internal sealed partial class Workbench
             case "confirmUpdate":
                 if (!_child) UpdateInstaller.ConfirmStartup();
                 return !_child;
+            case "setUpdateProxy":
+                _update.SetProxy(Body<UpdateProxy>(body));
+                return _update.Status();
+            case "storageUsage": return StorageUsage(_root, cancel);
+            case "logHistory":
+                return LogHistory.Read(_root, _log.SessionId, body.GetProperty("session").GetString(), body.GetProperty("before").GetInt64());
             case "setAutoCheck":
                 _update.SetAutoCheck(body.GetProperty("enabled").GetBoolean());
                 return _update.Status();
@@ -222,6 +229,9 @@ internal sealed partial class Workbench
             case "copyScreenshot": return await CopyScreenshot(cancel).ConfigureAwait(false);
             case "openScreenshots": GameDevice.OpenDirectory(Directory.CreateDirectory(ShotFolder).FullName); return true;
             case "openData": GameDevice.OpenDirectory(_root); return true;
+            case "chooseLauncher":
+                if (file != null) _chosenLauncher = file;
+                return file;
             case "chooseExe":
                 if (file != null) _chosenExe = file;
                 return file;
@@ -393,6 +403,8 @@ internal sealed partial class Workbench
                     return Snapshot(false);
                 case "settings":
                     var next = Body<Settings>(body.GetProperty("settings"));
+                    if (!string.IsNullOrWhiteSpace(next.LauncherExe) && next.LauncherExe != _settings.LauncherExe && next.LauncherExe != _chosenLauncher)
+                        throw new DataError("settings.exe");
                     if (!string.IsNullOrWhiteSpace(next.GameExe) && next.GameExe != _settings.GameExe && next.GameExe != _chosenExe)
                         throw new DataError("settings.exe");
                     return SaveSettings(next);
@@ -473,6 +485,10 @@ internal sealed partial class Workbench
                     string note = ReadString(body, "detail").Trim();
                     return _journal.Mark("discovery.manual", position, markAtlas.Id, "local",
                         note[..Math.Min(note.Length, 512)]);
+                case "previewStorage":
+                case "cleanStorage":
+                    if (_engine.Active) throw new DataError("settings.running");
+                    return await ManageStorage(command, body, cancel).ConfigureAwait(false);
                 case "reviewDiscovery":
                     return _journal.ReviewDiscovery(body.GetProperty("id").GetInt64(), ReadString(body, "mapId"),
                         ReadString(body, "state"));
@@ -485,7 +501,7 @@ internal sealed partial class Workbench
                 case "diagnostics":
                     if (file != null)
                     {
-                        var packs = workshop.Items().Where(i => i.Active != "").Select(i => new { i.Id, i.Active });
+                        var packs = workshop.ActiveVersions();
                         var runView = _engine.View();
                         var devStatus = _device.Status;
                         bool complete = _diagnostics.Export(file, body.GetProperty("images").GetInt32(), runView,

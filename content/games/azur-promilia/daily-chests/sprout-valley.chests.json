@@ -398,7 +398,7 @@
         -1229.8,
         203.3
       ],
-      "viewpoint_altitude_above_chest_meters": 1.6,
+      "viewpoint_altitude_above_chest_meters": 2.7,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [[-1202.0, 285.0]],

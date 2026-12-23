@@ -344,16 +344,16 @@
     {
       "chest_id": "chest-100-100904",
       "viewpoint_override_map_xy": [
-        -2920.1,
-        331.6
+        -2921.7,
+        304.7
       ],
-      "viewpoint_altitude_above_chest_meters": -10.0,
+      "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "avoid_teleports": [
         "tp-03"
       ],
       "is_review_flagged": false,
-      "review_reason": "manual_f11_wuyemilin_seg07_01_clear_road_force_touchdown"
+      "review_reason": "manual_f9_seg08_01_viewpoint"
     },
     {
       "chest_id": "chest-100-100905",

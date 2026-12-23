@@ -18,7 +18,7 @@ export function DiscoveryFilters({ mapId, layers, setLayers }: {
   const marks = today.marks.filter(mark => mark.mapId === mapId && !!mark.farm === (page === 'farm'))
   return <div className="discovery-filters float">
     <button type="button" onClick={() => showDiscoveries(mapId)} title={t('history.discoveries')}>{t('map.today')}</button>
-    {(['special', 'egg'] as const).map(kind => {
+    {(['special', 'egg', 'suspect'] as const).map(kind => {
       return <button className={kind} type="button" key={kind} aria-pressed={layers[kind]}
         title={t('layer.' + kind)} aria-label={t('layer.' + kind)} onClick={() => setLayers({ ...layers, [kind]: !layers[kind] })}>
         <DiscoveryIcon kind={kind} /><span>{t('discovery.' + kind)}</span>

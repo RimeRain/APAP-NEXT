@@ -343,7 +343,6 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private static readonly Pen EstimateRing = new(Brushes.Gold, 2) { DashStyle = DashStyles.Dash };
     private static readonly Pen PlannedLine = new(Brushes.Gold, 2.5) { DashStyle = DashStyles.Dash };
     private static readonly Pen ActualLine = new(Brushes.Cyan, 2.5);
-    private static readonly Pen EngageRing = new(Brushes.Gold, 1) { DashStyle = DashStyles.Dash };
     private static readonly Pen LeashRing = new(Brushes.Orange, 1.5);
     private static readonly Apap.Games.AzurPromilia.Farm.FarmSettings FightRanges = new();
     private static readonly Pen Shadow = new(Ink, 4.5);
@@ -418,13 +417,12 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (s.Plan != null) _planStroke.Draw(dc, s.Plan, PlannedLine, center, width, scale);
         if (s.CombatStops is { } stops)
         {
-            double outer = FightRanges.EarlyEngageRadiusM * scale, inner = FightRanges.MaxLeashM * scale;
+            double radius = FightRanges.MaxLeashM * scale;
             foreach (var stop in stops)
             {
                 var point = new Point(width / 2 + (stop.X - center.X) * scale, width / 2 + (stop.Y - center.Y) * scale);
-                if (point.X < -outer || point.X > width + outer || point.Y < -outer || point.Y > width + outer) continue;
-                dc.DrawEllipse(null, EngageRing, point, outer, outer);
-                dc.DrawEllipse(null, LeashRing, point, inner, inner);
+                if (point.X < -radius || point.X > width + radius || point.Y < -radius || point.Y > width + radius) continue;
+                dc.DrawEllipse(null, LeashRing, point, radius, radius);
                 dc.DrawEllipse(Brushes.Orange, Outline, point, 3, 3);
             }
         }
@@ -492,8 +490,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             if (view.Map != null)
             {
                 var p = view.Map.Project(item.Position);
-                x = p.X * view.Zoom + view.X - 40;
-                y = p.Y * view.Zoom + view.Y - 40;
+                x = p.X - 40;
+                y = p.Y - 40;
             }
             else if (view.Player is { } player)
             {

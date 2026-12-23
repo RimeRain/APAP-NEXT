@@ -134,7 +134,7 @@ public sealed class MapLocator : IDisposable
             for (int y = -2; y <= 2; y++)
             {
                 int u = cx + (int)Math.Round(x * size), v = cy + (int)Math.Round(y * size);
-                double score = Compass.Arrow(frame, u, v, size).Score;
+                double score = Compass.MapArrowScore(frame, u, v, size);
                 if (score <= highest) continue;
                 highest = score;
                 center = new(u, v);

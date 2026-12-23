@@ -49,12 +49,9 @@ public sealed partial class ChestRoutePlanner
     private double ComputeAltitudeSeconds(double deltaMeters)
     {
         if (Math.Abs(deltaMeters) < 0.05) return 0;
-        bool up = deltaMeters > 0;
-        double rate = up ? _options.AscendMetersPerSecond : _options.DescendMetersPerSecond;
-        double dead = up ? _options.AscendDeadSeconds : _options.DescendDeadSeconds;
-        double raw = Math.Abs(deltaMeters) / rate;
-        if (raw < _options.MinAltitudeCommandSeconds) return 0;
-        double total = Math.CopySign(Math.Clamp(dead + raw, 0, _options.MaxAltitudeCommandSeconds), deltaMeters);
+        double seconds = FlightSpeed.Seconds(deltaMeters);
+        if (Math.Abs(seconds) < _options.MinAltitudeCommandSeconds) return 0;
+        double total = Math.Clamp(seconds, -_options.MaxAltitudeCommandSeconds, _options.MaxAltitudeCommandSeconds);
         return Math.Round(total, 2);
     }
 

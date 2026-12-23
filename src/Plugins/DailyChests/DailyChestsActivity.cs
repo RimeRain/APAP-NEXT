@@ -97,6 +97,7 @@ public sealed class DailyChestsActivity : IActivity
     private Route? _publishedRoute;
     public event Action<RunContext, Route>? SegmentStarted;
     private int _waypointIndex;
+    private int _firstPendingWaypoint;
     private GroundTravel? _travel;
     private bool _targetSet;
     private bool _continuous;
@@ -161,6 +162,14 @@ public sealed class DailyChestsActivity : IActivity
         _handoffWaitReason = "";
         _continuous = false;
         _freshResume = false;
+    }
+
+    public void RestartRoute(long releasedAt)
+    {
+        // Keep this plan, cycle and counters. A second takeover on the way back cannot undo progress.
+        _firstPendingWaypoint = Math.Max(_firstPendingWaypoint, _waypointIndex);
+        RewindSegment();
+        Reset(releasedAt);
     }
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
@@ -341,6 +350,10 @@ public sealed class DailyChestsActivity : IActivity
                 Status = "dailyChests.transit"
             });
             _travel.Target(_waypointIndex, _hint, _continuous, _waypointIndex + 1 == segment.Route.Points.Length, keepMotion: !_freshResume);
+            if (point.Teleport == null && frame != null &&
+                run.Live.Steering is { Degrees: { } deg, Source: not "lost", CaptureId: var cid, CapturedMs: var ms } &&
+                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
+                _travel.SeedHeading(deg, ms);
             _freshResume = false;
             _targetSet = true;
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
@@ -357,7 +370,7 @@ public sealed class DailyChestsActivity : IActivity
             // Fatal session-level block (e.g. session.blocked / nav.menuBlocked) must stop cleanly instead of cascading skips.
             if (_game.BlockedReason is not null)
                 return _completedChests > 0 ? StepResult.Partial : StepResult.Unavailable;
-            _skippedChests += RemainingCheckpointsInSegment(segment, _waypointIndex);
+            _skippedChests += RemainingUncompletedChestIds(segment, _waypointIndex).Count;
             AdvanceSegment();
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
         }
@@ -373,7 +386,7 @@ public sealed class DailyChestsActivity : IActivity
             return AdvanceTouchdown(run);
         }
 
-        if (arrival == Arrival.Confirmed &&
+        if (arrival == Arrival.Confirmed && _waypointIndex >= _firstPendingWaypoint &&
             segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var checkpoint) &&
             !_ledger.IsCompletedForCycle(checkpoint.ChestId, _cycleDate))
         {
@@ -485,11 +498,7 @@ public sealed class DailyChestsActivity : IActivity
     }
 
     private List<string> RemainingUncompletedChestIds(PlannedChestSegment segment, int fromWaypoint) =>
-        segment.CheckpointsByWaypointIndex
-            .Where(kv => kv.Key >= fromWaypoint && !_ledger.IsCompletedForCycle(kv.Value.ChestId, _cycleDate))
-            .OrderBy(kv => kv.Key)
-            .Select(kv => kv.Value.ChestId)
-            .ToList();
+        DailyChestSelection.Pending(segment, fromWaypoint, _firstPendingWaypoint, _ledger, _cycleDate);
 
     private void AdvanceWaypoint(RunContext run)
     {
@@ -632,6 +641,12 @@ public sealed class DailyChestsActivity : IActivity
         _walkApproach = null;
         _travelBoss.Reset();
         _segmentIndex++;
+        _firstPendingWaypoint = 0;
+        RewindSegment();
+    }
+
+    private void RewindSegment()
+    {
         _publishedRoute = null;
         _waypointIndex = 0;
         _travel = null;
@@ -640,9 +655,6 @@ public sealed class DailyChestsActivity : IActivity
         _freshResume = false;
         _hint = null;
     }
-
-    private static int RemainingCheckpointsInSegment(PlannedChestSegment segment, int fromWaypoint) =>
-        segment.CheckpointsByWaypointIndex.Keys.Count(k => k >= fromWaypoint);
 
     private void LogActivityWait(RunContext run, string reason)
     {

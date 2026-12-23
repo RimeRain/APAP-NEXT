@@ -59,9 +59,13 @@ internal static partial class Program
         var baseline = planner.BuildSegments(map, atlas, null, []).Single();
         var cp = baseline.CheckpointsByWaypointIndex.Values.Single();
         Check(cp.ViewpointPosition == view && cp.ExitPolicy == ChestExitPolicy.SegmentEndTeleport &&
-            baseline.Route.Points[0].AltitudeSeconds == 1.17, "baked viewpoint, policy and terrain climb");
+            baseline.Route.Points[0].AltitudeSeconds == 1.48, "baked viewpoint, policy and terrain climb");
         var recovery = planner.BuildRecoverySegment(map, atlas, null, start, ["c"]);
         Check(recovery != null && recovery.Route.Points.SequenceEqual(baseline.Route.Points), "baked recovery trajectory");
+        Check(baseline.Route is { Flight: true, SpatialVersion: null, FlightReference: null, FarmVersion: null } &&
+            baseline.Route.Points.All(p => p is { AltitudeMode: AltitudeMode.Stop, Vertical: null, Actions: null }) &&
+            recovery?.Route.Points.All(p => p.AltitudeMode == AltitudeMode.Stop) == true,
+            "chest flight and recovery keep stationary commands independent of farm actions and XYZ targets");
     }
 
     private static void ChestPerceptionAndFlightChecks()
@@ -100,10 +104,30 @@ internal static partial class Program
         };
         cfg.Validate();
         Waypoint[] path = [new(1, 1, AltitudeSeconds: 2), new(4, 5, AltitudeSeconds: -1)];
-        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 112, "signed ascent and descent after launch");
-        Check(ChestFlightMath.VerticalMs(-12, cfg) == -300, "limited descent pulse");
-        Check(ChestFlightMath.VerticalMs(.1, cfg) == 0, "avoid residual pulse");
-        Check(ChestFlightMath.VerticalMs(1, cfg) == 125, "correct vertical calibration");
+        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 110.9276, "signed ascent and descent after launch");
+        Check(ChestFlightMath.VerticalMs(-12, cfg) == -300 && ChestFlightMath.VerticalMs(.1, cfg) == 0 &&
+            ChestFlightMath.VerticalMs(12, cfg with { VerticalPulseMs = 150 }) == 150,
+            "legacy pulses preserve direction, tolerance and configured limits");
+        foreach (double delta in new[] { .874, -.872 })
+        {
+            int pulse = ChestFlightMath.VerticalMs(delta, cfg);
+            Check(pulse == Math.Sign(delta) * 100, "pulse uses the shared signed stop rate without startup");
+            Close(ChestFlightMath.AfterPulse(100, pulse / 1000d, cfg.Flight), 100 + delta, "pulse displacement round trip");
+        }
+        Check(ChestFlightMath.VerticalHoldMs(-12, cfg) == -1736, "descent includes startup");
+        Check(ChestFlightMath.VerticalHoldMs(.1, cfg) == 0, "avoid residual pulse");
+        Check(ChestFlightMath.VerticalHoldMs(1, cfg) == 454, "correct vertical calibration");
+        var mount800 = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
+        foreach (var (seconds, lift) in new[] { (2d, 0d), (-1d, 0d), (2d, 6d), (0d, 6d) })
+        {
+            double hold = VerticalMotion.StationaryHold(mount800, 0, seconds, lift, false, false)!.Value;
+            double arrival = ChestFlightMath.AfterHold(0, seconds, cfg.Flight) + lift;
+            Check(Math.Abs(Math.Round(hold * 1000) * .008 - arrival) <= .00401,
+                "fixed 800 chest hold matches the handoff within half a millisecond");
+        }
+        Check(VerticalMotion.StationaryHold(mount800, 0, 2, 0, false, true) == mount800.Duration(2, AltitudeMode.Stop, 0) &&
+            VerticalMotion.StationaryHold(mount800, 0, 30, 0, false, false) is > 30,
+            "mixed time keeps its original semantics; oversized chest holds cannot silently clip");
         Check(ChestFlightMath.StandingZ(12, 22, 21.8, 2) == 22, "raised landing");
         Check(ChestFlightMath.StandingZ(12, 22, 12.2, 2) == 12, "ignore ceiling");
         Check(ChestFlightMath.StandingZ(null, 22, 10, 2) == null, "unknown terrain and unrelated obstacle");
@@ -515,7 +539,7 @@ internal static partial class Program
         calOpts.Validate();
         int tdHold900 = ChestFlightMath.TouchdownHoldMs(10.0, 900, calOpts);
         int tdHold1026 = ChestFlightMath.TouchdownHoldMs(10.0, 1026, calOpts);
-        Check(tdHold900 is >= 1100 and <= 1180 && tdHold1026 < tdHold900 && tdHold1026 >= 950,
+        Check(tdHold900 == 1507 && tdHold1026 == 1366,
             "10m touchdown hold scales with real OCR flight speed");
         int fastLiftMs = ChestFlightMath.VerticalHoldMs(1.6, calOpts, effectiveSpeed: 1026);
         double fastAfter = ChestFlightMath.AfterHold(100.0, fastLiftMs / 1000.0, calFlight, effectiveSpeed: 1026);
@@ -651,7 +675,7 @@ internal static partial class Program
         // Shared VerticalMotion.Adjustment & DailyChestLedger revision tracking.
         var fs = new FlightSpeed();
         var adj = VerticalMotion.Adjustment(fs, 1000, 3.6, 1800);
-        Check(adj.Milliseconds is >= 400 and <= 520 && Math.Abs(adj.Meters - 3.6) < 0.15,
+        Check(adj.Milliseconds == 752 && Math.Abs(adj.Meters - 3.6) < 0.15,
             "shared VerticalMotion.Adjustment computes Stop-mode hold and expected rise");
         var revLedger = new DailyChestLedger();
         var revCycle = new DateOnly(2026, 12, 21);
@@ -732,67 +756,6 @@ internal static partial class Program
         bool badOverheadRejected = false;
         try { new ChestHandoffOptions { OverheadDropRadiusMeters = 0.2 }.Validate(); } catch (DataError) { badOverheadRejected = true; }
         Check(badOverheadRejected, "invalid OverheadDropRadiusMeters rejected");
-
-        // Handoff camera fusion: Seed inherits transit steering, Turn integrates clamped mouse pixels, and a single +90deg glitch is rejected.
-        var handoffCourse = new MouseCourse();
-        handoffCourse.Seed(126.0, 1000);
-        int turnPx1 = Geometry.TurnPixels(125.8, 4.0);
-        handoffCourse.Turn(turnPx1, 4.0);
-        double expectedAfter1 = 126.0 + turnPx1 / 4.0;
-        double? afterTurn = handoffCourse.Observe(null, null, null, 1300, stationaryFlight: true);
-        Check(afterTurn is { } tDeg && Math.Abs(Geometry.Turn(tDeg, expectedAfter1)) < 0.1,
-            "seeded MouseCourse integrates clamped handoff Turn pixels accurately without raw CameraDeg");
-        int turnPx2 = Geometry.TurnPixels(Geometry.Turn(expectedAfter1, 251.8), 4.0);
-        handoffCourse.Turn(turnPx2, 4.0);
-        double? afterGlitch = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(341.0, 0.8, 0.9), null, null, 1500, stationaryFlight: true);
-        Check(afterGlitch is { } gDeg && Math.Abs(Geometry.Turn(gDeg, 251.8)) < 1.0,
-            "single +90deg conflicting camera reading is rejected instead of poisoning sweep bearing");
-        double? afterAtlas = handoffCourse.Observe(new Apap.Games.AzurPromilia.Vision.CameraBearing(254.0, 0.8, 0.95), null, null, 1700, stationaryFlight: true);
-        Check(afterAtlas is { } aDeg && Math.Abs(aDeg - 254.0) < 0.01 && handoffCourse.Source == "atlas",
-            "agreeing reliable atlas bearing locks MouseCourse cleanly");
-
-        // Grounded walk visual: reject opposite-hemisphere false detections at >=2m and allow close-range blind follow-up step.
-        var walkPos = new WorldPoint(0, 0);
-        var walkChest = new WorldPoint(0, -4.0); // bearing 0 deg (north)
-        var centerBox = new ChestDetectionBox(0.5, 0.65, 0.1, 0.1, 0.85);
-        Check(!ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 180.0, centerBox, calOpts),
-            "grounded walk rejects false detection in opposite hemisphere at 4m");
-        Check(ChestFlightMath.MatchesWalkBearing(walkPos, walkChest, 20.0, centerBox, calOpts),
-            "grounded walk accepts chest detection in target hemisphere");
-        Check(ChestFlightMath.MatchesWalkBearing(walkPos, new WorldPoint(0, -1.5), 180.0, centerBox, calOpts),
-            "grounded walk exempts close range (<2m) from bearing rejection");
-        var blindFollow = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 0, distanceMeters: 2.2);
-        Check(blindFollow is { Action: "blind_forward", DurationMs: 220 },
-            "grounded walk takes one close-range follow step if chest occludes right after visual approach");
-        var noSecondBlind = ChestFlightMath.PlanWalkVisual(null, 0, visualSteps: 1, aimTurns: 0, calOpts, blindSteps: 1, distanceMeters: 2.2);
-        Check(noSecondBlind.Action == "turn",
-            "grounded walk limits blind follow-up to WalkVisualBlindFollowMaxSteps");
-        Check(ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.57, 0.61, 0.08, 0.1, 0.90), 0.87),
-            "normal in-world chest above bottom HUD passes filter");
-        Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
-            "bottom-left/bottom-right HUD icon false positive at y=0.92 is filtered out");
-
-        // Turn-budget scaling for APAP learned TurnCalibration (460 px clamp) and bearing-cap fallback boundaries.
-        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 3.2, maxCap: 8) == 2,
-            "default 3.2 ppd preserves base sweep turn limit");
-        Check(ChestFlightMath.EffectiveTurnBudget(6, 180.0, 3.2, maxCap: 12) == 6,
-            "default 3.2 ppd preserves initial sweep turn limit");
-        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 19.1, maxCap: 8) == 5,
-            "high learned 19.1 ppd scales 90deg sweep budget to cover 460px per-turn clamp");
-        Check(ChestFlightMath.EffectiveTurnBudget(6, 180.0, 19.1, maxCap: 12) == 9,
-            "high learned 19.1 ppd scales initial 180deg sweep budget");
-        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 80.0, maxCap: 8) == 8,
-            "extreme 80 ppd stays bounded by maxCap");
-        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, double.NaN, maxCap: 8) == 2 &&
-              ChestFlightMath.EffectiveTurnBudget(2, 90.0, 0.0, maxCap: 8) == 2,
-            "invalid ppd falls back safely to base turn limit");
-        Check(ChestFlightMath.CanDashAfterBearingTurnCap(-6.0, 12.0) &&
-              !ChestFlightMath.CanDashAfterBearingTurnCap(22.0, 12.0) &&
-              !ChestFlightMath.CanDashAfterBearingTurnCap(double.NaN, 12.0),
-            "bearing turn-cap fallback allows small residual offset and rejects large or invalid offsets");
-        Check(!ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2800, 2000, false, 7500, 3.6, 3.5, 2500, dashed: false) &&
-              ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2800, 2000, false, 7500, 3.6, 3.5, 2500, dashed: true) &&
-              ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2100, 2000, true, 7500, 3.6, 3.5, 2500, dashed: false),
-            "non-dashed viewpoint F waits full prompt-gone window while dashed overshoot and still-visible F keep fast fallback");
+        ChestHandoffBoundaryChecks(calOpts);
     }
 }

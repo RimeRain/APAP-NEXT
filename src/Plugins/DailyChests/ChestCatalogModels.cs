@@ -93,6 +93,12 @@ public sealed record ChestMapPlanConfig(
     CaveChainConfig[]? CaveChains = null,
     WalkChainConfig[]? WalkChains = null)
 {
+    internal ChestMapPlanConfig TranslateBosses(Func<string, string> translate, string locale) => this with
+    {
+        Teleports = [.. Teleports.Select(pin => pin is { BossLocale: "zh-CN", BossName: { } name }
+            ? pin with { BossName = translate(name), BossLocale = locale } : pin)]
+    };
+
     internal void ValidateCaves()
     {
         static bool ValidXY(double[]? xy) => xy is [var x, var y] && double.IsFinite(x) && double.IsFinite(y);
@@ -134,12 +140,18 @@ public sealed record ChestMapPlanConfig(
     }
 }
 
+/// <summary>Vertical calibration is owned by FlightSpeed. Legacy catalog values are read for compatibility only.</summary>
+/// <param name="AscendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="DescendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="AscendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
+/// <param name="DescendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
 public sealed record ChestPlannerOptions(
     double ViewpointLeadMeters = 6.0,
     double DefaultViewpointAltitudeAboveChestMeters = 4.0,
     double SafeObstacleClearanceMeters = 3.0,
     double TakeoffInitialLiftMeters = 8.0,
     double HorizontalCruiseMetersPerSecond = 12.5,
+    // Retained for existing catalog files. FlightSpeed owns the motion calibration.
     double AscendMetersPerSecond = 8.57,
     double DescendMetersPerSecond = 8.57,
     double AscendDeadSeconds = 0.0,
@@ -151,7 +163,7 @@ public sealed record ChestPlannerOptions(
     double MaxSegmentFlightMeters = 1200.0,
     double MaxDirectLegMeters = 380.0,
     double MinAltitudeCommandSeconds = 0.25,
-    double MaxAltitudeCommandSeconds = 28.0,
+    double MaxAltitudeCommandSeconds = FlightSpeed.MaxReferenceSeconds,
     double TakeoffWaypointRadiusMeters = 24.0,
     double ViewpointWaypointRadiusMeters = 2.0,
     double TransitWaypointRadiusMeters = 6.0,
@@ -196,7 +208,7 @@ public sealed record ChestPlannerOptions(
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(MinAltitudeCommandSeconds) || MinAltitudeCommandSeconds < 0)
             throw new DataError("dailyChests.invalidPlannerOptions");
-        if (!double.IsFinite(MaxAltitudeCommandSeconds) || MaxAltitudeCommandSeconds is <= 0 or > 30.0)
+        if (!double.IsFinite(MaxAltitudeCommandSeconds) || MaxAltitudeCommandSeconds is <= 0 or > FlightSpeed.MaxReferenceSeconds)
             throw new DataError("dailyChests.invalidPlannerOptions");
         if (!double.IsFinite(MaxStaySeconds) || MaxStaySeconds is <= 0 or > 300.0)
             throw new DataError("dailyChests.invalidPlannerOptions");

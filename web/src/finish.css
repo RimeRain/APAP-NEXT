@@ -90,11 +90,14 @@
 .resource-group summary { cursor:pointer; list-style:none }
 .resource-group summary::-webkit-details-marker { display:none }
 .resource-group summary:hover { color:var(--ink) }
-.resource-group[open] summary > svg:nth-of-type(2) { transform:rotate(180deg) }
+.resource-group[open] summary svg:nth-of-type(2) { transform:rotate(180deg) }
+.resource-group summary > small { display:block; font-size:11px; color:var(--sub); overflow-wrap:anywhere; padding-bottom:6px }
+.resource-group[open] summary > small { display:none }
 .resource-group > div.resource-line { padding:6px 8px; background:var(--muted); border:0; min-height:30px }
 .resource-name { min-width:0; line-height:1.45 }
 .resource-name small { display:block; color:var(--sub); font-size:11px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
-.resource-group .resource-name small { font-size:10px }
+.resource-name small.resource-reason { color:var(--red); margin-top:3px }
+.resource-requirement.system-blocked { color:var(--red); background:var(--red-wash) }
 .resource-group > div .resource-pass { font-size:11px; font-weight:500 }
 .resource-ocr { flex-wrap:wrap; row-gap:4px }
 .resource-ocr button { margin-left:auto; font-size:12px }

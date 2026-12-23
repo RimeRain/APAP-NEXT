@@ -2,20 +2,26 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, CircleCheck, Monitor } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import type { SessionCheck } from './model'
-import { t } from './text'
+import { t, windowsDetail } from './text'
 import { Dialog, notify, report } from './ui'
 import { useWorkspace } from './workspace'
 
+function CheckStatus({ ok, experimental, systemOnly, blocked }: { ok: boolean; experimental?: boolean; systemOnly?: boolean; blocked?: boolean }) {
+  if (blocked) return <span className="resource-requirement system-blocked">{t('session.unavailable')}</span>
+  return ok && !experimental ? <span className="resource-pass"><CircleCheck size={14} />{t(systemOnly ? 'session.supported' : 'ready.pass')}</span> :
+    <span className="resource-requirement">{t(ok ? 'session.experimental' : 'session.missing')}</span>
+}
+
 function CheckItems({ check, compact = false }: { check: SessionCheck; compact?: boolean }) {
   return <>
-    {check.items.map(({ key, ok, detail }) => <div key={key} className="resource-line" data-issue={!ok}>
+    {check.items.map(({ key, ok, detail, experimental, reason }) => <div key={key} className="resource-line" data-issue={!ok}>
       {!compact && <Monitor size={15} />}
       <span className="resource-name" title={detail || t('session.item.' + key)}>
         {compact && (key === 'system' || key === 'runtime') ? t('ready.' + key + 'Short') : t('session.item.' + key)}
-        {detail && <small>{detail}</small>}
+        {detail && <small>{key === 'system' ? windowsDetail(detail) : detail}</small>}
+        {!ok && reason && <small className="resource-reason">{t(reason, undefined, 'session.system.unknown')}</small>}
       </span>
-      {ok ? <span className="resource-pass"><CircleCheck size={14} />{t('ready.pass')}</span> :
-        <span className="resource-requirement">{t('session.missing')}</span>}
+      <CheckStatus ok={ok} experimental={experimental} blocked={!ok && key === 'system'} />
     </div>)}
     {check.error && <p className="warning">{t(check.error, undefined, 'session.failed')}</p>}
   </>
@@ -34,24 +40,28 @@ function useSessionCheck(enabled: boolean) {
 }
 
 export function SessionResources() {
-  const { resources } = useWorkspace()
+  const { home, resources } = useWorkspace()
   const check = resources.session
-  const failed = check?.items.some(item => !item.ok) || !!check?.error
-  return check ? <details className="resource-group" open={failed} data-issue={failed}>
-    <summary className="resource-line"><Monitor size={15} />{t('session.check')}<ChevronDown size={13} />
-      <span className={failed ? 'resource-requirement' : 'resource-pass'}>
-        {!failed && <CircleCheck size={14} />}
-        {failed ? t('session.missing') : t('ready.pass')}
+  const system = check?.items.find(item => item.key === 'system')
+  const label = t(home?.sessionChild ? 'session.check' : 'session.optional')
+  const failed = home?.sessionChild ? check?.items.some(item => !item.ok) || !!check?.error : !system?.ok
+  return check ? <details className="resource-group" open={failed} data-issue={failed || system?.experimental}>
+    <summary>
+      <span className="resource-line"><Monitor size={15} />{label}<ChevronDown size={13} />
+        <CheckStatus ok={!failed} experimental={system?.experimental} systemOnly={!home?.sessionChild} blocked={system?.ok === false} />
       </span>
+      {system?.detail && <small>{windowsDetail(system.detail)}
+        {failed && system.ok && system.experimental && <span className="warn-ink"> · {t('session.experimental')}</span>}
+      </small>}
     </summary>
     <CheckItems check={check} compact />
   </details> : <div className="resource-line">
-    <Monitor size={15} />{t('session.check')}<small>{t(check === null ? 'ready.error' : 'ready.check')}</small>
+    <Monitor size={15} />{label}<small>{t(check === null ? 'ready.error' : 'ready.check')}</small>
   </div>
 }
 
 export function SessionSwitch() {
-  const { home, configure, starting, savingSettings, switchingMap } = useWorkspace()
+  const { home, resources, configure, starting, savingSettings, switchingMap } = useWorkspace()
   const [check, setCheck] = useState<SessionCheck>()
   const [busy, setBusy] = useState(false)
   const close = () => setCheck(undefined)
@@ -61,6 +71,7 @@ export function SessionSwitch() {
     try {
       if (!home?.sessionChild) {
         const result = await request(command)
+        resources.updateSession(result)
         if (!result.ready) { setCheck(result); return }
         close()
       }
@@ -89,7 +100,7 @@ export function SessionSwitch() {
 }
 
 export function SessionRestore() {
-  const { home, starting } = useWorkspace()
+  const { home, resources, starting } = useWorkspace()
   const active = useActive()
   const { check, setCheck } = useSessionCheck(!!home && !home.sessionChild)
   const [confirm, setConfirm] = useState(false)
@@ -99,6 +110,7 @@ export function SessionRestore() {
     setBusy(true)
     try {
       const result = await request('sessionRestore')
+      resources.updateSession(result)
       setCheck(result)
       if (result.error) report(new Error(result.error))
       else notify(t('session.restored'))

@@ -160,7 +160,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         string? PreferredTeleport,
         bool SoloSegment,
         double[][]? LevelDepartureMapXY,
-        bool DescendAtLastTransit)
+        bool DescendAtLastTransit,
+        WorldPoint? ExitClearPoint)
     {
         public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;
@@ -277,7 +278,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.PreferredTeleport,
             ov?.SoloSegment ?? false,
             ov?.LevelDepartureMapXY,
-            ov?.DescendAtLastTransit ?? false);
+            ov?.DescendAtLastTransit ?? false,
+            ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -668,6 +670,14 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         for (int cIdx = 0; cIdx < orderedChests.Count; cIdx++)
         {
             var chest = orderedChests[cIdx];
+            // Leave the previous chest at its restored height. Attach the next climb to the clear stop.
+            if (cIdx > 0 && orderedChests[cIdx - 1].ExitClearPoint is { } clear)
+            {
+                currentPos = clear;
+                departureWaypointIdx = waypoints.Count;
+                waypoints.Add(new(clear.X, clear.Y, Kind: WaypointKind.Stop, Radius: _options.ViewpointWaypointRadiusMeters,
+                    Travel: Travel.Air, AltitudeSeconds: 0, AltitudeMode: AltitudeMode.Stop));
+            }
             var chest2d = chest.ChestPosition.ToWorld2D();
             var approachOrigin = chest.BeforeTransitPoints.Length > 0 ? chest.BeforeTransitPoints[^1] : currentPos;
             // Keep NodeAnchor unchanged for costing. Only the final approach uses the baked lead.

@@ -29,7 +29,6 @@
     "chest-100-100901",
     "chest-100-100902",
     "chest-100-100909",
-    "chest-100-101005",
     "chest-100-101008"
   ],
   "excluded_chest_ids": [
@@ -476,11 +475,17 @@
       "review_reason": "f11_watchtower_front_deck_open_viewpoint"
     },
     {
+      "chest_id": "chest-100-101003",
+      "after_chest_id": "chest-100-101005"
+    },
+    {
       "chest_id": "chest-100-101005",
-      "exit_policy": "SegmentEndTeleport",
+      "after_chest_id": "chest-100-101006",
+      "exit_policy": "InPlaceTakeoff",
+      "exit_clear_map_xy": [2428.7, 179.9],
       "under_canopy": true,
       "is_review_flagged": false,
-      "review_reason": "overhead_obstacle_on_takeoff_use_segment_end_teleport"
+      "review_reason": "fly_level_to_clear_point_before_climb"
     }
   ],
   "teleports": [

@@ -25,6 +25,8 @@ export function editorRoutes(routes: Summary[] | undefined, map: string | undefi
     ...routesFor(routes, 'farm_shiny', map).filter(line => line.purpose !== 'farm_mixed')]
 }
 
+// Match FlightSpeed.MaxReferenceSeconds, including the slowest panel and launch compensation.
+export const maxReferenceSeconds = Math.floor(0x7fffffff / 1000 * .55) - 1
 export const flightDefaults = { aboveGround: 30, radius: 5, tolerance: 4 }
 
 export function farmStops(route: Route) {
@@ -134,7 +136,7 @@ export function changePointKind(kind: Waypoint['kind']): Partial<Waypoint> {
 }
 
 export function validVertical(point: Waypoint, index: number, reference?: number | null) {
-  if (reference === 900) return !point.vertical && !point.calibrateGround && Math.abs(point.altitudeSeconds ?? 0) <= 30 &&
+  if (reference === 900) return !point.vertical && !point.calibrateGround && Math.abs(point.altitudeSeconds ?? 0) <= maxReferenceSeconds &&
     (point.holdMeters == null || !point.holdTarget && Number.isFinite(point.holdMeters))
   if (point.calibrateGround && !airStop(point, index)) return false
   const target = point.vertical

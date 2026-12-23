@@ -59,7 +59,7 @@ internal static partial class Program
         var baseline = planner.BuildSegments(map, atlas, null, []).Single();
         var cp = baseline.CheckpointsByWaypointIndex.Values.Single();
         Check(cp.ViewpointPosition == view && cp.ExitPolicy == ChestExitPolicy.SegmentEndTeleport &&
-            baseline.Route.Points[0].AltitudeSeconds == 1.17, "baked viewpoint, policy and terrain climb");
+            baseline.Route.Points[0].AltitudeSeconds == 1.48, "baked viewpoint, policy and terrain climb");
         var recovery = planner.BuildRecoverySegment(map, atlas, null, start, ["c"]);
         Check(recovery != null && recovery.Route.Points.SequenceEqual(baseline.Route.Points), "baked recovery trajectory");
         Check(baseline.Route is { Flight: true, SpatialVersion: null, FlightReference: null, FarmVersion: null } &&
@@ -104,10 +104,30 @@ internal static partial class Program
         };
         cfg.Validate();
         Waypoint[] path = [new(1, 1, AltitudeSeconds: 2), new(4, 5, AltitudeSeconds: -1)];
-        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 112, "signed ascent and descent after launch");
-        Check(ChestFlightMath.VerticalMs(-12, cfg) == -300, "limited descent pulse");
-        Check(ChestFlightMath.VerticalMs(.1, cfg) == 0, "avoid residual pulse");
-        Check(ChestFlightMath.VerticalMs(1, cfg) == 125, "correct vertical calibration");
+        Close(ChestFlightMath.ArrivalZ(100, path, cfg), 110.9276, "signed ascent and descent after launch");
+        Check(ChestFlightMath.VerticalMs(-12, cfg) == -300 && ChestFlightMath.VerticalMs(.1, cfg) == 0 &&
+            ChestFlightMath.VerticalMs(12, cfg with { VerticalPulseMs = 150 }) == 150,
+            "legacy pulses preserve direction, tolerance and configured limits");
+        foreach (double delta in new[] { .874, -.872 })
+        {
+            int pulse = ChestFlightMath.VerticalMs(delta, cfg);
+            Check(pulse == Math.Sign(delta) * 100, "pulse uses the shared signed stop rate without startup");
+            Close(ChestFlightMath.AfterPulse(100, pulse / 1000d, cfg.Flight), 100 + delta, "pulse displacement round trip");
+        }
+        Check(ChestFlightMath.VerticalHoldMs(-12, cfg) == -1736, "descent includes startup");
+        Check(ChestFlightMath.VerticalHoldMs(.1, cfg) == 0, "avoid residual pulse");
+        Check(ChestFlightMath.VerticalHoldMs(1, cfg) == 454, "correct vertical calibration");
+        var mount800 = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
+        foreach (var (seconds, lift) in new[] { (2d, 0d), (-1d, 0d), (2d, 6d), (0d, 6d) })
+        {
+            double hold = VerticalMotion.StationaryHold(mount800, 0, seconds, lift, false, false)!.Value;
+            double arrival = ChestFlightMath.AfterHold(0, seconds, cfg.Flight) + lift;
+            Check(Math.Abs(Math.Round(hold * 1000) * .008 - arrival) <= .00401,
+                "fixed 800 chest hold matches the handoff within half a millisecond");
+        }
+        Check(VerticalMotion.StationaryHold(mount800, 0, 2, 0, false, true) == mount800.Duration(2, AltitudeMode.Stop, 0) &&
+            VerticalMotion.StationaryHold(mount800, 0, 30, 0, false, false) is > 30,
+            "mixed time keeps its original semantics; oversized chest holds cannot silently clip");
         Check(ChestFlightMath.StandingZ(12, 22, 21.8, 2) == 22, "raised landing");
         Check(ChestFlightMath.StandingZ(12, 22, 12.2, 2) == 12, "ignore ceiling");
         Check(ChestFlightMath.StandingZ(null, 22, 10, 2) == null, "unknown terrain and unrelated obstacle");
@@ -519,7 +539,7 @@ internal static partial class Program
         calOpts.Validate();
         int tdHold900 = ChestFlightMath.TouchdownHoldMs(10.0, 900, calOpts);
         int tdHold1026 = ChestFlightMath.TouchdownHoldMs(10.0, 1026, calOpts);
-        Check(tdHold900 is >= 1100 and <= 1180 && tdHold1026 < tdHold900 && tdHold1026 >= 950,
+        Check(tdHold900 == 1507 && tdHold1026 == 1366,
             "10m touchdown hold scales with real OCR flight speed");
         int fastLiftMs = ChestFlightMath.VerticalHoldMs(1.6, calOpts, effectiveSpeed: 1026);
         double fastAfter = ChestFlightMath.AfterHold(100.0, fastLiftMs / 1000.0, calFlight, effectiveSpeed: 1026);
@@ -655,7 +675,7 @@ internal static partial class Program
         // Shared VerticalMotion.Adjustment & DailyChestLedger revision tracking.
         var fs = new FlightSpeed();
         var adj = VerticalMotion.Adjustment(fs, 1000, 3.6, 1800);
-        Check(adj.Milliseconds is >= 400 and <= 520 && Math.Abs(adj.Meters - 3.6) < 0.15,
+        Check(adj.Milliseconds == 752 && Math.Abs(adj.Meters - 3.6) < 0.15,
             "shared VerticalMotion.Adjustment computes Stop-mode hold and expected rise");
         var revLedger = new DailyChestLedger();
         var revCycle = new DateOnly(2026, 12, 21);

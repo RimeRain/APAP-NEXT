@@ -406,7 +406,7 @@ public sealed record Route(
                 site.Seconds < (mixed ? 0 : 1) || site.Seconds > 600
                 || site.Soft is < 0 or > 500 || site.Hard is < 0 or > 500 || site.Hard > 0 && site.Soft >= site.Hard))
                 throw new DataError("farm.zoneError");
-            if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > 30 ||
+            if (!double.IsFinite(point.AltitudeSeconds) || Math.Abs(point.AltitudeSeconds) > FlightSpeed.MaxReferenceSeconds ||
                 (point.AltitudeSeconds != 0 && !Flight)) throw new DataError("route.flight");
             if (point.Altitude is { } altitude && (!double.IsFinite(altitude) || altitude < -2000 || altitude > 5000))
                 throw new DataError("route.altitude");

@@ -7,7 +7,7 @@ export type SpatialFix = Readonly<{
   horizontalSpeed?: number | null; courseDeg?: number | null; isMoving?: boolean | null
   panelSpeed?: number | null; panelCapturedMs?: number | null
   groundZ?: number | null; z?: number | null; verticalSpeed?: number | null; heightAboveGround?: number | null
-  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | null
+  deltaZ?: number | null; altitudeMode?: 'fast' | 'precise' | 'timed' | null
 }>
 export type TrackPoint = Point & { pulse?: boolean }
 export type PointKind = 'stop' | 'pass' | 'interact' | 'takeoff' | 'land'

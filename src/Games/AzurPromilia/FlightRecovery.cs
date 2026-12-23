@@ -98,7 +98,8 @@ public sealed partial class GroundTravel
             _plannedZ = target;
             _checkedLeg = false;
             _movingLimit = null;
-            if (hold != 0) _vertical.Start(hold);
+            if (hold != 0) _vertical.StartDistance(new(hold, target - measured,
+                _game.Hud.Sprinting ? null : _game.Speed.MeasuredRate(AltitudeMode.Stop, run.NowMs)));
             run.Log.Add("nav.correctZ", $"Z={measured:F1} -> {target:F1} hold={hold:F2}s");
             return Arrival.Approaching;
         }

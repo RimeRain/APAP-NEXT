@@ -56,8 +56,8 @@ test('authored 900 patrol holds round trip through meters and cached speeds', ()
     const s = duration(delta, mode)
     assert.ok(Math.abs(meters(s, mode) - delta) < 1e-9)
     for (const speed of [500, 800, 900, 1200, 2000]) {
-      const local = flightTime(s, mode, mode, speed, false, true)
-      assert.ok(Math.abs(flightTime(local, mode, mode, speed, true, true) - s) < 1e-9)
+      const local = flightTime(s, mode, mode, speed)
+      assert.ok(Math.abs(flightTime(local, mode, mode, speed, true) - s) < 1e-9)
     }
   }
   assert.equal(meters(1.34, 'stop'), 8.74)

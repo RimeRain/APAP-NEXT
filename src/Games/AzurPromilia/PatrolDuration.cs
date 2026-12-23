@@ -36,7 +36,7 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
                 height += meters;
                 bool moving = point.AltitudeMode == AltitudeMode.Smooth && index + 1 < route.Points.Length;
                 double hold = meters == 0 && !targetDelta.HasValue ? Math.Abs(point.AltitudeSeconds) :
-                    Math.Min(30, Math.Abs(FlightSpeed.Seconds(meters / scale, moving ? AltitudeMode.Smooth : AltitudeMode.Stop)));
+                    Math.Abs(FlightSpeed.Seconds(meters / scale, moving ? AltitudeMode.Smooth : AltitudeMode.Stop));
                 outgoing = moving ? hold : 0;
                 if (!moving) seconds += hold;
                 continue;
@@ -48,10 +48,9 @@ public sealed record PatrolDuration(long DurationMs, int Samples)
                 var next = target.Absolute(terrain?.Elevation(point.Position));
                 if (next - height is double delta)
                 {
-                    var speed = FlightSpeed.PredictVerticalSpeed((int)Math.Round(panel),
-                        delta >= 0 ? VerticalDirection.Up : VerticalDirection.Down,
-                        stationary ? AltitudeMode.Stop : AltitudeMode.Smooth);
-                    if (speed.HasValue) vertical = Math.Max(0, Math.Abs(delta) - target.Tolerance) / Math.Abs(speed.Value);
+                    double distance = Math.Max(0, Math.Abs(delta) - target.Tolerance);
+                    vertical = Math.Abs(FlightSpeed.Seconds(Math.CopySign(distance / scale, delta),
+                        stationary ? AltitudeMode.Stop : AltitudeMode.Smooth));
                 }
                 height = next;
             }

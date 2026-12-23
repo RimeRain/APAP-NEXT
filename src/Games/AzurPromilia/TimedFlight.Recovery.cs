@@ -9,7 +9,7 @@ public sealed partial class TimedFlight
     private readonly FlightTerrain? _terrain;
     private FlightPin? _pin;
     private bool _pinOutstanding, _initialTried, _manual, _measuringResume;
-    private double? _originZ, _returnZ, _launchZ;
+    private double? _returnZ, _launchZ;
     private WorldPoint? _lastFlightFix, _returnPoint, _liftPoint, _correctionPoint;
     private long _stableSince, _relaunchAt, _settleUntil;
     private readonly VerticalMotion _correction = new();
@@ -18,8 +18,7 @@ public sealed partial class TimedFlight
     private FlightPin? _sample;
     private long _padSince;
     private WorldPoint? _padFix;
-    private double _modelOffset;
-    private double _actionMeters;
+    private readonly FlightHeight _height;
     private AltitudeMode _actionMode;
 
     private async ValueTask Launch(Frame frame, Scene scene, RunContext run, CancellationToken token)
@@ -62,12 +61,8 @@ public sealed partial class TimedFlight
         _correction.Clear();
     }
 
-    private double RemainingLift => _vertical.RemainingMeters(_actionMeters, _actionMode);
-
-    // Keep the authored target independent of the movement estimated on this run.
-    private double Profile => Altitude.Planned(0, _route, _index, _finishAfterVertical);
-    private double EstimatedRise => Profile + _modelOffset - RemainingLift;
-    private double? EstimatedZ => _originZ + EstimatedRise;
+    private double RemainingLift => _vertical.RemainingMeters;
+    private double? EstimatedZ => _height.Z;
 
     private bool Measure(WorldPoint here, RunContext run, bool resume)
     {
@@ -179,7 +174,7 @@ public sealed partial class TimedFlight
             if (now < _settleUntil || frame.CapturedMs < _settleUntil) return Arrival.Approaching;
             _correctedZ = null;
             if (resume) _returnZ = corrected;
-            else if (EstimatedZ is double estimate) _modelOffset += corrected - estimate;
+            else _height.Correct(corrected);
         }
         if (_sample is { } sample)
         {
@@ -187,11 +182,11 @@ public sealed partial class TimedFlight
             if (!scene.Flying || !_game.Foreground || here.DistanceTo(sample.Player) > 2.5)
                 return resume ? Review(run, "sampleMoved") : Arrival.Approaching;
             double measured = sample.Measured!.Value;
-            if (_originZ == null && !resume)
+            if (!_height.Calibrated && !resume)
             {
                 // Establish the datum from an uninterrupted early leg, never from a player's detour.
-                _originZ = measured - EstimatedRise;
-                run.Log.Add("nav.flightDatum", $"Z={measured:F1} origin={_originZ:F1}");
+                _height.Correct(measured);
+                run.Log.Add("nav.flightDatum", $"Z={measured:F1} origin={_height.Origin:F1}");
                 return Arrival.Approaching;
             }
             if (EstimatedZ is not { } z) return resume ? Review(run, "noDatum") : Arrival.Approaching;
@@ -218,7 +213,7 @@ public sealed partial class TimedFlight
             !_game.Foreground || _pinOutstanding) return null;
         if (!scene.Flying || _rotation.Settling(now)) return null;
         if (!_game.Settings.CalibrateFlight && !_game.Settings.RejoinFlight) return null;
-        if (_originZ != null || _initialTried) return null;
+        if (_height.Calibrated || _initialTried) return null;
         _initialTried = true;
         return Measure(here, run, false) ? Arrival.Approaching : null;
     }
@@ -319,18 +314,17 @@ public sealed partial class TimedFlight
         _movement.Returning = false;
         double remainder = RemainingLift;
         // A manual rejoin supplies XY only. A measured return can also refine the unfinished target.
-        if (!_manual && _returnZ is double actual && EstimatedZ is double expected)
+        if (!_manual && _returnZ is double actual && _height.Calibrated)
         {
-            _modelOffset += actual - expected;
+            _height.Correct(actual);
             int owner = _finishAfterVertical ? _index : _index - 1;
             if (_vertical.Pending && owner >= 0 && _route.Points[owner] is { HoldTarget: not null } point &&
                 TargetLift(point, owner, actual) is double left)
             {
-                _modelOffset += left - remainder;
                 remainder = left;
             }
         }
-        if (_vertical.Pending && _actionMeters != 0)
+        if (_vertical.Pending && _vertical.HasDisplacement)
         {
             if (!_game.Speed.FitsHold(remainder, _actionMode, run.NowMs, _game.Hud.Sprinting))
                 return Skip(run, "nav.heightUnavailable");

@@ -141,10 +141,12 @@ internal static partial class Program
         Check(converted.Route.FlightReference == 900 && converted.Route.Points.All(p => p.Vertical == null) &&
             legacy.Points[1].Vertical?.Z == 150, "an explicit new plan replaces legacy XYZ without mixing encodings");
         Check(FlightPlanner.Generate(Line(0, 100), atlas, p => p.X == 50 ? null : 1, 20) == null &&
-            FlightPlanner.Generate(Line(0, 100), atlas, _ => 1, 350) == null &&
             FlightPlanner.Generate(Line(0, 100), atlas, _ => double.NaN, 20) == null &&
             FlightPlanner.Generate(Line(0, 100) with { Purpose = RoutePurpose.Mixed }, atlas, _ => 1, 20) == null,
-            "missing floor, out-of-range holds and mixed visits cannot produce a patrol plan");
+            "missing or invalid floors and mixed visits cannot produce a patrol plan");
+        var high = FlightPlanner.Generate(Line(0, 100), atlas, _ => 1, 350)!;
+        Check(high.Route.Checked(atlas).Points[0].AltitudeSeconds > 30 && Math.Abs(At(high, 1, 0) - 351) < 1e-6,
+            "high clearance is planned and validated without clipping the climb");
         var stacked = FlightPlanner.Generate(Line(0, 0, 100), atlas, _ => 15, 20)!;
         Check(stacked.Route.Points.Length == 3 && stacked.Indices.SequenceEqual([0, 1, 2]), "retain coincident drawn vertices");
 

@@ -597,6 +597,25 @@ public static class ChestFlightMath
         !hasCamera && visualCenteredAtMs > 0 && nowMs >= visualCenteredAtMs && nowMs - visualCenteredAtMs <= ttlMs &&
         lostElapsedMs >= cameraMissingFallbackMs;
 
+    // Geometry.TurnPixels clamps each pulse to 460 px; scale fixed turn budgets when APAP's
+    // learned pixels-per-degree reduces per-turn angular reach, while preserving base limits at low ppd.
+    public static int EffectiveTurnBudget(int baseLimit, double expectedSpanDeg, double pixelsPerDegree, int maxCap = 12)
+    {
+        int clampedBase = Math.Max(1, baseLimit);
+        int cap = Math.Max(clampedBase, maxCap);
+        if (!double.IsFinite(pixelsPerDegree) || pixelsPerDegree <= 0 ||
+            !double.IsFinite(expectedSpanDeg) || expectedSpanDeg <= 0)
+            return clampedBase;
+        double maxDegPerTurn = 460.0 / pixelsPerDegree;
+        if (!double.IsFinite(maxDegPerTurn) || maxDegPerTurn <= 0) return clampedBase;
+        int needed = (int)Math.Ceiling(expectedSpanDeg / maxDegPerTurn) + 1;
+        return Math.Clamp(needed, clampedBase, cap);
+    }
+
+    public static bool CanDashAfterBearingTurnCap(double offsetDeg, double fallbackToleranceDeg) =>
+        double.IsFinite(offsetDeg) && double.IsFinite(fallbackToleranceDeg) &&
+        Math.Abs(offsetDeg) <= Math.Max(0, fallbackToleranceDeg);
+
     public static bool MatchesSearchBearing(WorldPoint position, WorldPoint chest, double heading,
         ChestDetectionBox box, ChestHandoffOptions options)
     {

@@ -771,5 +771,24 @@ internal static partial class Program
             "normal in-world chest above bottom HUD passes filter");
         Check(!ChestFlightMath.IsAboveBottomHud(new ChestDetectionBox(0.12, 0.92, 0.04, 0.05, 0.77), 0.87),
             "bottom-left/bottom-right HUD icon false positive at y=0.92 is filtered out");
+
+        // Turn-budget scaling for APAP learned TurnCalibration (460 px clamp) and bearing-cap fallback boundaries.
+        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 3.2, maxCap: 8) == 2,
+            "default 3.2 ppd preserves base sweep turn limit");
+        Check(ChestFlightMath.EffectiveTurnBudget(6, 180.0, 3.2, maxCap: 12) == 6,
+            "default 3.2 ppd preserves initial sweep turn limit");
+        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 19.1, maxCap: 8) == 5,
+            "high learned 19.1 ppd scales 90deg sweep budget to cover 460px per-turn clamp");
+        Check(ChestFlightMath.EffectiveTurnBudget(6, 180.0, 19.1, maxCap: 12) == 9,
+            "high learned 19.1 ppd scales initial 180deg sweep budget");
+        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, 80.0, maxCap: 8) == 8,
+            "extreme 80 ppd stays bounded by maxCap");
+        Check(ChestFlightMath.EffectiveTurnBudget(2, 90.0, double.NaN, maxCap: 8) == 2 &&
+              ChestFlightMath.EffectiveTurnBudget(2, 90.0, 0.0, maxCap: 8) == 2,
+            "invalid ppd falls back safely to base turn limit");
+        Check(ChestFlightMath.CanDashAfterBearingTurnCap(-6.0, 12.0) &&
+              !ChestFlightMath.CanDashAfterBearingTurnCap(22.0, 12.0) &&
+              !ChestFlightMath.CanDashAfterBearingTurnCap(double.NaN, 12.0),
+            "bearing turn-cap fallback allows small residual offset and rejects large or invalid offsets");
     }
 }

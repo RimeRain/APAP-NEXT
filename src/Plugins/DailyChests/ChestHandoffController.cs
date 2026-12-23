@@ -185,15 +185,15 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 if (Math.Abs(yaw) > _options.SweepAimToleranceDeg && _window.Frames == 0)
                 {
                     int turnLimit = _angle == 0 && !_recheckHeading.HasValue
-                        ? Math.Max(_options.MaxSweepTurnsPerAngle, _options.InitialSweepMaxTurns)
-                        : _options.MaxSweepTurnsPerAngle;
+                        ? ChestFlightMath.EffectiveTurnBudget(Math.Max(_options.MaxSweepTurnsPerAngle, _options.InitialSweepMaxTurns), 180.0, _turn.PixelsPerDegree, maxCap: 12)
+                        : ChestFlightMath.EffectiveTurnBudget(_options.MaxSweepTurnsPerAngle, _options.SweepStepDeg * 2, _turn.PixelsPerDegree, maxCap: 8);
                     if (_angleTurns < turnLimit)
                     {
                         _angleTurns++;
                         ClearWait();
                         return Turn(run, yaw, _options.SweepWindowSettleMs);
                     }
-                    run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0}");
+                    run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0} cap={turnLimit} ppd={_turn.PixelsPerDegree:F2}");
                 }
                 else if (_window.Drifted(camera, _options.SweepAimToleranceDeg))
                 {

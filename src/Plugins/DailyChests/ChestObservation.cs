@@ -13,7 +13,7 @@ public sealed partial class ChestHandoffController
     private double? _recheckHeading;
     private double? _lastBearing;
     private long _lostAt, _confirmedAtMs, _visualCenteredAtMs;
-    private bool _mapDashUsed, _preDashDropped, _bodyAligned;
+    private bool _mapDashUsed, _preDashDropped, _bodyAligned, _bodyAlignReadyForDash;
     private int _searchSide, _searchTurns, _aimTurns;
 
     private double SweepHeading => _recheckHeading ?? _angles[_angle];
@@ -58,6 +58,7 @@ public sealed partial class ChestHandoffController
         _lastBearing = null;
         _confirmedAtMs = _visualCenteredAtMs = 0;
         _lostAt = _searchTurns = _searchSide = _aimTurns = 0;
+        _bodyAlignReadyForDash = false;
         _window.Reset();
     }
 
@@ -152,6 +153,8 @@ public sealed partial class ChestHandoffController
     {
         if (_lostAt == 0) _lostAt = run.NowMs;
         double? camOpt = scene.CameraDeg is double c && double.IsFinite(c) ? c : null;
+        int aimCap = ChestFlightMath.EffectiveTurnBudget(5, 90.0, _turn.PixelsPerDegree, maxCap: 8);
+        int searchCap = ChestFlightMath.EffectiveTurnBudget(5, 180.0, _turn.PixelsPerDegree, maxCap: 10);
 
         // 1. Visual box in frame: center tightly (<= DashAimToleranceDeg) without requiring minimap CameraDeg.
         if (snap.BestChest is { } visible &&
@@ -160,16 +163,33 @@ public sealed partial class ChestHandoffController
             double visibleOffset = (visible.CenterX - .5) * _options.HorizontalFovDeg;
             _noCameraSince = 0;
             RememberChest(visible, camOpt, run.NowMs, resetAimTurns: false);
-            if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg && _aimTurns < 5)
+            if (Math.Abs(visibleOffset) > _options.DashAimToleranceDeg && _aimTurns < aimCap)
             {
                 _aimTurns++;
                 _visualCenteredAtMs = run.NowMs;
                 ClearWait();
                 return Turn(run, visibleOffset);
             }
-            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning)
+            {
+                _aimTurns = 0;
+                _bodyAlignReadyForDash = true;
+                return aligning;
+            }
             _aimTurns = 0;
             _visualCenteredAtMs = 0;
+            return null;
+        }
+
+        // 1b. Body alignment only taps W without moving the camera; if the mount/character now
+        // occludes the already-centered chest, launch dash instead of blind-chasing a drifted bearing.
+        if (_bodyAlignReadyForDash && _dashSegmentsDone == 0)
+        {
+            _bodyAlignReadyForDash = false;
+            _aimTurns = 0;
+            _visualCenteredAtMs = 0;
+            run.Log.Add("dailyChests.dash",
+                $"{_spec.ChestId} dash_after_body_align cam={(camOpt is double ac ? $"{ac:F0}" : "null")} dist={distance:F1}m ppd={_turn.PixelsPerDegree:F2}");
             return null;
         }
 
@@ -179,8 +199,25 @@ public sealed partial class ChestHandoffController
             double offset = Geometry.Turn(camNow, bearing);
             if (Math.Abs(offset) > _options.DashAimToleranceDeg)
             {
-                if (++_aimTurns > 5)
+                if (++_aimTurns > aimCap)
                 {
+                    if (ChestFlightMath.CanDashAfterBearingTurnCap(offset, _options.SweepAimToleranceDeg))
+                    {
+                        run.Log.Add("dailyChests.dash",
+                            $"{_spec.ChestId} dash_on_bearing_cap cam={camNow:F1} goal={bearing:F1} offset={offset:F1} turns={_aimTurns} ppd={_turn.PixelsPerDegree:F2} dist={distance:F1}m");
+                        if (TryAlignMountBody(scene, camOpt, distance, run) is { } capAligning)
+                        {
+                            _aimTurns = 0;
+                            _bodyAlignReadyForDash = true;
+                            _visualCenteredAtMs = run.NowMs;
+                            return capAligning;
+                        }
+                        _aimTurns = 0;
+                        _visualCenteredAtMs = 0;
+                        return null;
+                    }
+                    run.Log.Add("dailyChests.dash",
+                        $"{_spec.ChestId} turn_failed branch=bearing cam={camNow:F1} goal={bearing:F1} offset={offset:F1} turns={_aimTurns}/{aimCap} ppd={_turn.PixelsPerDegree:F2} dist={distance:F1}m");
                     _confirmedAtMs = 0;
                     _aimTurns = 0;
                     if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
@@ -192,6 +229,8 @@ public sealed partial class ChestHandoffController
             }
             if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning)
             {
+                _aimTurns = 0;
+                _bodyAlignReadyForDash = true;
                 _visualCenteredAtMs = run.NowMs;
                 return aligning;
             }
@@ -230,8 +269,10 @@ public sealed partial class ChestHandoffController
         double yaw = Geometry.Turn(camera, goal);
         if (!waiting && Math.Abs(yaw) > _options.AimToleranceDeg && _window.Frames == 0)
         {
-            if (++_searchTurns > 5)
+            if (++_searchTurns > searchCap)
             {
+                run.Log.Add("dailyChests.dash",
+                    $"{_spec.ChestId} turn_failed branch=search cam={camera:F1} goal={goal:F1} offset={yaw:F1} turns={_searchTurns}/{searchCap} side={_searchSide} ppd={_turn.PixelsPerDegree:F2} dist={distance:F1}m");
                 if (_dashSegmentsDone > 0) return TryOverheadRepositionOrDismount(scene, run, "aim_turn_cap");
                 return Exit(run, Review("approach_turn_failed", run.NowMs));
             }
@@ -252,12 +293,17 @@ public sealed partial class ChestHandoffController
         {
             RememberChest(hit, _window.BestHeading ?? camera, run.NowMs, resetAimTurns: false);
             double offset = Geometry.Turn(camera, _lastBearing!.Value);
-            if (Math.Abs(offset) > _options.DashAimToleranceDeg && _aimTurns < 5)
+            if (Math.Abs(offset) > _options.DashAimToleranceDeg && _aimTurns < aimCap)
             {
                 _aimTurns++;
                 return Turn(run, offset);
             }
-            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning) return aligning;
+            if (TryAlignMountBody(scene, camOpt, distance, run) is { } aligning)
+            {
+                _aimTurns = 0;
+                _bodyAlignReadyForDash = true;
+                return aligning;
+            }
             _aimTurns = 0;
             return null;
         }

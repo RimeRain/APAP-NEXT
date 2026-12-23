@@ -32,7 +32,7 @@ export function pointLabel(point?: Point | null, relief?: Relief) {
   if (!point) return t('common.empty')
   const xy = t('unit.point', { x: point.x.toFixed(1), y: point.y.toFixed(1) })
   const z = heightAt(point, relief)
-  return z == null ? xy : xy + ' ' + z.toFixed(1)
+  return z == null ? xy : xy + ' ' + t('unit.m', { n: z.toFixed(1) })
 }
 export function metric(meters: number) {
   return meters < 1000 ? t('unit.m', { n: meters.toFixed(1) }) : t('unit.km', { n: (meters / 1000).toFixed(2) })

@@ -337,6 +337,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
+            FlightStopRate = _flightSpeed.MeasuredRate(AltitudeMode.Stop, Environment.TickCount64),
+            FlightMovingRate = _flightSpeed.MeasuredRate(AltitudeMode.Smooth, Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [],
             HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
@@ -352,7 +354,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             live.Mounted, live.Flying, live.HeadingDeg,
             CameraDeg = steering == null ? live.CameraDeg : steering.Degrees,
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
-            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [],
+            live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [], live.RejoinHeight,
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
         };
@@ -384,7 +386,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (_closed || _maintaining) return;
             if (preview && _settings.ShowPreview && !_engine.Active)
             {
-                _device.Configure(_settings.Device, previewOnly: !_overlayOptions.Enabled);
+                _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
                 _deviceBound = true;
                 _exploration = null;
             }
@@ -501,6 +503,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
+        if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
+            throw new DataError("error.job");
+        if (job.Party != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.AutoVisit && (job.Plugin != "hatch" || job.Loop)) throw new DataError("error.job");
         if (job.MillUntilEmpty && job.Plugin != "mill") throw new DataError("error.job");
         bool valid = job.Plugin == Farm.Spec.Id ? Farm.Accepts(job) :
@@ -577,9 +582,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             ValidateJob(job);
             if (workflow != null && (job.Loop || job.Plugin == FarmBatch.Spec.Id && job.Rounds == 0)) throw new DataError("error.job");
-            if (job.Plugin != Patrol.Spec.Id && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id) continue;
-            // A patrol job or a farm job names one line. A farm batch names the lines of its batch, and they stay on one map.
-            string[] named = job.Plugin == FarmBatch.Spec.Id ? job.Lines ?? [] : [job.RouteId];
+            string[] named = RoutePurpose.Named(job);
+            if (named.Length == 0) continue;
             try
             {
                 string? map = null;
@@ -608,6 +612,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (workflow == null && jobs.Length > 0 && jobs.All(job => blocked.ContainsKey((job.Plugin, job.RouteId, job.Lines))))
             throw blocked.Values.First();
         var calibration = _turn;
+        var farmCooldowns = new Dictionary<string[], StationCooldowns>();
         var buildings = new HomeBuildings();
         buildings.Restore(_homeSchedule.Index, DateTimeOffset.UtcNow);
         long generation = 0;
@@ -626,12 +631,18 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (blocked.TryGetValue((job.Plugin, job.RouteId, job.Lines), out var error)) throw error;
             if (job.Plugin == FarmBatch.Spec.Id)
             {
-                Route[] lines = [.. job.Lines!.Select(id => routes[id])];
+                Route[] lines = [.. job.Lines!.Select(id => BattlePlan.Apply(MixedRoute.Upgrade(routes[id]), job.FarmSettings))];
                 var map = lines[0].MapId;
+                var bosses = lines.Any(l => l.Purpose == RoutePurpose.Mixed)
+                    ? KiboCatalog(map).Sites.Where(s => s.Kind == "boss").ToArray() : [];
+                if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
+                    farmCooldowns[job.Lines!] = cooldowns = new(job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
                     calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation),
-                    _journal, _shots, at => SpotCleared(at, map, job.IntervalSec));
+                    _journal, _shots, byMap[map].Atlas,
+                    (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
+                    cooldowns, (at, until) => SpotCleared(at, map, until));
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
                 dailyChests && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
@@ -641,7 +652,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                 () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
-                enableScanner: !dailyChests, navigation: navigation);
+                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests,
+                navigation: navigation);
             try
             {
                 if (job.Plugin == "hatch")
@@ -677,7 +689,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             bool patrol = job.Plugin == Patrol.Spec.Id;
             if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
             var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),
-                patrol, patrol ? PatrolDuration.Key(route, settings.PreciseFlight) : null);
+                patrol, patrol ? PatrolDuration.Key(route) : null);
             return job with { Plan = plan };
         }).ToArray();
         lock (_control)
@@ -706,12 +718,12 @@ internal sealed partial class Workbench : IAsyncDisposable
     /// <summary>The full path of a picture kept when a special kibo was found, or null when there is none.</summary>
     public string? FoundImage(string name) => _shots.PathOf(name);
 
-    private void SpotCleared(WorldPoint at, string mapId, int intervalSec)
+    private void SpotCleared(WorldPoint at, string mapId, long until)
     {
         lock (_control)
         {
-            if (intervalSec <= 0) return;
-            _cleared.Add((at, mapId, Environment.TickCount64 + intervalSec * 1000L));
+            _cleared.RemoveAll(spot => spot.MapId == mapId && spot.At == at);
+            _cleared.Add((at, mapId, until));
             if (_cleared.Count > 64) _cleared.RemoveAt(0);
         }
     }
@@ -766,8 +778,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             _engine.Stop();
         }
         _overlayStop.Cancel();
-        await _recordCleanup.ConfigureAwait(false);
-        await _overlayTask.ConfigureAwait(false);
+        await Task.WhenAll(_recordCleanup, _overlayTask, _combatTask).ConfigureAwait(false);
         _overlayStop.Dispose();
         try { await _engine.DisposeAsync().ConfigureAwait(false); }
         finally

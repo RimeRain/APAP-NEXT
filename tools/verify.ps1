@@ -15,13 +15,16 @@ $profiles = @{
     "$localization/camera-radial100-v1-$sprout" = '38614F0BC6FE35697BAA0D8DFDA53C20C7B2E26D82C0EFA3DF58AB1BE96DFEFC'
     "$localization/terrain-v1-$sprout" = '0B2219E36255FCCF9A0F4F26C9AF0AD43FF5433BB5D64EADDF8F54C3A4F3C800'
 }
-# Lines that ship on one machine only: the folder is left out of the repository, see .gitignore.
-$localLines = '^content/games/azur-promilia/routes/local/[A-Za-z0-9._-]+\.json$'
 $flightRoutes = @(
     1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
     1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
 )
-$required = $flightRoutes + @($profiles.Keys) + @(
+$terrain = foreach ($sid in 100,101) {
+    "content/games/azur-promilia/terrain/nav_$sid.apgrid"
+    "content/games/azur-promilia/terrain/nav_$sid.aplayers"
+    "content/games/azur-promilia/terrain/road_2d_lines_$sid.json"
+}
+$required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'APAP-NEXT.exe', 'APAP-NEXT.runtimeconfig.json', 'coreclr.dll', 'WebView2Loader.dll',
     'Apap.Core.dll', 'Apap.Windows.dll', 'Apap.Plugins.Patrol.dll', 'Apap.Plugins.Farm.dll', 'Apap.Plugins.Rewards.dll', 'Apap.Plugins.Home.dll',
     'Apap.Plugins.ShinyFarm.dll', 'Apap.Plugins.DailyChests.dll', 'Apap.Plugins.JapaneseClient.dll',
@@ -52,6 +55,7 @@ $required = $flightRoutes + @($profiles.Keys) + @(
     'content/games/azur-promilia/icons/zh-CN/home_production_idle_1920x1080_234_869.png',
     'content/games/azur-promilia/icons/zh-CN/home_hatch_collect_2560x1440_555_728.png',
     'content/games/azur-promilia/farm_shiny/special-kibo-icon.png', 'content/games/azur-promilia/farm_shiny/flying-mount-badge.png',
+    'content/games/azur-promilia/icons/common/break-prompt.png',
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/enemy-level-badge.png',
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/mount-wheel-title.png',
     'content/games/azur-promilia/visual/zh-CN/farm_shiny/combo-counter.png',
@@ -121,9 +125,11 @@ try {
         $isBundledDailyChestsTemplate = $name -cmatch '^content/games/azur-promilia/daily-chests/templates/zh-CN/[A-Za-z0-9._-]+\.png$'
         $isBundledPortrait = $name -cmatch '^content/games/azur-promilia/kibo/v1/portraits/\d{6}\.png$'
         if ($name -match '(^|/)(\.\.?|\.work|\.git|node_modules|maps|records|workshop|WebView2)(/|$)|\.sqlite3?$|\.db$|(^|/)settings\.json$|(^|/)sightings\.json$|\.jpe?g$' -or
-            ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes -and $name -cnotmatch $localLines) -or
+            $name -match '(^|/)nav_packs/|\.(apnav|apnv)$' -or
+            ($name -match '\.(apgr|aplayers|apgrid)$' -and $name -cnotin $terrain) -or
+            ($name -match '(^|/)routes(/|$)' -and $name -cnotin $flightRoutes) -or
             (($name -match '(^|/)models(/|$)|\.onnx$') -and !$isBundledOcr -and !$isBundledDailyChestsModel) -or
-            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and !$isBundledDailyChestsConfig -and !$isBundledDailyChestsTemplate -and $name -cnotmatch $localLines) -or
+            ($name -like 'content/*' -and $name -notin $required -and !$isBundledPortrait -and !$isBundledDailyChestsConfig -and !$isBundledDailyChestsTemplate) -or
             ($name -like '*.bin' -and $name -cne $discoveryProfile -and $name -cnotin $profiles.Keys) -or
             ($name -like '*.png' -and $name -notin $required -and $name -notmatch '^web/assets/(marker-icon|layers(-2x)?)-[^/]+\.png$' -and !$isBundledPortrait -and !$isBundledDailyChestsTemplate)) {
             throw "包含发布范围外的数据 $name"

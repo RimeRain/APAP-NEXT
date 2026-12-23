@@ -347,7 +347,7 @@ public sealed class DiscoverySurvey(AtlasInfo atlas, double miniMetersPerPixel, 
             {
                 if (sample.Range is not { } range || origins.Any(o => o.DistanceTo(sample.Origin) < 2)) continue;
                 origins.Add(sample.Origin);
-                if (sample.Origin.DistanceTo(pos) <= range + Math.Max(3, range * .05)) agree++;
+                if (atlas.DistanceMeters(sample.Origin, pos) <= range + Math.Max(3, range * .05)) agree++;
                 else disagree++;
             }
             if (disagree >= 2 && disagree > agree) return null;
@@ -451,16 +451,20 @@ public sealed class PatrolScanner(AtlasInfo atlas, double miniMetersPerPixel, st
 
     // FarmLine owns the single transactional find + hold. Never publish a patrol mark here.
     // A farm encounter may happen in combat; collect dual-channel fixes without a patrol brake.
-    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint position, RunContext run)
+    internal (IconHit? Candidate, WorldPoint? Fix, bool Reused) ScanFarm(Frame frame, Scene scene, WorldPoint? position, RunContext run)
     {
         if (Disabled || scene.MiniMap is not { } region || frame.Sequence != scene.FrameId ||
-            !atlas.Contains(position) || frame.CapturedMs < _next) return default;
+            frame.CapturedMs < _next) return default;
         try
         {
             if (OpenVision(run) is not { } vision) return default;
             var hits = vision.Observe(frame, region, specialOnly: true);
+            // A stationary battle can outlast the last navigation fix. Preserve the
+            // special icon vote without fabricating a location from an old sample.
+            if (position is not { } here || !atlas.Contains(here))
+                return hits.Length > 0 ? (hits.MaxBy(h => h.Score), null, false) : default;
             _farmSurvey ??= new(atlas, miniMetersPerPixel);
-            _farmSurvey.Add(frame.CapturedMs, position, hits, vision.Fingerprint);
+            _farmSurvey.Add(frame.CapturedMs, here, hits, vision.Fingerprint);
             if (_farmSurvey.ReusedView) return (null, null, true);
             if (_farmSurvey.Seen.Length == 0) return default;
             var best = _farmSurvey.Seen.MaxBy(t => t.Hit.Score);

@@ -127,6 +127,12 @@ internal sealed partial class Workbench
 
     private async Task<RoutePlan> PlanPreviewAsync(Route input, CancellationToken cancel)
     {
+        var (route, planner) = await PlannerAsync(input, cancel).ConfigureAwait(false);
+        return planner.Plan(route, cancel);
+    }
+
+    private async Task<(Route, GroundPlanner)> PlannerAsync(Route input, CancellationToken cancel)
+    {
         // Capture a consistent atlas and navigation mesh, then let edits proceed during planning.
         GameAssets assets;
         await _changes.WaitAsync(cancel).ConfigureAwait(false);
@@ -134,7 +140,7 @@ internal sealed partial class Workbench
         finally { _changes.Release(); }
         cancel.ThrowIfCancellationRequested();
         var route = input.Checked(assets.Atlas, editing: true);
-        return new GroundPlanner(assets.Atlas, route, assets.NavMesh).Plan(route, cancel);
+        return (route, new GroundPlanner(assets.Atlas, route, assets.NavMesh));
     }
 
     private int _commands;
@@ -248,13 +254,38 @@ internal sealed partial class Workbench
                     ? _journal.OtherHistory(page, size, Patrol.Spec.Id, Apap.Plugins.Farm.Farm.Spec.Id)
                     : _journal.History(page, size, plugin);
             }
+            case "walkHeights":
+            {
+                string mapId = ReadString(body, "mapId");
+                if (!GameLibrary.Supported(mapId)) return Array.Empty<double>();
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(mapId); }
+                finally { _changes.Release(); }
+                return assets.NavMesh?.WalkHeights(assets.Atlas,
+                    new(body.GetProperty("x").GetDouble(), body.GetProperty("y").GetDouble())) ?? [];
+            }
             case "relief":
             {
                 string mapId = ReadString(body, "mapId");
                 if (!GameLibrary.Supported(mapId)) return null;
                 string filePath = Path.Combine(BundledGameContent, "kibo", "v1", $"relief-{mapId}.json");
                 if (!File.Exists(filePath)) return null;
-                return JsonFile.Read<Dictionary<string, JsonElement>>(filePath);
+                var data = JsonFile.Read<Dictionary<string, JsonElement>>(filePath);
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(mapId); }
+                finally { _changes.Release(); }
+                if (assets.NavMesh is { } mesh)
+                {
+                    try
+                    {
+                        var surface = await Task.Run(() => mesh.LocalSurface(assets.Atlas, cancel), cancel).ConfigureAwait(false);
+                        if (surface != null) data["surface"] = JsonSerializer.SerializeToElement(surface);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException) { /* Optional local grid. */ }
+                }
+                return data;
             }
             case "kiboCatalog": return KiboCatalog(ReadString(body, "mapId"));
             case "cursorCatalog":
@@ -266,6 +297,29 @@ internal sealed partial class Workbench
                 return _journal.Track(body.GetProperty("id").GetInt64(),
                     body.TryGetProperty("before", out var before) ? before.GetInt64() : null,
                     body.TryGetProperty("through", out var through) ? through.GetInt64() : null);
+            case "flightLayers":
+            case "planFlight":
+            {
+                var draft = Body<Route>(body.GetProperty("route"));
+                GameAssets assets;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(draft.MapId); }
+                finally { _changes.Release(); }
+                if (command == "flightLayers")
+                    return await Task.Run(() => FlightPlanner.Profile(draft, assets, cancel), cancel).ConfigureAwait(false);
+                var clearance = body.GetProperty("clearance").GetDouble();
+                var preserve = body.GetProperty("preserve").GetBoolean();
+                bool flyOver = body.TryGetProperty("flyOver", out var upper) && upper.GetBoolean();
+                return await Task.Run(() => FlightPlanner.Generate(draft, assets, clearance, preserve, cancel, flyOver),
+                    cancel).ConfigureAwait(false);
+            }
+            case "suggestCircuit":
+            {
+                var (route, planner) = await PlannerAsync(Body<Route>(body.GetProperty("route")), cancel).ConfigureAwait(false);
+                int index = body.GetProperty("index").GetInt32();
+                if ((uint)index >= (uint)route.Points.Length) throw new DataError("route.pointCount");
+                return planner.SuggestCircuit(route.Points[index], cancel);
+            }
             case "preview":
                 // Saved routes share the planner, but only successive draft edits supersede each other.
                 var input = Body<Route>(body.GetProperty("route"));
@@ -362,7 +416,7 @@ internal sealed partial class Workbench
                         if (!RoutePurpose.Accepts(line, Patrol.Spec.Id)) continue;
                         if (!maps.TryGetValue(line.MapId, out var assets)) maps[line.MapId] = assets = _library.AssetsFor(line.MapId);
                         if (line.PreviewReason(() => (assets.Atlas.Version, assets.Terrain)) != null) continue;
-                        estimates[id] = PatrolDuration.For(line, _settings.PreciseFlight, history,
+                        estimates[id] = PatrolDuration.For(line, history,
                             _settings.MoveMetersPerSecond, panel, line.SpatialVersion == null ? null : assets.Terrain);
                     }
                     return estimates;
@@ -378,13 +432,12 @@ internal sealed partial class Workbench
                     _library.Delete(Id(), body.TryGetProperty("baseHash", out var hash) ? hash.GetString() : null);
                     return true;
                 case "convertRoutes":
-                    return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel);
+                    return _library.ConvertRoutes(ReadString(body, "source"), ReadString(body, "mapId"), cancel,
+                        body.TryGetProperty("mixed", out var mixed) && mixed.GetBoolean());
                 case "importRoute":
                     if (file == null) return null;
-                    var imported = JsonFile.Read<Route>(file);
-                    if (body.TryGetProperty("purpose", out var purpose) && purpose.GetString() == FarmBatch.Id &&
-                        !RoutePurpose.Accepts(imported, FarmBatch.Id)) throw new DataError("route.purpose");
-                    return _library.Save(imported, true);
+                    return _library.ImportRoute(file, body.TryGetProperty("purpose", out var purpose) &&
+                        purpose.GetString() == FarmBatch.Id ? FarmBatch.Id : null);
                 case "exportWorkflow":
                     if (file == null) return null;
                     if (!string.Equals(Path.GetExtension(file), ".json", StringComparison.OrdinalIgnoreCase))
@@ -397,6 +450,9 @@ internal sealed partial class Workbench
                 case "exportRoute":
                     if (file != null) _library.Export(Id(), file);
                     return file;
+                case "combatOverlay":
+                    SaveOverlay(_overlayOptions, combat: Body<CombatDisplay>(body));
+                    return Snapshot(false);
                 case "mapOverlay":
                     SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
                     return Snapshot(false);

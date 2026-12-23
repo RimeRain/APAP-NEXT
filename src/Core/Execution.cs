@@ -1,13 +1,20 @@
 namespace Apap.Core;
 
 public sealed record ProductionOrder(int Recipe, int Quantity);
+public sealed record PartySlots(int? Pull = null, int? Entry = null, int? Main = null);
+
+public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, int Delay = 140,
+    System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
+    bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
+    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
     bool Rescan = false, int FightSeconds = 90, string[]? Axis = null, int Delay = 300,
     int Cooldown = 5, int Dwell = 0,
     bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
-    ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false)
+    ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
+    PartySlots? Party = null, FarmOverrides? FarmSettings = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
@@ -47,7 +54,7 @@ public sealed record ProgressView(
     double? HeadingDeg = null, double? CameraDeg = null, double Confidence = 0,
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
-    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null);
+    SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null, double? RejoinHeight = null);
 
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
@@ -83,6 +90,8 @@ public sealed class RunContext
     public ProgressView Live => Volatile.Read(ref _current);
     public long MeasuredCount { get { lock (_gate) return _measuredCount; } }
     public long NowMs => Environment.TickCount64;
+    // Set by the scheduler, including adjacent map jobs sharing the same rounds.
+    public bool LastInBatch { get; internal init; }
 
     internal string Plugin { get; init; } = "";
     internal string Summary { get; private set; } = "";
@@ -106,6 +115,21 @@ public sealed class RunContext
     // before its next round from here when it reports one, and from the end of the round otherwise.
     internal long? FirstEndedMs { get; private set; }
     public void PartEnded() => FirstEndedMs ??= NowMs;
+    // A part can restart with a new activity and the same run. A following line
+    // can reuse the same goal number when its predecessor stopped early.
+    private readonly Dictionary<(string? Line, int Goal, string Subject), int> _actions = [];
+
+    public int CompletedHere(int goal, string subject) =>
+        _actions.GetValueOrDefault((Live.ActiveLine, goal, subject));
+
+    public int CompleteAction(int goal, string subject, DateTimeOffset at)
+    {
+        int today = Journal.Complete(Id, goal, subject, at);
+        _actions[(Live.ActiveLine, goal, subject)] = CompletedHere(goal, subject) + 1;
+        Update(Live with { CompletedActions = Live.CompletedActions + 1 });
+        return today;
+    }
+
     public void Fail(string key, string detail = "")
     {
         FailureReason = key;
@@ -454,7 +478,10 @@ public sealed partial class Engine : IAsyncDisposable
                     {
                         lifetime.ThrowIfCancellationRequested();
                         while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
-                        var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send) { Plugin = job.Plugin };
+                        var run = new RunContext(Interlocked.Increment(ref _id), _journal, _log, _send)
+                        {
+                            Plugin = job.Plugin, LastInBatch = round == leader.Rounds && index == pending[^1]
+                        };
                         var slot = new RunSlot(batch, firstSlot + index - startIndex, round, retry);
                         lock (_gate)
                         {

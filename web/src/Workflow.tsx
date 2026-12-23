@@ -4,9 +4,8 @@ import { desktop, receive, request, useTaskActive, useSnapshot } from './bridge'
 import { emergencyStop, useWorkspace } from './workspace'
 import { RoutePreview } from './RoutePreview'
 import { Dialog, notify, report, useAction } from './ui'
-import type { Job } from './model'
 import { mapName, t, time } from './text'
-import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
+import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
 import { history, historyError } from './workflowMemory'
 import { WorkflowPicker } from './WorkflowPicker'
 import { WorkflowRows } from './WorkflowRows'
@@ -18,7 +17,7 @@ export default function Workflow() {
   const data = useSnapshot()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const [exporting, setExport] = useState<Job[]>()
+  const [exporting, setExport] = useState<ReturnType<typeof playlistForExport>>()
   const { busy, run } = useAction()
   const active = useTaskActive()
   const locked = active || starting || busy
@@ -115,10 +114,11 @@ export default function Workflow() {
       notify(t('wf.exportSimple'))
       return
     }
-    try { setExport(compile(plan, patrol.jobs(), '', patrol.routes, { lines: farmShiny.checked, loop: farmShiny.loop }).jobs) }
+    try {
+      setExport(playlistForExport(plan, patrol.jobs(), home?.routes ?? [], farmShiny.checked, farmShiny.loop))
+    }
     catch (error) { report(error) }
   }
-  const routes = patrol.routes.filter(r => exporting?.some(job => job.routeId === r.id))
   async function execute() {
     try {
       const { jobs, workflow } = compile(plan, patrol.jobs(), timer ? clock : '', patrol.routes,
@@ -234,13 +234,13 @@ export default function Workflow() {
     {exporting && <Dialog title={t('queue.exportTitle')} close={() => setExport(undefined)} busy={busy} footer={<>
       <button className="button" disabled={busy} onClick={() => setExport(undefined)}>{t('common.cancel')}</button>
       <button className="button primary" disabled={busy} onClick={() => run(async () => {
-        const path = await request('exportPlaylist', { jobs: exporting })
+        const path = await request('exportPlaylist', { jobs: exporting.jobs })
         setExport(undefined)
         if (path) notify(t('common.exported', { path }))
       })}>{t('queue.choosePath')}</button></>}>
-      <p>{t('queue.exportInfo', { n: exporting.length })}</p>
-      {!!routes.length && <><p>{t('queue.exportRoutes', { n: routes.length })}</p>
-        <ul className="export-routes copy">{routes.map(route => <li key={route.id}>{mapName(route.mapId)} · {route.name}</li>)}</ul></>}
+      <p>{t('queue.exportInfo', { n: exporting.jobs.length })}</p>
+      {!!exporting.routes.length && <><p>{t('queue.exportRoutes', { n: exporting.routes.length })}</p>
+        <ul className="export-routes copy">{exporting.routes.map(route => <li key={route.id}>{mapName(route.mapId)} · {route.name}</li>)}</ul></>}
       <p>{t('queue.exportLocal')}</p>
     </Dialog>}
     {edit && <Dialog title={t('wf.' + edit)} close={() => setEdit(undefined)} footer={<>

@@ -24,6 +24,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
   const [mapId, filterMap] = useState('')
   const [query, search] = useState('')
   const [done, finish] = useState(false)
+  const [mixed, setMixed] = useState(true)
   const atlases = home?.atlases ?? []
   const visible = lines.filter(l => (!kind || (l.farm ? 'farm' : 'patrol') === kind) && (!mapId || l.mapId === mapId)
     && [l.file, l.name, l.folder, l.saved?.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
@@ -45,7 +46,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
       const next: Line[] = []
       for (const file of files) {
         try {
-          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback })
+          const result = await request('convertRoutes', { source: await file.text(), mapId: fallback, mixed })
           for (const line of result) {
             const common = { ...line, file: file.name, checked: false }
             if (line.approach) {
@@ -95,7 +96,8 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
       if (!farm && summary && !disabledPlugins.includes('patrol')) return focusRoute(summary)
       await selectMap(route.mapId)
       setSelected(route.id)
-      if (farm && !disabledPlugins.includes('farm')) go('farm')
+      if (route.farmVersion) edit(route.id)
+      else if (farm && !disabledPlugins.includes('farm')) go('farm')
       else edit(route.id)
     })
   }
@@ -104,6 +106,8 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
   return <section className="panel converter" aria-label={title}>
     <span className="tool-icon"><FileSymlink size={21}/></span>
     <div className="fill"><h2>{title}</h2><p>{t('wf.hint.convert')}</p></div>
+    <label><input type="checkbox" checked={mixed} disabled={busy || locked}
+      onChange={event => setMixed(event.target.checked)}/>{t('mixed.import')}</label>
     <label>{t('convert.defaultMap')}
       <select value={fallback} disabled={busy || locked} onChange={e => setFallback(e.target.value)}>
         {atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
@@ -123,7 +127,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
         <button className="button primary" disabled={busy || locked || !checked.length} onClick={() => save(checked)}>
           {t(busy ? 'common.loading' : 'convert.save', { n: checked.length })}</button>
       </>}>
-        <p>{t('convert.help')}</p>
+        <p>{t(mixed ? 'mixed.importHelp' : 'convert.help')}</p>
         <div className="convert-filter">
           <input type="search" className="fill" placeholder={t('convert.search')} aria-label={t('convert.search')}
             value={query} onChange={e => search(e.target.value)} />
@@ -164,7 +168,7 @@ export default function RouteConverter({ locked }: { locked: boolean }) {
                   </span>
                 </label>
                 <span className={reason || !route ? 'warn-ink' : 'tag'}>{t(!route ? 'convert.unsupported' : reason ? 'convert.repair' : 'convert.ready')}</span>
-                {route && <span className="tag">{t(line.farm ? 'task.farm' : 'task.patrol')}</span>}
+                {route && <span className="tag">{t(route.farmVersion ? 'mixed.title' : line.farm ? 'task.farm' : 'task.patrol')}</span>}
                 {copy && <button className="link h-stack" disabled={busy || locked}
                   onClick={() => open(copy, line.farm)}>{t('convert.open')}<ChevronRight size={14}/></button>}
               </div>

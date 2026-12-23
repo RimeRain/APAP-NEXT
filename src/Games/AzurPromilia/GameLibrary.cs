@@ -117,7 +117,11 @@ public sealed class GameLibrary
                     // The bundled v1 relief files have no explicit map version.
                     if (data.MapId == atlas.Id && (data.MapVersion ?? "1") == atlas.Version &&
                         data.Width == atlas.Width && data.Height == atlas.Height && data.Decimeters != null)
-                        relief.Terrain = new(() => TerrainGrid.Decode(atlas, data.Cols, data.Rows, data.Decimeters));
+                    {
+                        var mesh = NavMeshFor(atlas.Id);
+                        relief.Terrain = new(() => TerrainGrid.Decode(atlas, data.Cols, data.Rows, data.Decimeters)
+                            ?.WithSurface(atlas, mesh));
+                    }
                 }
             }
             catch (Exception e) when (e is DataError or JsonException or IOException or UnauthorizedAccessException)
@@ -153,8 +157,8 @@ public sealed class GameLibrary
         if (!Supported(id)) return null;
         if (_navMeshes.TryGetValue(id, out var cached)) return cached;
         NavMeshPack? loaded = null;
-        try { loaded = NavMeshPack.TryLoadForMap(_home, id); }
-        catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException)
+        try { loaded = NavMeshPack.Bundled(Path.Combine(_content, "terrain"), id); }
+        catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
             _log.Add("nav.meshInvalid", id);
         }
@@ -212,14 +216,11 @@ public sealed class GameLibrary
             case "playlist":
                 var jobs = JsonFile.Read<Job[]>(Path.Combine(directory, "playlist.json"));
                 if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
-                foreach (var job in jobs)
-                {
-                    _validateJob(job);
-                    if (job.RouteId?.StartsWith("routes/", StringComparison.Ordinal) == true &&
-                        !manifest.Files.ContainsKey(job.RouteId)) throw new DataError("route.missing");
-                }
-                foreach (var file in manifest.Files.Keys.Where(f => f != "playlist.json"))
-                    _ = CheckStored(JsonFile.Read<Route>(Path.Combine(directory, file)));
+                foreach (var job in jobs) _validateJob(job);
+                var packaged = manifest.Files.Keys.Where(f => f != "playlist.json").ToDictionary(
+                    f => f, f => CheckStored(JsonFile.Read<Route>(Path.Combine(directory, f))));
+                PlaylistRoutes.Map(jobs, id => packaged.GetValueOrDefault(id) ?? throw new DataError("route.missing"),
+                    embeddedOnly: true);
                 break;
         }
     }
@@ -230,8 +231,7 @@ public sealed class GameLibrary
         {
             if (item.Manifest.Id != id) continue;
             var jobs = JsonFile.Read<Job[]>(Path.Combine(directory, "playlist.json"));
-            return jobs.Select(j => j.RouteId?.StartsWith("routes/", StringComparison.Ordinal) == true
-                ? j with { RouteId = PackageKey("workshop-" + id, j.RouteId[7..]) } : j).ToArray();
+            return jobs.Select(j => PlaylistRoutes.Open(j, id)).ToArray();
         }
         throw new DataError("pack.missing");
     }
@@ -322,6 +322,8 @@ public sealed class GameLibrary
             try
             {
                 if (!maps.TryGetValue(route.MapId, out var assets)) maps[route.MapId] = assets = AssetsFor(route.MapId);
+                route = TeleportNode.Resolve(route, assets.Teleports.Select(site =>
+                    TeleportNode.Project(site, assets.Atlas.MetersPerPixel)).ToArray());
                 route = FlightMigration.Upgrade(route, assets.Atlas, assets.Terrain);
             }
             catch (Exception e) when (e is DataError or IOException or UnauthorizedAccessException or JsonException)
@@ -330,6 +332,8 @@ public sealed class GameLibrary
             }
             _library[id] = (route, item.Source, item.Path, item.Hash);
         }
+        foreach (var (id, item) in _library.Where(pair => pair.Value.Route.Purpose == RoutePurpose.FarmShiny).ToArray())
+            _library[id] = (MixedRoute.Upgrade(item.Route), item.Source, item.Path, item.Hash);
         LeaveOutCoveredCopies();
     }
 
@@ -348,12 +352,6 @@ public sealed class GameLibrary
         return valid;
     }
 
-    private static string PackageKey(string prefix, string relative)
-    {
-        var name = relative.Replace('/', Path.DirectorySeparatorChar);
-        return prefix + "-" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name)))[..12];
-    }
-
     // Two copies of one line are one line. They are one line when what they hold is the same, or when
     // they were made from one line, which is how a personal copy that was corrected still matches the copy
     // that ships with the program. A line made by hand has neither going for it and is one line with
@@ -362,19 +360,20 @@ public sealed class GameLibrary
     private void LeaveOutCoveredCopies()
     {
         var content = new HashSet<string>(StringComparer.Ordinal);
-        var identity = new HashSet<string>(StringComparer.Ordinal);
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var identity = new HashSet<(string Map, string Purpose, string Key)>();
+        var names = new HashSet<(string Map, string Purpose, string Name)>();
         foreach (var (route, source, _, _) in _library.Values)
             if (source == RouteSource.Local && route.MigrationError == null)
             {
                 content.Add(route.ContentKey());
-                identity.Add(route.Identity);
-                names.Add(route.Name);
+                identity.Add((route.MapId, route.Purpose, route.Identity));
+                names.Add((route.MapId, route.Purpose, route.Name));
             }
         if (names.Count == 0) return;
         foreach (var (route, source, _, _) in _library.Values.ToArray())
-            if (source == RouteSource.Builtin && (content.Contains(route.ContentKey()) || identity.Contains(route.Identity) ||
-                    names.Contains(route.Name)))
+            if (source == RouteSource.Builtin && (content.Contains(route.ContentKey()) ||
+                    identity.Contains((route.MapId, route.Purpose, route.Identity)) ||
+                    names.Contains((route.MapId, route.Purpose, route.Name))))
             {
                 _library.Remove(route.Id);
                 _log.Add("route.covered", route.Name);
@@ -390,10 +389,11 @@ public sealed class GameLibrary
             {
                 var bytes = File.ReadAllBytes(path);
                 using var stream = new MemoryStream(bytes, writable: false);
-                var raw = JsonSerializer.Deserialize<Route>(stream, JsonFile.Options) ?? throw new DataError("route.invalid");
+                var raw = source == RouteSource.Local ? RouteConversion.ReadLocal(stream) :
+                    JsonSerializer.Deserialize<Route>(stream, JsonFile.Options) ?? throw new DataError("route.invalid");
                 var digest = source == RouteSource.Local ? Convert.ToHexStringLower(SHA256.HashData(bytes)) : "";
                 var id = source == RouteSource.Local ? Path.GetFileNameWithoutExtension(path)
-                    : PackageKey(prefix, Path.GetRelativePath(folder, path));
+                    : PlaylistRoutes.PackageKey(prefix, Path.GetRelativePath(folder, path));
                 if (!PackFiles.ValidName(Path.GetFileNameWithoutExtension(path))) throw new DataError("route.invalid");
                 var route = CheckStored(raw);
                 route = route with { Id = id, BaseHash = null };
@@ -409,7 +409,7 @@ public sealed class GameLibrary
     private sealed record ReliefData(string MapId, int Width, int Height, int Cols, int Rows,
         string? Decimeters, KiboSite[]? Teleports, string? MapVersion = null);
 
-    public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default) =>
+    public List<ConvertedLine> ConvertRoutes(string source, string fallbackMap, CancellationToken cancel = default, bool mixed = false) =>
         RouteConversion.Read(source, fallbackMap, id =>
         {
             var assets = AssetsFor(id);
@@ -419,8 +419,8 @@ public sealed class GameLibrary
                 .Select(v => v.Route.Points[0]).Where(p => p.BossName != null && p.Teleport.HasValue).ToArray();
             var nodes = assets.Teleports;
             return new(atlas, origins, nodes.Select(n => new WorldPoint(n.X * atlas.MetersPerPixel,
-                n.Y * atlas.MetersPerPixel)).ToArray(), assets.Terrain, nodes.Select(n => n.Label).ToArray());
-        }, cancel);
+                n.Y * atlas.MetersPerPixel)).ToArray(), assets.Terrain, nodes.Select(n => n.Label).ToArray(), assets.NavMesh);
+        }, cancel, mixed);
 
     public RouteSummary[] Routes()
     {
@@ -440,7 +440,8 @@ public sealed class GameLibrary
             { reason = "atlas.invalid"; }
             return new RouteSummary(route.Id, route.Name, route.Revision, x.Source, route.Points.Length,
                 route.MapVersion, route.MapId, route.Flight, reason != null, route.Flight && route.Points[0].Teleport == null,
-                route.Purpose, route.SpatialVersion, reason);
+                route.Purpose, route.SpatialVersion, reason, BattlePlan.LineParty(route), MixedRoute.GroundStations(route),
+                route.Points[0] is { BossName.Length: > 0, Teleport: not null } start ? start : null);
         }).ToArray();
     }
 
@@ -457,15 +458,25 @@ public sealed class GameLibrary
         throw new DataError("route.revision");
     }
 
-    public Route Save(Route route, bool asCopy)
+    public Route ImportRoute(string file, string? plugin)
+    {
+        using var stream = File.OpenRead(file);
+        return Save(RouteConversion.ReadLocal(stream), asCopy: true, plugin: plugin);
+    }
+
+    public Route Save(Route route, bool asCopy, string? plugin = null)
     {
         var assets = AssetsFor(route.MapId);
         var valid = route.Checked(assets.Atlas);
         if (valid.Flight && valid.SpatialVersion == null)
             valid = FlightMigration.Upgrade(valid, assets.Atlas, assets.Terrain);
+        if (valid.Purpose == RoutePurpose.FarmShiny) valid = MixedRoute.Upgrade(valid);
         CheckLocale(valid);
+        if (plugin != null && !RoutePurpose.Accepts(valid, plugin)) throw new DataError("route.purpose");
         bool existing = _library.TryGetValue(valid.Id ?? "", out var item);
         bool updating = existing && item.Source == RouteSource.Local && !asCopy;
+        if (updating && (valid.Purpose == RoutePurpose.Mixed) != (item.Route.Purpose == RoutePurpose.Mixed))
+            throw new DataError("route.purpose");
         if (updating) CheckUnchanged(item.Path, item.Hash);
         if (updating && (valid.Revision != item.Route.Revision || valid.BaseHash != item.Hash))
             throw new DataError("route.revision");
@@ -511,7 +522,8 @@ public sealed class GameLibrary
         if (jobs.Length is 0 or > 256) throw new DataError("error.queue");
         var members = new Dictionary<string, byte[]>();
         var names = new Dictionary<string, string>();
-        var bound = new List<Job>();
+        foreach (var job in jobs) _validateJob(job);
+        string map = PlaylistRoutes.Map(jobs, id => Get(id));
         string locale = "common";
         // Every line goes into the pack once, under a name of its own.
         string Bind(string id)
@@ -526,27 +538,13 @@ public sealed class GameLibrary
             }
             return file;
         }
-        foreach (var job in jobs)
-        {
-            _validateJob(job);
-            // A job that names several lines, as a farm batch does, takes them all along.
-            if (job.Lines is { } batch) { bound.Add(job with { Lines = [.. batch.Select(Bind)] }); continue; }
-            if (string.IsNullOrEmpty(job.RouteId)) { bound.Add(job); continue; }
-            bound.Add(job with { RouteId = Bind(job.RouteId) });
-        }
+        var bound = jobs.Select(job => PlaylistRoutes.Bind(job, Bind)).ToArray();
         members.Add("playlist.json", JsonSerializer.SerializeToUtf8Bytes(bound, JsonFile.Options));
         var hashes = members.ToDictionary(p => p.Key, p => Convert.ToHexStringLower(SHA256.HashData(p.Value)));
         string title = Path.GetFileNameWithoutExtension(destination);
         var digest = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { title, hashes }, JsonFile.Options));
-        // A playlist that follows routes of a single map carries that map for importers.
-        var routed = jobs.Where(j => j.Plugin is "patrol" or "farm").ToArray();
-        // A task leaves the library together with lines of its own purpose only.
-        string[] Named(Job job) => job.Lines ?? [job.RouteId];
-        if (routed.Any(job => Named(job).Any(id => !RoutePurpose.Accepts(Get(id), job.Plugin)))) throw new DataError("route.purpose");
         var spec = new PackManifest("playlist-" + Convert.ToHexStringLower(digest)[..24], "1.0.0", title,
-            "local", "playlist", GameId, _version.ToString(3), bound.Any(j => j.Plugin is "patrol" or "farm") &&
-                routed.SelectMany(Named).Select(id => Get(id).MapId).Distinct().Count() == 1
-                ? Get(Named(routed[0])[0]).MapId : "", hashes, locale);
+            "local", "playlist", GameId, _version.ToString(3), map, hashes, locale);
         PackFiles.Validate(spec, GameId, _version, _locale, _clientLocale);
         PackFiles.Archive(destination, spec, name => new MemoryStream(members[name], false));
     }

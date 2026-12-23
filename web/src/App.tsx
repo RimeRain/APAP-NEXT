@@ -4,7 +4,7 @@ import {
   Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
   LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
-import { desktop, receive, request, syncDialogTheme, useActive, useRunningMap, useSnapshot } from './bridge'
+import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
@@ -27,6 +27,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
   const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
   const { disabledPlugins: hidden, starting, updateStatus } = useWorkspace()
   const active = useActive() || starting
+  const running = useRunningPlugin()
   function item(key: Page, label: string, Glyph: Icon, tab?: 'history' | 'discoveries') {
     const name = t('nav.' + label)
     return <button key={label} aria-label={name} title={folded ? name : undefined}
@@ -57,8 +58,8 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.jobs')}</span>
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
-        {!hidden.includes('farm_shiny') && item('farm_shiny', 'farm_shiny', Swords)}
-        {!hidden.includes('farm') && item('farm', 'farm', Swords)}
+        {(!hidden.includes('farm_shiny') || !hidden.includes('farm')) &&
+          item(running === 'farm' || hidden.includes('farm_shiny') ? 'farm' : 'farm_shiny', 'farm', Swords)}
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
         {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
@@ -152,7 +153,6 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
       <h1>AzurPromilia-AutoPilot <small>NEXT {home && 'v' + home.version}</small></h1>
       <p>{t('home.sub')}</p>
     </div> : <h1>{t('nav.' + (page === 'map' ? 'patrol' : page === 'history' ? historyTab === 'discoveries' ? 'discover' : 'runs' : page))}</h1>}
-    {page === 'farm_shiny' && <p className="page-sub">{t('nav.farm_shiny.sub')}</p>}
     <div className="topbar-spacer" />
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })

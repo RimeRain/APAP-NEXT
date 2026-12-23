@@ -2,7 +2,7 @@ using Apap.Core;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public sealed class GameVision : IDisposable
+public sealed partial class GameVision : IDisposable
 {
     private readonly ScreenRules rules;
     private readonly ReadText readText;
@@ -76,6 +76,7 @@ public sealed class GameVision : IDisposable
 
     public (bool Locked, bool Combo)? ReadCombat(Frame frame) => CombatMarks.Read(frame, rules);
     public bool? ReadLockCrop(Frame frame) => CombatMarks.ReadLockCrop(frame, rules);
+    internal OpenCvSharp.Point? Star1080(Frame frame) => CombatMarks.Star1080(frame, rules);
 
     public void Dispose()
     {

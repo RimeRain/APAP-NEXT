@@ -3,9 +3,21 @@ namespace Apap.Games.AzurPromilia;
 /// <summary>One flight's predicted displacement. A lease is a time bound, never evidence of motion.</summary>
 internal sealed class FlightHeight(FlightSpeed speed)
 {
-    public const double GroundRise = 4.03;
-    // Provisional arrival clearance before the existing 3 m patrol compensation.
-    public const double AirArrival = 1.03;
+    public const double GroundRise = 5.7;
+    // This offset measures the difference between launch states.
+    public const double HoverLift = 6;
+
+    internal static (double? Start, double Lift) Begin(FlightHeight? estimate, double? floor, bool airborne)
+    {
+        double lift = airborne ? HoverLift : 0;
+        double? start = floor + GroundRise - lift;
+        estimate?.Launch(airborne ? start : floor, airborne ? 0 : GroundRise);
+        return (start, lift);
+    }
+
+    // A coarse legacy departure can sit inside the terrain. Never descend into the launch pad.
+    internal static double DepartureGoal(double? goal, double origin, double lift, double? floor) =>
+        goal == null || goal <= floor ? origin + lift : goal.Value;
 
     private double? _ground;
     private double _delta;

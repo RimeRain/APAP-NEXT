@@ -70,7 +70,7 @@ export function useWorkspaceState() {
   const [starting, setStarting] = useState(false)
   const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
-  const [editRequest, setEditRequest] = useState<{ id: string }>()
+  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean }>()
   const [downloadingMap, setDownloadingMap] = useState('')
   const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
@@ -117,7 +117,7 @@ export function useWorkspaceState() {
     refreshMarks(n => n + 1)
     showDiscoveries(discovery.mapId, discovery)
   }
-  const edit = (id: string) => { setEditRequest({ id }); go('editor') }
+  const edit = (id: string) => { setEditRequest({ id, shiny: page === 'farm_shiny' }); go('editor') }
   async function refreshRoutes(routeId?: string) {
     const routes = await request('routes')
     setHome(prev => prev && { ...prev, routes })

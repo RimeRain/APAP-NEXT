@@ -70,13 +70,13 @@ internal sealed class LineReader : IDisposable
         }
     }
 
-    public IReadOnlyList<TextHit>? Read(Mat pixels, PixelRect bounds, CancellationToken token)
+    public IReadOnlyList<TextHit>? Read(Mat pixels, PixelRect bounds, CancellationToken token, bool singleLine = false)
     {
         if (disabled) return null;
         try
         {
             using var roi = pixels.Crop(bounds);
-            var lines = Detect(roi);
+            List<Rect> lines = singleLine ? [new(0, 0, roi.Width, roi.Height)] : Detect(roi);
             if (lines.Count == 0) return [];
             var ordered = lines.Count > 1
                 ? lines.OrderBy(r => (double)r.Width / Math.Max(1, r.Height)).ToList()
@@ -94,7 +94,7 @@ internal sealed class LineReader : IDisposable
         }
         catch (Exception ex) when (ex is OnnxRuntimeException or InvalidDataException or OpenCVException)
         {
-            disabled = true;
+            if (!singleLine) disabled = true;
             return null;
         }
     }

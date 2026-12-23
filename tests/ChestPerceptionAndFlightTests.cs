@@ -62,6 +62,10 @@ internal static partial class Program
             baseline.Route.Points[0].AltitudeSeconds == 1.17, "baked viewpoint, policy and terrain climb");
         var recovery = planner.BuildRecoverySegment(map, atlas, null, start, ["c"]);
         Check(recovery != null && recovery.Route.Points.SequenceEqual(baseline.Route.Points), "baked recovery trajectory");
+        Check(baseline.Route is { Flight: true, SpatialVersion: null, FlightReference: null, FarmVersion: null } &&
+            baseline.Route.Points.All(p => p is { AltitudeMode: AltitudeMode.Stop, Vertical: null, Actions: null }) &&
+            recovery?.Route.Points.All(p => p.AltitudeMode == AltitudeMode.Stop) == true,
+            "chest flight and recovery keep stationary commands independent of farm actions and XYZ targets");
     }
 
     private static void ChestPerceptionAndFlightChecks()

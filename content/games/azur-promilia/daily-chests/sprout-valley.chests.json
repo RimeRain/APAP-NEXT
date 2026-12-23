@@ -42,7 +42,7 @@
       "id": "yjj-under-cave",
       "entry_map_xy": [1982.0, -221.0],
       "entry_elevation_meters": 131.5,
-      "touchdown_reset_hold_ms": 1600,
+      "touchdown_reset_hold_ms": 3200,
       "touchdown_reset_lift_meters": 1.8,
       "steps": [
         { "chest_id": "chest-100-101007", "before_transit_map_xy": [],
@@ -398,7 +398,8 @@
         -1229.8,
         203.3
       ],
-      "viewpoint_altitude_above_chest_meters": 2.7,
+      "viewpoint_altitude_above_chest_meters": 1.6,
+      "transit_lift_meters": 1.1,
       "force_approach": false,
       "exit_policy": "SegmentEndTeleport",
       "before_transit_map_xy": [[-1202.0, 285.0]],

@@ -46,7 +46,8 @@ public sealed record ChestWaypointOverride(
     bool SoloSegment = false,
     double[][]? LevelDepartureMapXY = null,
     bool DescendAtLastTransit = false,
-    double[]? ExitClearMapXY = null);
+    double[]? ExitClearMapXY = null,
+    double TransitLiftMeters = 0);
 
 public sealed record BossAvoidZoneConfig(
     string Name,
@@ -466,8 +467,11 @@ public static class ChestCoordinateTransform
                         exitPolicy != ChestExitPolicy.InPlaceTakeoff)
                         throw new DataError("dailyChests.invalidCatalog");
                 }
+                double lift = ov.TryGetProperty("transit_lift_meters", out var liftEl) ? liftEl.GetDouble() : 0;
+                if (!double.IsFinite(lift) || lift < 0 || (lift > 0 && (!underCanopy || transits.Count == 0)))
+                    throw new DataError("dailyChests.invalidCatalog");
                 overrides.Add(new ChestWaypointOverride(cid, vp, alt, force, exitPolicy, [.. transits], flagged, reason, underCanopy,
-                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop, exitClear));
+                    avoidTps.Count > 0 ? [.. avoidTps] : null, afterChestId, prefTp, solo, levelDeparture, lateDrop, exitClear, lift));
             }
         }
 

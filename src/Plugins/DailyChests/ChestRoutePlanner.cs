@@ -161,7 +161,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         bool SoloSegment,
         double[][]? LevelDepartureMapXY,
         bool DescendAtLastTransit,
-        WorldPoint? ExitClearPoint)
+        WorldPoint? ExitClearPoint,
+        double TransitLiftMeters)
     {
         public double ViewpointAltitude => ChestPosition.Z + Math.Max(0.0, ViewpointAltitudeAboveChestMeters);
         public bool IsTerminal => ExitPolicy == ChestExitPolicy.SegmentEndTeleport;
@@ -279,7 +280,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.SoloSegment ?? false,
             ov?.LevelDepartureMapXY,
             ov?.DescendAtLastTransit ?? false,
-            ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null);
+            ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null,
+            ov?.TransitLiftMeters ?? 0);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -743,11 +745,14 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                 }
 
                 double descendSec = 0;
-                if (!levelExit && (isCanopyEntryDrop || (isFinalViewpoint && !underCanopyEntry)))
+                bool adjustAtView = isFinalViewpoint && (!underCanopyEntry || chest.TransitLiftMeters > 0);
+                if (!levelExit && (isCanopyEntryDrop || adjustAtView))
                 {
-                    double descendDelta = targetViewpointAlt - currentAlt;
-                    descendSec = ComputeAltitudeSeconds(descendDelta);
-                    if (descendSec < 0) currentAlt = Math.Max(targetViewpointAlt, chest.ChestPosition.Z);
+                    double goalAlt = targetViewpointAlt + (isCanopyEntryDrop ? chest.TransitLiftMeters : 0);
+                    double delta = goalAlt - currentAlt;
+                    descendSec = chest.TransitLiftMeters > 0 ? ComputeCaveAltitudeSeconds(delta) : ComputeAltitudeSeconds(delta);
+                    if (descendSec < 0 || (descendSec > 0 && chest.TransitLiftMeters > 0))
+                        currentAlt = Math.Max(goalAlt, chest.ChestPosition.Z);
                 }
 
                 waypoints.Add(new Waypoint(
@@ -783,14 +788,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             }
         }
 
-        var route = new Route(
-            Id: segmentId,
-            Name: segmentId,
-            MapId: atlas.Id,
-            MapVersion: atlas.Version,
-            Revision: 1,
-            Points: [.. waypoints],
-            Flight: true).Checked(atlas);
+        var route = new Route(segmentId, segmentId, atlas.Id, atlas.Version, 1,
+            [.. waypoints], Flight: true).Checked(atlas);
 
         return new PlannedChestSegment(segmentId, route, checkpoints, DepartureLaunchLiftMeters: clearLaunchLift);
     }

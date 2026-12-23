@@ -13,6 +13,8 @@ try {
     # Unreferenced in this revision; calls an absent EnvironmentService.IsDisconnected.
     $build = [IO.Directory]::CreateDirectory("$temp/build").FullName
     Get-ChildItem "$src/*.cs" -Exclude UuConsole.cs | Copy-Item -Destination $build
+    Copy-Item "$PSScriptRoot/../src/Windows/SessionCompatibility.cs" -Destination $build
+    git -C $build apply --no-index "$PSScriptRoot/ChildHost.patch"
     $project = Get-Content "$src/ApapChildSessionHost.csproj" -Raw
     $project.Replace('net8.0-windows','net10.0-windows').Replace('Version="8.0.0"','Version="10.0.0"').
         Replace('<PublishSingleFile>true','<PublishSingleFile>false').Replace('<SelfContained>false','<SelfContained>true') |
@@ -20,12 +22,20 @@ try {
     & $sdk publish "$build/Host.csproj" -c Release -o "$temp/out"
     $files = foreach ($line in Get-Content "$PSScriptRoot/ChildHost.sha256") {
         $file = Join-Path "$temp/out" $line.Substring(66)
-        if ((Get-FileHash $file).Hash -ne $line.Substring(0,64)) { throw "Unexpected host output: $file" }
+        $actual = (Get-FileHash $file).Hash
+        if ($actual -ne $line.Substring(0,64)) { throw "Unexpected host output: $file ($actual)" }
         $file
+    }
+    foreach ($test in '--self-test', '--self-test-worker') {
+        & "$temp/out/apap_child_session_host.exe" $test | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Child host failed $test" }
     }
     $destination = [IO.Directory]::CreateDirectory("$PSScriptRoot/../.local/session/net10")
     Copy-Item $files -Destination $destination.FullName
-    Copy-Item "$temp/source/LICENSE" -Destination $destination.Parent.FullName
+    $license = Join-Path $destination.Parent.FullName 'LICENSE'
+    if (!(Test-Path $license) -or (Get-FileHash $license).Hash -ne (Get-FileHash "$temp/source/LICENSE").Hash) {
+        Copy-Item "$temp/source/LICENSE" -Destination $license
+    }
 } finally {
     Remove-Item -LiteralPath $temp -Recurse -Force
 }

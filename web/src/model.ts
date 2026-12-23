@@ -344,7 +344,7 @@ export type SessionCheck = {
   ready: boolean
   canRepair: boolean
   canRestore: boolean
-  items: { key: string; ok: boolean; detail?: string }[]
+  items: { key: string; ok: boolean; detail?: string | null; experimental?: boolean; reason?: string | null }[]
   error?: string | null
 }
 

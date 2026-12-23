@@ -70,7 +70,7 @@ export default function Readiness() {
     </header>
     <div className="resource-list">
     <OcrLine />
-    {home?.sessionChild && <SessionResources />}
+    <SessionResources />
     <div className="resource-line" data-issue={check?.runtime === false}>
       <Package size={15} />{t('ready.runtime')}
       {!check ? <small>{unknown}</small> : check.runtime ? pass :

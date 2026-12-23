@@ -364,6 +364,7 @@
       "viewpoint_altitude_above_chest_meters": 1.6,
       "exit_policy": "InPlaceTakeoff",
       "after_chest_id": "chest-100-100906",
+      "before_transit_map_xy": [[-1636.0, 49.7], [-1609.0, -176.2]],
       "is_review_flagged": false,
       "review_reason": "manual_f11_wuyemilin_seg01_01_clear_viewpoint"
     },

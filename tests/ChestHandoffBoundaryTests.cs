@@ -69,5 +69,32 @@ internal static partial class Program
               ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2800, 2000, false, 7500, 3.6, 3.5, 2500, dashed: true) &&
               ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2100, 2000, true, 7500, 3.6, 3.5, 2500, dashed: false),
             "non-dashed viewpoint F waits full prompt-gone window while dashed overshoot and still-visible F keep fast fallback");
+        Check(calOpts.NudgeSettleMs >= 300, "WASD nudge settle leaves time for single-frame F prompt to appear before next step");
+
+        // CapCruiseToViewpoint prevents overhead sky structures (e.g. Felis City airship) from forcing sky-high climbs.
+        const string airshipJson = """
+            {
+              "map_id":"felis",
+              "teleports":[{"name":"tp-city","map_unit_x":0,"map_unit_y":0,"elevation_meters":246.7}],
+              "overrides":[
+                {"chest_id":"c-plaza","viewpoint_override_map_xy":[20,0],"viewpoint_altitude_above_chest_meters":1.6,
+                 "exit_policy":"SegmentEndTeleport","preferred_teleport":"tp-city","solo_segment":true,"cap_cruise_to_viewpoint":true}
+              ],
+              "chests":[{"id":"c-plaza","source_id":2,"map_id":"felis","world_x":0,"height_y":272.15,"world_z":0,"map_unit_x":25,"map_unit_y":0}]
+            }
+            """;
+        var (airCfg, airOpt) = ChestCoordinateTransform.ParseMapPlanConfigJson(airshipJson);
+        int agw = 40;
+        var airAtlas = new AtlasInfo("felis", "1", 80, 80, 1.0);
+        byte[] aTags = new byte[agw * agw];
+        ushort[] aGq = new ushort[agw * agw];
+        ushort[] aOq = new ushort[agw * agw];
+        Array.Fill(aGq, (ushort)2500);
+        Array.Fill(aOq, (ushort)4750); // 475m overhead airship
+        var airMesh = NavMeshPack.Parse("felis", BuildSyntheticApnv(101, (ushort)agw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, aTags, aGq, aOq, []), 1.0, 0, 0);
+        var airSeg = new ChestRoutePlanner([airCfg], airOpt).BuildSegments("felis", airAtlas, airMesh, []).Single();
+        Check(airSeg.Route.Points[0].AltitudeSeconds is > 1.8 and < 2.6 &&
+              airSeg.Route.Points[1].AltitudeSeconds == 0,
+            "cap_cruise_to_viewpoint climbs only to plaza viewpoint height instead of 475m overhead airship");
     }
 }

@@ -107,7 +107,7 @@ public sealed record ChestHandoffOptions
     public int AttackCooldownMs { get; init; } = 45;
     public int TapMs { get; init; } = 60;
     public int NudgeMs { get; init; } = 100;
-    public int NudgeSettleMs { get; init; } = 160;
+    public int NudgeSettleMs { get; init; } = 360;
     public int NudgeRounds { get; init; } = 2;
     public int JumpIntervalMs { get; init; } = 180;
     public int JumpHoldMs { get; init; } = 650;

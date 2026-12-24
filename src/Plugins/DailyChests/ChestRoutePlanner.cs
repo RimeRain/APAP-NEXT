@@ -238,7 +238,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
             ov?.LevelDepartureMapXY,
             ov?.DescendAtLastTransit ?? false,
             ov?.ExitClearMapXY is [var ex, var ey] ? ChestCoordinateTransform.MapUnitsToWorld(atlas, ex, ey) : null,
-            ov?.TransitLiftMeters ?? 0);
+            ov?.TransitLiftMeters ?? 0,
+            ov?.CapCruiseToViewpoint ?? false);
     }
 
     private Dictionary<string, (ResolvedTeleport Teleport, double TimeSeconds)> ComputeBestTeleportCosts(
@@ -660,14 +661,22 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
 
                 if (!levelExit && !insideCanopy)
                 {
-                    double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
-                        atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
-                        fallbackAltitude: Math.Max(currentAlt, chest.ViewpointAltitude),
-                        bossZones: bossZones,
-                        fromAlt: currentAlt,
-                        toAlt: chest.ViewpointAltitude, baked: Baked(atlas, navMesh),
-                        terrainSampled: TerrainSampled, missingTerrain: MissingTerrain);
-                    double safeCruiseAlt = Math.Max(Math.Max(currentAlt, chest.ViewpointAltitude), maxCeiling + _options.SafeObstacleClearanceMeters);
+                    double safeCruiseAlt;
+                    if (chest.CapCruiseToViewpoint)
+                    {
+                        safeCruiseAlt = Math.Max(currentAlt, chest.ViewpointAltitude);
+                    }
+                    else
+                    {
+                        double maxCeiling = ChestTerrainSampler.SamplePathMaxObstacleAltitude(
+                            atlas, navMesh, currentPos, legGoal, _options.SampleStepMeters,
+                            fallbackAltitude: Math.Max(currentAlt, chest.ViewpointAltitude),
+                            bossZones: bossZones,
+                            fromAlt: currentAlt,
+                            toAlt: chest.ViewpointAltitude, baked: Baked(atlas, navMesh),
+                            terrainSampled: TerrainSampled, missingTerrain: MissingTerrain);
+                        safeCruiseAlt = Math.Max(Math.Max(currentAlt, chest.ViewpointAltitude), maxCeiling + _options.SafeObstacleClearanceMeters);
+                    }
 
                     double climbDelta = safeCruiseAlt - currentAlt;
                     double climbSec = ComputeAltitudeSeconds(climbDelta);

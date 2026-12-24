@@ -176,6 +176,25 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         if (_stage == HandoffStage.RecoverFlight)
             return Recover(frame, scene, run, cancel);
 
+        // Single-frame F-prompt fast path on arrival: interact immediately before spinning through sweep turns.
+        if (_stage == HandoffStage.SweepVisual && _window.Frames == 0 && _vision is ChestPerceptionEngine fastEngine)
+        {
+            var fastSnap = await fastEngine.InspectAsync(frame, scene, now, detectObjects: false, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (fastSnap.FrameSequence != frame.Sequence || !_game.IsCurrent(frame))
+            {
+                LogWait(run, now, "snap_mismatch", scene, fastSnap);
+                return Pending;
+            }
+            if (fastSnap.InteractPromptVisible)
+            {
+                ClearWait();
+                _sweepCheckedCurrentView = true;
+                _stage = HandoffStage.ApproachAndInteract;
+                run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} hit=prompt_fast");
+                return Interact(frame, scene, fastSnap, run);
+            }
+        }
         if (_stage == HandoffStage.SweepVisual && !(_segment.WalkApproach != null && !_sweepCheckedCurrentView))
         {
             if (scene.CameraDeg is { } camera)
@@ -360,7 +379,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             }
             return ContinueDash(scene, located, run);
         }
-        if (snap.InteractPromptVisible)
+        if (snap.InteractPromptVisible && !(_airInteractFallbackUsed && scene.Flying))
         {
             ClearWait();
             return Interact(frame, scene, snap, run);
@@ -758,7 +777,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     _dashDone = true;
                     _dismountSent = false;
                     _policy.Reset();
-                    return TrySafeDismount(run, "air_f_fallback");
+                    return TryOverheadRepositionOrDismount(scene, run, "air_f_fallback");
                 }
                 return Pending;
         }

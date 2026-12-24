@@ -14,10 +14,14 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     int Cooldown = 5, int Dwell = 0,
     bool Smart = false, int Soft = 0, int Hard = 0, bool Collect = true, int DeathRetryCount = 0,
     ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
-    PartySlots? Party = null, FarmOverrides? FarmSettings = null)
+    PartySlots? Party = null, FarmOverrides? FarmSettings = null, string[]? Targets = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
+
+    // Some activities derive their targets from the preceding job's journal entries.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ReadsJournal { get; init; }
 
     public bool AllLinesHeld(IReadOnlySet<string> held) => Lines is { Length: > 0 } && Lines.All(held.Contains);
 
@@ -548,6 +552,7 @@ public sealed partial class Engine : IAsyncDisposable
                             do
                             {
                                 lifetime.ThrowIfCancellationRequested();
+                                if (current.ReadsJournal) await _journal.FlushAsync(lifetime).ConfigureAwait(false);
                                 using var activity = create(current);
                                 run.MapId = activity.MapId;
                                 if (!began)

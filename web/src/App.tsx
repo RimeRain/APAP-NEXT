@@ -2,7 +2,7 @@ import { utilityKinds } from './workflowPlan'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
-  LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
+  Egg, LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
@@ -13,6 +13,7 @@ import { OcrDialog } from './Readiness'
 import { SessionSwitch, SessionWindow } from './Session'
 
 const MapWorkspace = lazy(() => import('./map/MapWorkspace'))
+const EggWorkspace = lazy(() => import('./map/EggWorkspace'))
 const DailyChestsWorkspace = lazy(() => import('./map/DailyChestsWorkspace'))
 const Plugins = lazy(() => import('./Plugins'))
 const Tools = lazy(() => import('./Tools'))
@@ -60,8 +61,9 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         {!hidden.includes('patrol') && item('map', 'patrol', Compass)}
         {(!hidden.includes('farm_shiny') || !hidden.includes('farm')) &&
           item(running === 'farm' || hidden.includes('farm_shiny') ? 'farm' : 'farm_shiny', 'farm', Swords)}
+        {!hidden.includes('egg') && item('egg', 'egg', Egg)}
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
-        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
+        {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && key !== 'egg' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
@@ -227,6 +229,7 @@ function Shell() {
             {home?.awaitingStartup && <ConfirmStartup />}
             {page === 'home' && <Dashboard />}
             {page === 'session' && home?.sessionChild && <SessionWindow />}
+            {page === 'egg' && <EggWorkspace />}
             {page === 'dailyChests' && <DailyChestsWorkspace />}
             {page === 'history' && <DiscoveryMap />}
             {page === 'workflow' && <Workflow />}

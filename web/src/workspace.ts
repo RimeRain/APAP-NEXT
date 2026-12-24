@@ -11,7 +11,7 @@ import { routesFor } from './routes'
 import { useFarmShiny } from './useFarmShiny'
 import { useReadiness } from './useReadiness'
 
-export type Page = 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
+export type Page = 'egg' | 'farm_shiny' | 'farm' | 'dailyChests' | 'tools' | 'plugins' | 'home' | 'session' | 'map' | 'editor' | 'workflow' | 'history' | 'workshop' | 'settings' | 'diagnostics'
 export type Preferences = 'device' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
@@ -240,7 +240,7 @@ export function useWorkspaceState() {
     try {
       receive(await request('start', { jobs, workflow }))
       // A run is followed on the page of its task: the map for a patrol, the farm page, the page of the farm batch.
-      if (!workflow) go(jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
+      if (!workflow) go(jobs[0]?.plugin === 'egg' ? 'egg' : jobs[0]?.plugin === 'farm' ? 'farm' : jobs[0]?.plugin === 'farm_shiny' ? 'farm_shiny' : jobs[0]?.plugin === 'daily-chests' ? 'dailyChests' : 'map')
     } catch (error) {
       resources.handleStartError(error)
     } finally {

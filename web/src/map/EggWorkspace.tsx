@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import L from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { Egg, History, ListChecks, Play, SkipForward, Square } from 'lucide-react'
+import { request, useDiscoveryRevision, useSnapshot, useTaskActive } from '../bridge'
+import type { Atlas, EggPreview, Job } from '../model'
+import { mapName, t } from '../text'
+import { Blank, Dialog, report, useAction } from '../ui'
+import { emergencyStop, useWorkspace } from '../workspace'
+import { latLng, mapPanes } from './Drawing'
+import { plannedColor } from '../routeSketch'
+import { TerrainMap } from './TerrainMap'
+import { useAtlasMap } from './useAtlasMap'
+import './canvas.css'
+import './workspace.css'
+import './patrol.css'
+import './eggs.css'
+
+function EggMap({ atlas, data, current, focus, toggle }: {
+  atlas?: Atlas; data?: EggPreview; current?: string; focus: string; toggle: (id: string) => void
+}) {
+  const { map, box, coords } = useAtlasMap(atlas, true)
+  const state = useSnapshot()
+  const pose = state?.plugin === 'egg' && state.mapId === atlas?.id ? state.pose : null
+  useEffect(() => {
+    if (!map || !pose) return
+    const pin = L.circleMarker(latLng(pose), { pane: mapPanes.track, radius: 6, color: '#fff', weight: 2,
+      fillColor: '#217be5', fillOpacity: 1, interactive: false }).addTo(map)
+    return () => { pin.remove() }
+  }, [map, pose])
+  useEffect(() => {
+    if (!map || !data) return
+    const group = L.layerGroup().addTo(map)
+    for (const stop of data.stops) {
+      const hot = stop.id === current || stop.id === focus
+      L.polyline(stop.path.map(latLng), { pane: mapPanes.route, color: plannedColor,
+        interactive: false, weight: hot ? 4 : 2.3, opacity: hot ? 1 : .78 }).addTo(group)
+      L.circleMarker(latLng(stop.path[0]), { pane: mapPanes.route, color: '#fff', weight: 1.4,
+        radius: 3.5, fillOpacity: 1, fillColor: plannedColor, interactive: false }).addTo(group)
+    }
+    for (const site of data.sites) {
+      const n = data.stops.findIndex(s => s.id === site.id)
+      const hot = site.id === current || site.id === focus
+      const icon = L.divIcon({ className: 'egg-pin' + (site.suspect ? ' suspect' : '') +
+        (n >= 0 ? ' selected' : '') + (hot ? ' hot' : ''), html: n < 0 ? '' : String(n + 1),
+        iconSize: [19, 22], iconAnchor: [9, 11] })
+      const label = document.createElement('span')
+      label.textContent = site.name + ' · ' + site.id.split(':').at(-1)
+      L.marker(latLng(site.at), { icon, zIndexOffset: hot ? 900 : 0 })
+        .bindTooltip(label, { direction: 'top', offset: [0, -10] })
+        .on('click', () => toggle(site.id)).addTo(group)
+    }
+    return () => { group.remove() }
+  }, [map, data, focus, current, toggle])
+  return <div className="canvas">
+    <div ref={box} className="map-surface" aria-label={t('map.title')} />
+    <div className="map-info"><span className="map-coords" ref={coords}>{t('common.empty')}</span></div>
+  </div>
+}
+
+function draftKey(id: string) {
+  const day = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)
+  return ['egg.selection.v1', day, id].join('.')
+}
+
+function initialTargets(id?: string): string[] | undefined {
+  if (!id) return
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey(id)) || 'null')
+    if (Array.isArray(saved) && saved.length <= 128 && saved.every(i => typeof i === 'string')) return saved
+  } catch { /* Start with confirmed sightings. */ }
+}
+
+export default function EggWorkspace() {
+  const { home, enqueue, go, start, starting } = useWorkspace()
+  const active = useTaskActive()
+  const state = useSnapshot()
+  const running = active && state?.plugin === 'egg'
+  const current = running ? state.activeLine : undefined
+  const revision = useDiscoveryRevision()
+  const { run, busy } = useAction()
+  const locked = active || busy || starting
+  const [mapId, setMap] = useState((running && state.mapId) || home?.atlas.id)
+  const atlas = home?.atlases.find(a => a.id === mapId) ?? home?.atlas
+  const [data, setData] = useState<EggPreview>()
+  const [history, setHistory] = useState(false)
+  const [focus, setFocus] = useState('')
+  const [image, setImage] = useState('')
+  const [targets, setTargets] = useState(() => initialTargets(mapId))
+  const select = useCallback((values?: string[]) => {
+    setTargets(values)
+    if (!mapId) return
+    try {
+      if (values) localStorage.setItem(draftKey(mapId), JSON.stringify(values))
+      else localStorage.removeItem(draftKey(mapId))
+    } catch { /* Keep the in-memory selection. */ }
+  }, [mapId])
+  const [loading, setLoading] = useState(true)
+  const [cycle, refresh] = useState(0)
+  const id = atlas?.id
+  const day = data?.day
+  useEffect(() => {
+    if (running && state.mapId && state.mapId !== id) { setMap(state.mapId); setTargets(initialTargets(state.mapId)) }
+  }, [running, state?.mapId, id])
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    setLoading(true)
+    void request('eggPlan', { mapId: id, targets }).then(plan => {
+      if (live) setData(plan)
+    }, e => { if (live) { setData(undefined); report(e) } }).finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [id, targets, revision, current, active, cycle])
+  useEffect(() => {
+    if (!day) return
+    const timer = window.setTimeout(() => { setTargets(undefined); refresh(i => i + 1) },
+      Math.max(1000, Date.parse(day + 'T04:00:00+08:00') + 86400250 - Date.now()))
+    return () => clearTimeout(timer)
+  }, [day])
+  const visible = data?.mapId === id ? data : undefined
+  const selected = useMemo(() => visible?.stops.map(s => s.id) ?? [], [visible])
+  const toggle = useCallback((key: string) => {
+    if (locked || loading) return
+    select(selected.includes(key) ? selected.filter(v => v !== key) : [...selected, key])
+  }, [locked, loading, selected, select])
+  const sites = visible?.sites ?? []
+  const records = visible?.history ?? []
+  const failed = new Set(records.filter(r => r.today && r.result.reason !== 'egg.taken').map(r => r.result.id))
+  const retry = sites.filter(s => failed.has(s.id)).map(s => s.id)
+  const rows = [...sites].sort((a, b) => (selected.indexOf(a.id) + 1 || 999) - (selected.indexOf(b.id) + 1 || 999))
+  const seconds = Math.round(visible?.stops.reduce((sum, s) => sum + s.seconds, 0) ?? 0)
+  const jobs: Job[] = [{ plugin: 'egg', category: id ?? '', targets: selected,
+    rescan: sites.some(s => s.suspect && selected.includes(s.id)), routeId: '', rounds: 1, resume: false }]
+  const disabled = locked || loading || !selected.length
+  return <TerrainMap atlas={atlas}><div className="map-workspace patrol-view egg-workspace">
+    <EggMap key={id} atlas={atlas} data={visible} current={current} focus={focus} toggle={toggle}/>
+    <aside className="inspector patrol-panel">
+      <div className="patrol-top">
+        <div className="caption"><h2>{t('task.egg')}</h2>
+          <span className="egg-meta">{t('egg.count', { n: records.filter(r => r.today && r.result.reason === 'egg.taken').length })}</span>
+        </div>
+        <div className="segments patrol-maps">
+          {home?.atlases.map(a => <button key={a.id} aria-pressed={a.id === id} disabled={running}
+            onClick={() => { setMap(a.id); setTargets(initialTargets(a.id)); setFocus('') }}>{mapName(a.id)}</button>)}
+        </div>
+        <div className="segments">
+          <button aria-pressed={!history} onClick={() => setHistory(false)}><ListChecks size={15}/>{t('egg.plan')}</button>
+          <button aria-pressed={history} onClick={() => setHistory(true)}><History size={15}/>{t('egg.history')}</button>
+        </div>
+        {!history && <div className="patrol-selection">
+          <label className="check"><input type="checkbox" checked={!!sites.length && sites.length === selected.length}
+            disabled={locked || loading || !sites.length}
+            ref={el => { if (el) el.indeterminate = selected.length > 0 && selected.length < sites.length }}
+            onChange={e => select(e.target.checked ? sites.map(s => s.id) : [])}/>{t('common.selectAll')}</label>
+          <button className="link" disabled={locked || loading} onClick={() => select(undefined)}>{t('egg.confirmed')}</button>
+          <span className="fill"/>
+          {!!retry.length && <button className="link" disabled={locked || loading} onClick={() => select(retry)}>
+            {t('egg.retryCount', { n: retry.length })}</button>}
+        </div>}
+      </div>
+      <div className="route-list panel-scroll">
+        {!(history ? records : rows).length && !loading &&
+          <Blank icon={Egg} title={t(history ? 'egg.noHistory' : 'egg.empty')}/>}
+        {history ? records.map(({ result: r }, i) =>
+          <div key={r.time + i} className="egg-row">
+            <Egg size={17}/>
+            <div><strong>{r.name} · {r.id.split(':').at(-1)}</strong>
+              <small>{new Date(r.time).toLocaleString()} · {t(r.reason)}</small></div>
+            {r.evidence && <button className="link" onClick={() =>
+              void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>{t('egg.photo')}</button>}
+          </div>) : rows.map(site => {
+            const index = selected.indexOf(site.id)
+            const stop = visible?.stops[index]
+            return <label key={site.id} className={'egg-row' + (site.id === current ? ' live' : '')}
+              onMouseEnter={() => setFocus(site.id)} onMouseLeave={() => setFocus('')}>
+              <input type="checkbox" disabled={locked || loading} checked={index >= 0} onChange={() => toggle(site.id)}/>
+              <div><strong>{site.name} · {site.id.split(':').at(-1)}</strong>
+                <small>{[site.suspect && t('egg.uncertain'), failed.has(site.id) && t('egg.failed'),
+                  stop && t(stop.connect ? 'egg.connection' : 'egg.tp'), stop?.sideEntry && t('egg.side'),
+                  stop?.narrow && t('egg.precise'), Math.round(site.z) + ' m'].filter(Boolean).join(' · ')}</small>
+              </div>
+              {index >= 0 && <b>{index + 1}</b>}
+            </label>
+          })}
+      </div>
+      <div className="patrol-footer">
+        <div className="egg-meta">{running ? t(state.status) : t('egg.estimate', { n: selected.length, m: Math.floor(seconds / 60), s: seconds % 60 })}</div>
+        <div className="job-buttons h-stack">
+          {running ? <>
+            <button className="button stop fill" onClick={emergencyStop}><Square size={13}/>{t('task.stop')}</button>
+            <button className="button" disabled={!current || state.state !== 'running'} onClick={() =>
+              void request('eggSkip', { runId: state.runId, id: current! }).catch(report)}>
+              <SkipForward size={14}/>{t('egg.skip')}</button></> : <>
+            <button className="button primary fill" disabled={disabled} onClick={() => run(() => start(jobs))}>
+              <Play size={14} fill="currentColor"/>{t('egg.start')}</button>
+            <button className="button" disabled={disabled} onClick={() => { if (enqueue(jobs)) go('workflow') }}>
+              {t('wf.append')}</button></>}
+        </div>
+      </div>
+    </aside>
+    {image && <Dialog footer={null} title={t('egg.photo')} close={() => setImage('')}><img className="egg-proof" src={image} alt={t('egg.photo')}/></Dialog>}
+  </div></TerrainMap>
+}

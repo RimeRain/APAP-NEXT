@@ -286,3 +286,20 @@ test('v3 preserves farm options and variable links in a nested alternative, igno
   assert.equal(flatten(loaded.rows, true).some(r => r.kind === 'farm'), false)
   assert.equal(compile(loaded, [], '').jobs.length, 1)
 })
+
+test('egg selection preserves the map, fixed nests and optional suspects through exchange', () => {
+  const selected = { ...row('egg'), map: 'felis', targets: ['promilia:101:egg:150217'], rescan: true }
+  const saved = readWorkflow(JSON.stringify(workflowFile(plan(row('egg'), selected), '')), []).plan
+  const { jobs } = compile(saved, [], '')
+  assert.equal(jobs[0].category, 'sprout-valley')
+  assert.equal(jobs[0].targets, undefined)
+  assert.equal(jobs[0].rescan, false)
+  assert.equal(jobs[1].category, 'felis')
+  assert.equal(jobs[1].plugin, 'egg')
+  assert.equal(fromJob(jobs[1]).rescan, true)
+  assert.deepEqual(fromJob(jobs[1]).targets, selected.targets)
+  assert.ok(!check({ ...selected, targets: [] }))
+  assert.ok(!check({ ...selected, targets: ['a', 'a'] }))
+  assert.ok(!check({ ...selected, map: 'other' }))
+  assert.ok(!check({ ...selected, route: 'unrelated' }))
+})

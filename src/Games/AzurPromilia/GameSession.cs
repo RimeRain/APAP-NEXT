@@ -61,6 +61,8 @@ public sealed partial class GameSession : IDisposable
     public string TargetMap { get; }
     internal Func<string, RegionDecision?>? NavigationPolicy { get; }
     public ReadText ReadHudText => _vision.ReadHudText;
+    internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token) =>
+        _vision.RecheckText(frame, area, token);
     private readonly KiboSite[] _teleports;
     private readonly double _metersPerPixel;
 
@@ -112,7 +114,7 @@ public sealed partial class GameSession : IDisposable
     public string? BlockedReason { get; private set; }
     // The observation owns the frame; asynchronous consumers must retain it.
     public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
-    internal bool Foreground => _device().Foreground;
+    public bool Foreground => _device().Foreground;
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
     public bool IsCurrent(Frame frame) => _device().CaptureId == frame.CaptureId;

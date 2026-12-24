@@ -156,7 +156,8 @@ export type Job = {
   farmSettings?: FarmOverrides
   smart?: boolean; soft?: number; hard?: number; collect?: boolean; fightSeconds?: number; axis?: string[]; delay?: number; cooldown?: number; dwell?: number
   deathRetryCount?: number
-  plugin: 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
+  targets?: string[]
+  plugin: 'egg' | 'farm_shiny' | 'farm' | 'patrol' | 'rewards' | 'mill' | 'hatch' | 'harvest' | 'smelt' | 'daily-chests'
   orders?: { recipe: number; quantity: number }[]
   recipe?: number
   recipes?: number[]
@@ -175,6 +176,12 @@ export type Job = {
   rounds: number
   resume: boolean
   category: string
+}
+export type EggNest = { id: string; name: string; at: Point; z: number; suspect: boolean }
+export type EggPreview = {
+  mapId: string; day: string; sites: EggNest[]
+  stops: { id: string; seconds: number; narrow: boolean; sideEntry: boolean; connect: boolean; path: Point[] }[]
+  history: { today: boolean; result: { time: string; name: string; id: string; reason: string; error?: number; evidence?: string } }[]
 }
 export type DailyChestMarker = Point & { done: boolean }
 export type DailyChestSegment = {
@@ -423,6 +430,9 @@ export interface Commands {
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
   openReleases: [void, boolean]
+  eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
+  eggSkip: [{ runId: number; id: string }, boolean]
+  eggEvidence: [{ name: string }, string]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]
   init: [void, Home]

@@ -75,6 +75,7 @@ internal sealed partial class Workbench
         Step("home", SaveHomeIndex);
         Step("chests", SaveChestLedger);
         Step("calibration", () => SaveTurn(flush: true));
+        await Drain("eggs", () => _eggWriter).ConfigureAwait(false);
         Step("farmShots", _shots.Dispose);
         await Drain("journal", () => _journal.DisposeAsync().AsTask()).ConfigureAwait(false);
         try { _log.Add("diagnostics.closed", $"errors={_shutdownErrors.Count}", failure: !_shutdownErrors.IsEmpty); }

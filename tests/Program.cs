@@ -35,6 +35,7 @@ internal static partial class Program
         ChestPerceptionAndFlightChecks();
         MotionChecks();
         TerrainChecks();
+        EggChecks();
         OverlayPins();
         OverlayStillnessChecks();
         SessionEditions();

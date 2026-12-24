@@ -37,11 +37,27 @@ public sealed partial class GameSession : IDisposable
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
         VerticalMotion.Adjustment(Speed, now, delta, limitMs, Hud.Sprinting);
     public double StationaryRise(long start, int milliseconds) =>
-        Speed.SurveyDelta(start, start, start + milliseconds, AltitudeMode.Stop, true,
-            Hud.Sprinting ? null : Speed.MeasuredRate(AltitudeMode.Stop, start));
+        Speed.ChestDelta(start, milliseconds, true, Hud.Sprinting);
     public void ConfirmLaunch(long at) => Speed.Launch(at);
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }
+    private long _nextTravelSprint;
+
+    internal void TryTravelSprint(RunContext run, Scene scene, Waypoint target, WorldPoint here,
+        Movement movement, PatrolRotation rotation)
+    {
+        long now = run.NowMs;
+        if (!Settings.TravelSprint || now < _nextTravelSprint || !movement.SprintReady ||
+            scene.Page != "ap.world" || scene.Overlay != null || scene.InCombat || WatchingStation ||
+            ReturningFromMob || scene.Flying != (target.Travel == Travel.Air) ||
+            !rotation.SprintWindow(now, scene.Flying, here, movement.Speed)) return;
+
+        run.Send(new(InputKind.Tap, Settings.Bindings["sprint"], 80, ForegroundOnly: true));
+        _nextTravelSprint = now + 6000;
+        Hud.BlockSprintSamples(now);
+        run.Log.Add("nav.travelSprint", $"air={scene.Flying} remaining={here.DistanceTo(target.Position):F1}");
+    }
+
     public string TargetMap { get; }
     internal Func<string, RegionDecision?>? NavigationPolicy { get; }
     public ReadText ReadHudText => _vision.ReadHudText;
@@ -50,6 +66,11 @@ public sealed partial class GameSession : IDisposable
 
     internal KiboSite? TeleportAt(WorldPoint point) => _teleports.FirstOrDefault(n =>
         point.DistanceTo(new(n.X * _metersPerPixel, n.Y * _metersPerPixel)) <= 1);
+
+    internal FlightTerrain? FlightTerrainFor(AtlasInfo atlas) =>
+        NavMesh is { Layers: { } layers } mesh && mesh.MapId == atlas.Id && layers.Matches(atlas)
+            ? new(atlas, mesh, layers, _teleports) : null;
+
     internal double? LaunchGround(WorldPoint here, Waypoint? departure)
     {
         double? landing = null;
@@ -436,6 +457,8 @@ public sealed partial class GameSession : IDisposable
         bool accepted = (returningFromHarvest && scene.Overlay is null or "ap.settlement" or "ap.blocker" && !scene.Hits.ContainsKey("danger")) ||
                         (pendingCard && scene.Overlay == "ap.cost" && scene.Hits.ContainsKey("confirmCard")) ||
                         (hatchResult && scene.Overlay is null or "ap.blocker" or "ap.settlement") ||
+                        (readingPin && scene is { Page: "ap.map" or "ap.region", Overlay: "ap.marker" } &&
+                            !scene.Hits.ContainsKey("danger") && !scene.Hits.ContainsKey("transportCost")) ||
                         (scene.Overlay == "ap.teleport" && acceptTeleport) ||
                         (scene.Overlay == "ap.settlement" && awaitingReward);
         if (!accepted && (scene.Overlay != null || scene.Page == "ap.unknown"))

@@ -143,7 +143,7 @@ public sealed partial class FarmEngine
         if (_verticalAt == 0)
         {
             if (VerticalMotion.Plan(_game.Speed, now, delta, point.Vertical?.Tolerance ?? .1,
-                _adjustments, !inside, _game.Hud.Sprinting) is not { } plan) return Failed(run, "nav.heightUnavailable");
+                _adjustments, !inside) is not { } plan) return Failed(run, "nav.heightUnavailable");
             if (plan.Seconds == 0)
             {
                 if (!_departure) return null;

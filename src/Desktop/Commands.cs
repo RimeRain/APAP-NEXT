@@ -235,7 +235,7 @@ internal sealed partial class Workbench
             case "chooseExe":
                 if (file != null) _chosenExe = file;
                 return file;
-            case "cycles": return _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)));
+            case "cycles": return _journal.Cycles(GameDay.Today);
             case "lineEvents": return _journal.LineEvents(ReadString(body, "scope"),
                 body.TryGetProperty("kind", out var kind) ? kind.GetString() : null);
             case "patrolResults": return _journal.RouteResults(Patrol.Spec.Id);
@@ -286,6 +286,7 @@ internal sealed partial class Workbench
                 await _changes.WaitAsync(cancel).ConfigureAwait(false);
                 try { assets = _library.AssetsFor(mapId); }
                 finally { _changes.Release(); }
+                if (assets.BossStarts.Length == 0) data.Remove("bossStarts");
                 if (assets.NavMesh is { } mesh)
                 {
                     try
@@ -323,12 +324,35 @@ internal sealed partial class Workbench
                 return await Task.Run(() => FlightPlanner.Generate(draft, assets, clearance, preserve, cancel, flyOver),
                     cancel).ConfigureAwait(false);
             }
+            case "planSpawns":
+            {
+                string mapId = ReadString(body, "mapId");
+                var ids = Body<string[]>(body.GetProperty("ids"));
+                bool nearest = body.GetProperty("nearest").GetBoolean();
+                string travel = body.TryGetProperty("travel", out var mode) ? mode.GetString() ?? "auto" : "auto";
+                string? start = body.TryGetProperty("start", out var chosen) ? chosen.GetString() : null;
+                bool patrol = !body.TryGetProperty("patrol", out var sweep) || sweep.GetBoolean();
+                var fences = Body<WorldPoint[][]>(body.GetProperty("fences"));
+                var roads = Body<WorldPoint[][]>(body.GetProperty("roads"));
+                var boundary = body.TryGetProperty("boundary", out var polygon) && polygon.ValueKind != JsonValueKind.Null
+                    ? Body<WorldPoint[]>(polygon) : null;
+                GameAssets assets;
+                KiboMap catalog;
+                await _changes.WaitAsync(cancel).ConfigureAwait(false);
+                try { assets = _library.AssetsFor(mapId); catalog = KiboCatalog(mapId); }
+                finally { _changes.Release(); }
+                return await Task.Run(() => SpawnRoute.Generate(assets.Atlas, assets.NavMesh, catalog,
+                    [.. assets.Teleports, .. assets.BossStarts], ids, nearest, fences, roads, cancel, travel, patrol, start, assets.Terrain, boundary),
+                    cancel).ConfigureAwait(false);
+            }
             case "suggestCircuit":
             {
                 var (route, planner) = await PlannerAsync(Body<Route>(body.GetProperty("route")), cancel).ConfigureAwait(false);
                 int index = body.GetProperty("index").GetInt32();
                 if ((uint)index >= (uint)route.Points.Length) throw new DataError("route.pointCount");
-                return planner.SuggestCircuit(route.Points[index], cancel);
+                var point = route.Points[index];
+                return route.Purpose == RoutePurpose.Mixed && point.Station is { Soft: 0, Inner: null, Hard: 0, Outer: null }
+                    ? planner.SuggestSpawnCircuit(point, cancel) : planner.SuggestCircuit(point, cancel);
             }
             case "preview":
                 // Saved routes share the planner, but only successive draft edits supersede each other.
@@ -396,7 +420,7 @@ internal sealed partial class Workbench
                         Version = VersionText, ReleaseTag = AppUpdate.BuildTag(Build), AwaitingStartup = !_child && UpdateInstaller.AwaitingStartup,
                         DataRoot = _root, SessionChild = _child, SessionLogin = _child && Interlocked.Exchange(ref _loginPending, 0) == 1,
                         CanInstallUpdate = !_child && UpdateInstaller.Published,
-                        Cycles = _journal.Cycles(DateOnly.FromDateTime(DateTime.Now.AddHours(-4)))
+                        Cycles = _journal.Cycles(GameDay.Today)
                     };
                 case "resetTurn":
                     ResetTurn();

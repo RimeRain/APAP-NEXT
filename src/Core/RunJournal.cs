@@ -32,7 +32,7 @@ public sealed partial class RunJournal : IAsyncDisposable
         new BoundedChannelOptions(2048) { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly Task _writer;
     // Only the execution worker changes these totals. A following round sees queued writes immediately.
-    private readonly Dictionary<string, (DateOnly Day, int Count, long LastMs)> _completed = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateOnly Day, int Count, long LastMs)> _completed = new();
 
     public string DirectoryPath { get; }
     public Func<long, bool>? IsNewDiscovery { get; init; }
@@ -117,10 +117,10 @@ public sealed partial class RunJournal : IAsyncDisposable
         Execute(db, "UPDATE runs SET status='task.interrupted', interrupted_at=$0 WHERE status='task.running'",
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         Execute(db, "CREATE INDEX IF NOT EXISTS runs_batch ON runs(plugin,batch,id)");
-        var today = DateOnly.FromDateTime(DateTime.Now);
+        var today = GameDay.Today;
         using (var counts = Query(db, """
-            SELECT subject, sum(day=$0), max(at_ms) FROM completions WHERE day >= $1 GROUP BY subject
-            """, today.ToString("O"), today.AddDays(-1).ToString("O")))
+            SELECT subject, sum(at_ms >= $0), max(at_ms) FROM completions WHERE day >= $1 GROUP BY subject
+            """, new DateTimeOffset(GameDay.Start(today)).ToUnixTimeMilliseconds(), today.AddDays(-1).ToString("O")))
         using (var rows = counts.ExecuteReader())
             while (rows.Read()) _completed[rows.GetString(0)] = (today, rows.GetInt32(1), rows.GetInt64(2));
         _writer = Task.Run(WriteLoop);
@@ -216,7 +216,7 @@ public sealed partial class RunJournal : IAsyncDisposable
     // The route badges and resume switch share the latest finished attempt in the same local scan day.
     public Dictionary<string, bool> RouteResults(string plugin)
     {
-        var start = DateTime.Now.AddHours(-4).Date.AddHours(4);
+        var start = GameDay.Start(GameDay.Today);
         using var db = Open();
         using var cmd = Query(db, """
             SELECT route_id, status, goal, total FROM runs
@@ -238,7 +238,7 @@ public sealed partial class RunJournal : IAsyncDisposable
 
     public int Complete(long run, int goal, string subject, DateTimeOffset at)
     {
-        var day = DateOnly.FromDateTime(at.LocalDateTime);
+        var day = GameDay.Of(at.LocalDateTime);
         string key = ProgressKeys.Store(Profile, subject);
         var prior = _completed.GetValueOrDefault(key);
         int count = prior.Day == day ? prior.Count + 1 : 1;

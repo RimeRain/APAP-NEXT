@@ -6,7 +6,7 @@ public sealed record PartySlots(int? Pull = null, int? Entry = null, int? Main =
 public sealed record FarmOverrides(bool? Smart = null, string[]? Axis = null, int Delay = 140,
     System.Text.Json.Nodes.JsonObject? Rotation = null, bool? ShinyAxis = null,
     bool? Scan = null, double RefreshSeconds = 15, int? DeathRetryCount = null,
-    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null);
+    bool? PatrolLanding = null, bool? RequireWorld = null, bool? PauseOnFind = null, double? MinimapScore = null, string? BossVisit = null, int? StationSeconds = null);
 
 public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, bool Resume = false, string Category = "",
     int Recipe = 0, int Quantity = 1, int[]? Recipes = null, bool PreferHighQuality = false, bool Loop = false, int IntervalSec = 0,
@@ -38,10 +38,13 @@ public interface IActivity : IDisposable
     string MapId => "";
     int RetryLimit => 0;
     int Count { get; }
-    // Called on the control thread after a pause or fault, with the original input cutoff.
+    // A control refresh or transient fault only invalidates observations. A user pause
+    // can also mean the player moved while the activity did not own the input.
     void Reset(long releasedAt);
-    // Manual takeover can move the player anywhere. Route activities re-enter at their origin.
-    void RestartRoute(long releasedAt) => Reset(releasedAt);
+    void Resume(long releasedAt) => Reset(releasedAt);
+    // A route may be able to re-register locally after manual takeover.
+    bool ResumeAfterTakeover => false;
+    void RestartRoute(long releasedAt) => Resume(releasedAt);
     ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel);
 }
 
@@ -55,7 +58,7 @@ public sealed record ProgressView(
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
     SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null, double? RejoinHeight = null,
-    long PageCapture = 0, long PageMs = 0, CaptureMode PageSource = CaptureMode.Auto)
+    WorldPoint[]? RejoinAreas = null, long PageCapture = 0, long PageMs = 0, CaptureMode PageSource = CaptureMode.Auto)
 {
     public bool PageCurrent(DeviceStatus device, long now, long since) => device.State == "device.live" &&
         PageCapture != 0 && PageCapture == device.CaptureId && PageSource == device.Capture &&
@@ -79,6 +82,7 @@ public sealed class RunContext
     private ProgressView _current = new("task.starting");
     private long _lastStatusAt;
     internal volatile bool WasPaused;
+    internal bool ResumePending;
     internal bool RestartAfterTakeover;
     internal string? ReviewReason { get; set; }
     public void RequestReview() => ReviewReason = Live.Status;
@@ -127,15 +131,16 @@ public sealed class RunContext
     public void PartEnded() => FirstEndedMs ??= NowMs;
     // A part can restart with a new activity and the same run. A following line
     // can reuse the same goal number when its predecessor stopped early.
-    private readonly Dictionary<(string? Line, int Goal, string Subject), int> _actions = [];
+    private readonly Dictionary<(string? Line, int Goal, string Subject, DateOnly Day), int> _actions = [];
 
     public int CompletedHere(int goal, string subject) =>
-        _actions.GetValueOrDefault((Live.ActiveLine, goal, subject));
+        _actions.GetValueOrDefault((Live.ActiveLine, goal, subject, GameDay.Today));
 
     public int CompleteAction(int goal, string subject, DateTimeOffset at)
     {
         int today = Journal.Complete(Id, goal, subject, at);
-        _actions[(Live.ActiveLine, goal, subject)] = CompletedHere(goal, subject) + 1;
+        var key = (Live.ActiveLine, goal, subject, GameDay.Of(at.LocalDateTime));
+        _actions[key] = _actions.GetValueOrDefault(key) + 1;
         Update(Live with { CompletedActions = Live.CompletedActions + 1 });
         return today;
     }
@@ -397,7 +402,7 @@ public sealed partial class Engine : IAsyncDisposable
             if (_state != RunState.Running || pulse.IsCancellationRequested) return;
             _pauseStatus = status;
             _state = RunState.Paused;
-            if (_run != null) _run.WasPaused = true;
+            if (_run != null) _run.WasPaused = _run.ResumePending = true;
             ReleaseLocked();
             _log.Add("task.paused", status == "task.paused" ? "" : $"reason={status} {_run?.LogContext}");
         }
@@ -682,14 +687,16 @@ public sealed partial class Engine : IAsyncDisposable
             while (Paused(lifetime)) await Task.Delay(70, lifetime).ConfigureAwait(false);
             CancellationToken pulse;
             long releasedAt;
-            bool restart;
+            bool restart, resume;
             lock (_gate)
             {
                 lifetime.ThrowIfCancellationRequested();
                 if (_pulse == null) continue;
                 restart = run.RestartAfterTakeover;
                 run.RestartAfterTakeover = false;
-                if (restart && resumeByRoute)
+                resume = run.ResumePending;
+                run.ResumePending = false;
+                if (restart && resumeByRoute && !activity.ResumeAfterTakeover)
                 {
                     run.ReviewReason = null;
                     run.Update(new("task.starting"));
@@ -712,6 +719,7 @@ public sealed partial class Engine : IAsyncDisposable
                 {
                     run.ReviewReason = null;
                     if (restart) activity.RestartRoute(releasedAt);
+                    else if (resume) activity.Resume(releasedAt);
                     else activity.Reset(releasedAt);
                     faultAt = null;
                     reset = false;

@@ -58,7 +58,13 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
     {data.plugin === 'farm' && <small>{t('farm.count', { n:data.completedActions ?? 0 })} · {t(data.status)}
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
-    {data.plugin === 'farm_shiny' && <small>{t(data.status)}</small>}
+    {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
+    {data.status.startsWith('nav.returnManual') && <div className="warning">
+      {t(data.status)}
+      {!!data.rejoinAreas?.length && <div>{t('nav.returnAreas')}</div>}
+      {data.rejoin?.length > 0 && <div>{t('nav.returnPoint')} · {pointLabel(data.rejoin.at(-1)!, relief)}
+        {data.rejoinHeight != null && ' · Z ≈ ' + t('unit.m', { n: data.rejoinHeight.toFixed(1) })}</div>}
+    </div>}
     {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />

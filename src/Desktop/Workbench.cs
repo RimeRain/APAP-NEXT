@@ -43,6 +43,20 @@ internal sealed partial class Workbench : IAsyncDisposable
     private readonly Task _recordCleanup;
     private readonly FarmShots _shots;
     private readonly List<(WorldPoint At, string MapId, long Until)> _cleared = [];
+    private readonly Dictionary<string, (WorldPoint At, string MapId, FarmStation Area)> _bossPins = [];
+
+    private void RegisterBossPins(Route[] lines, KiboSite[] bosses)
+    {
+        var positions = bosses.Select(b => new WorldPoint(b.X, b.Y)).ToArray();
+        lock (_control)
+        foreach (var line in lines)
+        foreach (var point in line.Points)
+        {
+            if (point.Station is not { } area || area.ResolveBoss(point.Position, positions) is not { } site) continue;
+            var boss = bosses[Array.IndexOf(positions, site)];
+            _bossPins[FarmStation.BossSubject(line.MapId, boss.Id)] = (site, line.MapId, area);
+        }
+    }
     private readonly GameDevice _device;
     private readonly GameProcessTuning _processTuning;
     private readonly Engine _engine;
@@ -286,7 +300,18 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             long now = Environment.TickCount64;
             _cleared.RemoveAll(spot => spot.Until <= now);
-            cleared = _cleared.Select(spot => new { spot.At.X, spot.At.Y, spot.MapId, RemainingMs = spot.Until - now }).ToArray();
+            var pins = _cleared.Select(spot => (object)new { spot.At.X, spot.At.Y, spot.MapId, RemainingMs = spot.Until - now }).ToList();
+            var local = DateTimeOffset.Now;
+            var day = GameDay.Of(local.LocalDateTime);
+            foreach (var (subject, pin) in _bossPins)
+            {
+                var progress = _journal.Completions(subject, day);
+                long left = progress.LastMs + (long)(pin.Area.BossRespawnS * 1000) - local.ToUnixTimeMilliseconds();
+                if (progress.Count == 0 && left <= 0) continue;
+                pins.Add(new { pin.At.X, pin.At.Y, pin.MapId, Kills = progress.Count, Limit = pin.Area.BossDailyLimit,
+                    RemainingMs = pin.Area.DailyFull(progress.Count) ? 0 : Math.Max(0, left) });
+            }
+            cleared = pins.ToArray();
         }
         return new
         {
@@ -295,10 +320,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
-            FlightStopRate = _flightSpeed.MeasuredRate(AltitudeMode.Stop, Environment.TickCount64),
-            FlightMovingRate = _flightSpeed.MeasuredRate(AltitudeMode.Smooth, Environment.TickCount64),
-            Nests = _homeSchedule.Index.Nests ?? [],
-            HatchVisit = hatchVisit,
+            Nests = _homeSchedule.Index.Nests ?? [], HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
             state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
@@ -314,6 +336,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             CameraDeg = steering == null ? live.CameraDeg : steering.Degrees,
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [], live.RejoinHeight,
+            RejoinAreas = ReturnAreas(state),
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
             Logs = logs?.Lines, LogIssues = logs?.Issues, LogSession = logs?.Session, LogFocus = logs?.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
         };
@@ -598,8 +621,9 @@ internal sealed partial class Workbench : IAsyncDisposable
                 var map = lines[0].MapId;
                 var bosses = lines.Any(l => l.Purpose == RoutePurpose.Mixed)
                     ? KiboCatalog(map).Sites.Where(s => s.Kind == "boss").ToArray() : [];
+                RegisterBossPins(lines, bosses);
                 if (!farmCooldowns.TryGetValue(job.Lines!, out var cooldowns))
-                    farmCooldowns[job.Lines!] = cooldowns = new(job.IntervalSec, bosses);
+                    farmCooldowns[job.Lines!] = cooldowns = new(job.FarmSettings?.StationSeconds ?? job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
                     calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation)
@@ -695,7 +719,9 @@ internal sealed partial class Workbench : IAsyncDisposable
     private static Settings ReadSettings(Settings candidate)
     {
         var normalized = candidate.Normalize();
-        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings.Values
+        GameDevice.CheckBindings(normalized.Device.StopKey, normalized.Bindings
+            .Where(pair => !(pair.Key is "attack" or "counter" && pair.Value is "LButton" or "RButton"))
+            .Select(pair => pair.Value)
             .Concat(normalized.SwitchParty ? normalized.PartyKeys.Split(',') : Array.Empty<string>()));
         return normalized;
     }

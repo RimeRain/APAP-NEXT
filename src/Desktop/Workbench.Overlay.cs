@@ -52,7 +52,7 @@ internal sealed record OverlaySample(long Window, long Capture, int Width, int H
     RoutePlan? Plan = null, WorldPoint[]? Trail = null, WorldPoint? Target = null,
     IReadOnlyDictionary<string, System.Windows.Media.Imaging.BitmapSource>? Icons = null, WorldPoint? TerrainCenter = null,
     WorldPoint[]? CombatStops = null, OverlayPin[]? CapturePins = null, OverlayPin? Nearest = null, bool PreferTeleport = false,
-    string MapId = "", long Gesture = 0);
+    string MapId = "", long Gesture = 0, WorldPoint[]? RejoinAreas = null);
 
 internal sealed partial class Workbench
 {
@@ -85,6 +85,9 @@ internal sealed partial class Workbench
     internal long Capture => _device.Status.CaptureId;
     internal bool Automating => _engine.Active;
     private static bool UsesRouteOverlay(string? plugin) => plugin is "patrol" or "farm_shiny" or "daily-chests";
+    private static WorldPoint[]? ReturnAreas(RunView run) => run.State == RunState.Paused &&
+        run.Live.Status.StartsWith("nav.returnManual", StringComparison.Ordinal) &&
+        run.Live.RejoinAreas is { Length: > 0 } areas ? areas : null;
     internal bool Patrolling => UsesRouteOverlay(_engine.ActivePlugin);
     private string WikiFile => Path.Combine(_root, "cache", "wiki-map.json");
     private string ProgressFile => Path.Combine(_root, "wiki-progress.json");
@@ -324,6 +327,7 @@ internal sealed partial class Workbench
                     bool active = run.State is RunState.Running or RunState.Paused;
                     bool shiny = active && run.Plugin == "farm_shiny";
                     bool patrol = active && UsesRouteOverlay(run.Plugin);
+                    var areas = patrol ? ReturnAreas(run) : null;
                     bool daily = active && run.Plugin == "daily-chests";
                     var chest = daily && _chestDisplay is { } current && current.Id == run.RouteId &&
                         current.RunId == run.RunId ? current : null;
@@ -382,8 +386,10 @@ internal sealed partial class Workbench
                         lastState != run.State || lastRun != run.RunId || lastPose != run.Live.PoseMs || lastCount != run.MeasuredCount;
                     if (read)
                     {
-                        view = await reader.Read(frame, active ? run.Live : null,
-                            options.Mini, options.Large && !patrol, token, patrol || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
+                        // During manual return the task no longer updates its position. Use the
+                        // normal read-only mini-map locator while the player looks for a pad.
+                        view = await reader.Read(frame, active && areas == null ? run.Live : null,
+                            options.Mini, options.Large && !patrol, token, (patrol && areas == null) || scanning && run.Live.Page == "ap.world").ConfigureAwait(false);
                         sequence = frame.Sequence;
                         lastState = run.State;
                         lastRun = run.RunId;
@@ -467,7 +473,7 @@ internal sealed partial class Workbench
                         frame.Source, view, terrain, pins, options, show && options.Planned ? plan : null, show ? path : null,
                         show && options.Planned ? run.Live.Target : null, icons, terrain == null ? null : terrainCache.Center,
                         show && shiny && options.Planned ? combatStops : null, capturePins, nearest,
-                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture);
+                        nearest != null && nearest.PreferTeleport(view!.Player!.Value, display.Teleports, display.Atlas.MetersPerPixel), display.Atlas.Id, gesture, display.Atlas.Id == id ? areas : null);
                     if (previous != next) _sample = next;
                     _overlayStatus = display.MapPath == null ? "atlas.required" : patrol && options.Large ? "hud.suspended" :
                         !options.Mini && !options.Large ? "hud.none" : view == null || view.SettingsOnly ? "hud.wait" :

@@ -63,7 +63,6 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         {!hidden.includes('dailyChests') && item('dailyChests', 'dailyChests', Package)}
         {(!hidden.includes('overlay') || !hidden.includes('convert') || utilityKinds.some(key => key !== 'dailyChests' && !hidden.includes(key))) && item('tools', 'tools', LayoutGrid)}
         {item('workflow', 'workflow', ListOrdered)}
-        {item('plugins', 'plugins', Puzzle)}
       </div>
       <div className="rail-group"><span className="group-label">{t('nav.results')}</span>
         {item('history', 'discover', MapPin, 'discoveries')}
@@ -72,6 +71,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
       <div className="rail-group"><span className="group-label">{t('nav.creative')}</span>
         {item('editor', 'lines', Waypoints)}
         {item('workshop', 'catalog', Boxes)}
+        {item('plugins', 'plugins', Puzzle)}
       </div>
     </nav>
     <div className="rail-footer">

@@ -1,5 +1,6 @@
 {
   "egg.empty": "今日暂无可取的蛋，请先巡航发现蛋巢",
+  "egg.waitWorld": "已获得奇波蛋，请返回游戏主画面后继续",
   "egg.taken": "已确认获得奇波蛋",
   "egg.skipped": "已跳过",
   "egg.noStart": "未找到可用的传送落点",

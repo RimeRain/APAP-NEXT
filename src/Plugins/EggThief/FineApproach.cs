@@ -49,6 +49,35 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne)
 
     public void Clear() => _window.Clear();
 
+    // The measured dismount shift follows the character arrow, even after a camera turn.
+    // Keep the original error budget on the predicted landing, never widen it for side drift.
+    public bool AlignedLanding(double distance, double bearing, double? camera, double? heading, bool narrow)
+    {
+        if (!airborne || heading is not double forward || camera is not double view ||
+            Math.Abs(Geometry.Turn(view, bearing)) > 30 || distance < .45 ||
+            distance > (narrow ? .84 : 1.0)) return false;
+        double angle = Geometry.Turn(forward, bearing) * Math.PI / 180;
+        double across = distance * Math.Sin(angle), ahead = distance * Math.Cos(angle) - .52;
+        double limit = narrow ? .32 : .52;
+        return ahead >= -.10 && across * across + ahead * ahead <= limit * limit;
+    }
+
+    // Keep a little of the final approach in front of the rider. Never move outwards
+    // to manufacture this gap, and always judge landing against the actual nest.
+    public WorldPoint Approach(WorldPoint here, WorldPoint nest, bool narrow)
+    {
+        double distance = atlas.DistanceMeters(here, nest);
+        if (distance <= (narrow ? .32 : .62) || distance > 1.6) return nest;
+        return Geometry.Lerp(nest, here, (narrow ? .18 : .34) / distance);
+    }
+
+    public void AfterTurn()
+    {
+        Clear();
+        _observedCamera = null;
+        _probeStart = _last = null;
+    }
+
     public (string[] Keys, int Ms) Step(WorldPoint position, WorldPoint target, double? camera, int attempt, bool narrow)
     {
         double distance = atlas.DistanceMeters(position, target);
@@ -56,14 +85,17 @@ public sealed class FineApproach(AtlasInfo atlas, bool airborne)
         bool probe = facing == null;
         double turn = Geometry.Turn(facing ?? 0, Geometry.Bearing(position, target));
         int eighth = probe ? 0 : (int)Math.Round(turn / 45);
-        bool search = !airborne && distance <= (narrow ? .38 : .75);
-        if (search) eighth = (attempt % 4) * 2;
+        // At the centre a blind forward tap can carry the player past a branch.
+        // Start with a short step back, then approach the measured centre again.
+        bool close = !airborne && distance <= (narrow ? .38 : .75);
+        bool search = close && (distance < .18 || attempt == 0 && distance <= .38 && (probe || Math.Abs(turn) < 45));
+        if (search) eighth = 4;
         if (probe && !search) _probeStart ??= position;
         else _probeStart = null;
         _axis = eighth * 45;
         _last = position;
         _window.Clear();
-        _lastMs = probe || search ? (narrow ? 45 : 65) :
+        _lastMs = close ? (narrow ? 30 : 40) : probe ? (narrow ? 45 : 65) :
             (int)Math.Clamp(720 * distance / _rate, narrow ? 32 : 45, airborne ? 260 : narrow ? 90 : 185);
         return (Directions[(eighth + 8) % 8], _lastMs);
     }

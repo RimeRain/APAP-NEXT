@@ -14,6 +14,7 @@
   "egg.retryCount": "重试未取到的 {n} 处",
   "egg.noHistory": "这张地图还没有取蛋记录",
   "egg.photo": "拾取截图",
+  "egg.unnamed": "蛋名未识别",
   "egg.uncertain": "疑似",
   "egg.failed": "未取到",
   "egg.connection": "续飞",

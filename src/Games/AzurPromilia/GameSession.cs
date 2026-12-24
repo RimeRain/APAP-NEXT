@@ -199,6 +199,9 @@ public sealed partial class GameSession : IDisposable
     public void Key(RunContext run, Scene scene, string binding, int settleMs = 320) =>
         Act(run, scene, new(InputKind.Tap, Settings.Bindings[binding], 60), settleMs);
 
+    public void TurnToward(RunContext run, Scene scene, double yaw, int settleMs) =>
+        Act(run, scene, new(InputKind.Turn, Value: Geometry.TurnPixels(yaw, Calibration.PixelsPerDegree)), settleMs);
+
     public void QueueSearchTurn(Base.ActionScript script)
     {
         int step = (int)Math.Round(Math.Clamp(60 * Calibration.PixelsPerDegree, 360, 1400));
@@ -267,6 +270,14 @@ public sealed partial class GameSession : IDisposable
                 run.Log.Add("session.restartFailed", ex.GetType().Name);
             }
         }
+    }
+
+    // Passive observation for a caller that owns the active dialog. Never issue recovery input.
+    public async ValueTask<Scene?> ReadWorldAsync(Frame frame, CancellationToken token)
+    {
+        if (!IsCurrent(frame)) return null;
+        var scene = await _vision.ObserveAsync(frame, null, "ap.world", token).ConfigureAwait(false);
+        return IsCurrent(frame) && scene is { Page: "ap.world", Overlay: null, MiniMap: not null } ? scene : null;
     }
 
     public bool MillReady(Frame frame) => IsCurrent(frame) && _vision.MillReady(frame);

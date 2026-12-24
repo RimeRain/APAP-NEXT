@@ -250,6 +250,7 @@ internal sealed partial class Workbench
                 break;
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
             case "eggPlan": return EggPreview(body);
+            case "eggPhotos": return await EggGallery(body, cancel).ConfigureAwait(false);
             case "eggEvidence": return EggEvidence(body);
             case "eggSkip": return SkipEgg(body);
             case "dailyChestsPlan": return DailyChestsPlan(body);

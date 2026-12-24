@@ -21,3 +21,13 @@ label.egg-row { cursor: pointer; }
 .egg-pin.selected.suspect { background: #996320; }
 .egg-pin.hot { outline: 3px solid #ffcf50; }
 .egg-proof { max-width: 100%; max-height: 65vh; display: block; margin: auto; border-radius: 10px; }
+.egg-record { gap: 10px; padding: 8px 10px 8px 8px; }
+.egg-thumb {
+  flex: 0 0 48px; height: 48px; padding: 0; border: 0; border-radius: 12px; overflow: hidden;
+  display: grid; place-items: center; color: var(--sub); background: var(--hover);
+}
+.egg-thumb img { display: block; width: 48px; height: 48px; }
+button.egg-thumb { cursor: zoom-in; }
+button.egg-thumb:hover { outline: 2px solid var(--green-text); outline-offset: 1px; }
+.egg-result { max-width: 36%; font-size: 11px; line-height: 1.4; color: var(--sub); }
+.egg-result.taken { color: var(--green-text); }

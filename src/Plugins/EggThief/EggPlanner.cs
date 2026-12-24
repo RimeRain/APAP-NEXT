@@ -22,47 +22,71 @@ public static class EggPlanner
     }
 
     // Optimize elapsed time, retaining a fully independent teleport route for every stop.
-    public static EggStop[] Plan(GameAssets assets, Nest[] requested)
+    public static EggStop[] Plan(GameAssets assets, Nest[] requested, WorldPoint? origin = null) =>
+        Prepare(assets, requested)(origin);
+
+    // Per-run ranker. A first-frame position only changes the virtual start row.
+    public static Func<WorldPoint?, EggStop[]> Prepare(GameAssets assets, Nest[] requested)
     {
-        if (requested.Length == 0) return [];
+        if (requested.Length == 0) return _ => [];
         var atlas = assets.Atlas;
         if (assets.NavMesh == null) throw new DataError("atlas.required");
         var starts = assets.Teleports.Concat(assets.BossStarts)
             .Where(t => t is { Teleportable: true, Landing: not null, LandingAltitude: not null }).ToArray();
         WorldPoint Project(WorldPoint p) => new(p.X * atlas.MetersPerPixel, p.Y * atlas.MetersPerPixel);
-        var pending = new List<EggStop>();
+        var choices = new List<(Nest Nest, EggLeg[] Legs)>();
         foreach (var nest in requested.DistinctBy(n => n.Id))
         {
             var data = Baked.GetValueOrDefault(nest.Id);
             var options = starts.Where(t => data?.Legs.ContainsKey(t.Id) == true).ToArray();
             if (options.Length == 0)
                 options = [.. starts.OrderBy(t => atlas.DistanceMeters(Project(t.Landing!.Value), nest.At)).Take(4)];
+            // A high platform directly above the landing can prevent the initial vertical lift.
+            var open = options.Where(t => !FlightPlanner.CoveredLaunch(atlas, assets.NavMesh,
+                Project(t.Landing!.Value), t.LandingAltitude!.Value)).ToArray();
+            if (open.Length > 0) options = open;
             EggLeg From(KiboSite t) => Leg(assets, nest, Project(t.Landing!.Value), t.LandingAltitude!.Value,
                 t.Id, Project(new(t.X, t.Y)), t.Kind == "boss" ? t.Label : null);
             var legs = options.Select(From).OrderBy(l => l.Seconds).ToArray();
-            var best = legs.FirstOrDefault() ?? throw new DataError("egg.noStart");
-            var alternate = legs.Skip(1).FirstOrDefault(l => l.Route.Points[0].BossName == null);
-            pending.Add(new(nest, best, null, alternate));
+            if (legs.Length == 0) throw new DataError("egg.noStart");
+            choices.Add((nest, legs));
         }
-        var plan = new List<EggStop>();
-        while (pending.Count != 0)
+
+        // Build each surveyed flight only once, independent of the player's location.
+        int count = choices.Count;
+        var links = new EggStop[count + 1, count];
+        var costs = new double[count + 1, count];
+        void Connect(int i, WorldPoint? from)
         {
-            EggStop? next = null;
-            foreach (var candidate in pending)
+            Nest? previous = i < count ? choices[i].Nest : null;
+            for (int j = 0; j < count; j++)
             {
-                var option = candidate;
-                if (plan.Count > 0 && plan[^1] is { Direct: { SideEntry: false, Narrow: false } } previous &&
-                    !candidate.Direct.SideEntry && Baked.GetValueOrDefault(candidate.Nest.Id)?.Legs.ContainsKey(previous.Nest.Id) == true)
+                if (i == j) continue;
+                var (nest, legs) = choices[j];
+                double Cost(EggLeg leg) => leg.Seconds + EggOrder.TransferCost(atlas, from, leg.Route.Points[0].Teleport, nest.At);
+                // When transfers are nearly tied, prefer the shorter descent to the nest.
+                var quickest = legs.Min(Cost);
+                var direct = legs.Where(l => Cost(l) <= quickest + 1.5)
+                    .MinBy(l => l.Route.Points[0].HoldTarget!.Z)!;
+                var alternate = legs.FirstOrDefault(l => l != direct && l.Route.Points[0].BossName == null);
+                EggLeg? connection = null;
+                if (previous != null && choices[i].Legs[0] is { SideEntry: false, Narrow: false } &&
+                    !direct.SideEntry && Baked.GetValueOrDefault(nest.Id)?.Legs.ContainsKey(previous.Id) == true)
                 {
-                    var leg = Leg(assets, candidate.Nest, previous.Nest.At, previous.Nest.Z, previous.Nest.Id, null, null);
-                    if (leg.Seconds < candidate.Direct.Seconds) option = candidate with { Connection = leg };
+                    var leg = Leg(assets, nest, previous.At, previous.Z, previous.Id, null, null);
+                    if (leg.Seconds < direct.Seconds) connection = leg;
                 }
-                if (next == null || option.Preferred.Seconds < next.Preferred.Seconds) next = option;
+                links[i, j] = new(nest, direct, connection, alternate);
+                costs[i, j] = Cost(links[i, j].Preferred);
             }
-            plan.Add(next!);
-            pending.RemoveAll(p => p.Nest.Id == next!.Nest.Id);
         }
-        return [.. plan];
+        for (int i = 0; i < count; i++) Connect(i, choices[i].Nest.At);
+        var baseline = choices.Select(c => c.Legs[0].Seconds).ToArray();
+        return origin =>
+        {
+            Connect(count, origin);
+            return EggOrder.Order(costs, baseline, origin != null).Select(edge => links[edge.From, edge.To]).ToArray();
+        };
     }
 
     private static EggLeg Leg(GameAssets assets, Nest nest, WorldPoint start, double originZ, string startId,
@@ -100,6 +124,11 @@ public static class EggPlanner
                 if (mesh.TryGroundHeight(atlas, sample, out float ground)) height = Math.Max(height, ground + 7);
             }
         }
+        WorldPoint? bend = null;
+        // Preserve all surveyed roof approaches, including the height change at the outer lip.
+        if (!side)
+            (height, bend) = FlightPlanner.LevelCruise(atlas, mesh, start, nest.At,
+                Math.Max(originZ, nest.Z) + 12, height, data?.Legs.ContainsKey(startId) == true);
         var points = new List<Waypoint>();
         double z = originZ + FlightSpeed.GroundRise, seconds = pin == null ? 4 : 17;
         void Add(WorldPoint p, double target, bool launch = false)
@@ -114,6 +143,11 @@ public static class EggPlanner
             z = target;
         }
         Add(start, height, true);
+        if (bend is { } pass)
+        {
+            seconds += atlas.DistanceMeters(start, pass) / 12 + .6;
+            points.Add(new(pass.X, pass.Y, WaypointKind.Pass, Radius: 2, Travel: Travel.Air));
+        }
         // Fix XY outside the roof before descending. The two-waypoint ravine is already
         // entered at its surveyed level and has no exterior drop.
         if (side && data?.Level != true) Add(exterior, height);

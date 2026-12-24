@@ -3,25 +3,16 @@ using OpenCvSharp;
 
 namespace Apap.Games.AzurPromilia.Vision;
 
-public sealed record EggReceipt(string Card, string Loot, PixelRect Center, PixelRect Side)
-{
-    public PixelRect? ChangedFrom(EggReceipt before) =>
-        Card.Length != 0 && before.Card.Length == 0 ? Center :
-        Loot.Length != 0 && before.Loot.Length == 0 ? Side : null;
-}
-
 public sealed class EggReader : IDisposable
 {
-    private sealed record Words(string[] Egg, string[] Loot, string[] Deny);
-    private readonly Words _words;
+    private readonly EggWords _words;
     private readonly Mat _key;
     private readonly GameSession _game;
 
     public EggReader(string content, GameSession game)
     {
         _game = game;
-        string language = game.Settings.GameLocale == "ja-JP" ? "ja-JP" : "zh-CN";
-        _words = JsonFile.Read<Words>(Path.Combine(content, "visual", language, "egg.json"));
+        _words = EggWords.Load(content, game.Settings.GameLocale);
         _key = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(content, "icons", "common", "interact-f.png")),
             ImreadModes.Grayscale);
     }
@@ -76,24 +67,28 @@ public sealed class EggReader : IDisposable
         return count == 1;
     }
 
-    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token)
+    private async ValueTask<string> ReadLine(Frame frame, PixelRect region, bool loot, CancellationToken token)
+    {
+        var hits = await _game.ReadHudText(frame, region, _game.Settings.GameLocale, token).ConfigureAwait(false);
+        var first = _words.Match(hits, region, loot);
+        // A system hit can still miss the element suffix. Prefer the local model on reward labels.
+        return _words.Match(_game.RecheckText(frame, region, token), region, loot) ?? first ?? "";
+    }
+
+    public async ValueTask<(string Line, PixelRect Area)> ReadCard(Frame frame, CancellationToken token)
     {
         var center = Area(frame.Content, 768, 410, 384, 379);
-        var side = Area(frame.Content, 25, 490, 355, 280, true);
-        async ValueTask<string> Egg(PixelRect region, bool loot)
-        {
-            var hits = await _game.ReadHudText(frame, region, _game.Settings.GameLocale, token).ConfigureAwait(false);
-            string? Match(IReadOnlyList<TextHit> words)
-            {
-                var lines = InteractionRows.Lines(words.Where(h => h.Score >= .5), region);
-                return lines.Where(l => loot || Math.Abs(l.Bounds.Center.X - region.Center.X) < region.Width * .32)
-                    .Select(l => l.Text.Replace(" ", "")).FirstOrDefault(t => _words.Egg.Any(t.Contains) &&
-                        !_words.Deny.Any(t.Contains) && (!loot || _words.Loot.Any(t.Contains)));
-            }
-            return Match(hits) ?? Match(_game.RecheckText(frame, region, token)) ?? "";
-        }
-        return new(await Egg(center, false).ConfigureAwait(false), await Egg(side, true).ConfigureAwait(false), center, side);
+        return (await ReadLine(frame, center, false, token).ConfigureAwait(false), center);
     }
+
+    public async ValueTask<EggReceipt> Reward(Frame frame, CancellationToken token)
+    {
+        var (card, center) = await ReadCard(frame, token).ConfigureAwait(false);
+        var side = Area(frame.Content, 25, 490, 355, 280, true);
+        return new(card, await ReadLine(frame, side, true, token).ConfigureAwait(false), center, side);
+    }
+
+    public string? Name(string line, string? previous = null) => _words.Name(line, previous);
 
     public static byte[]? Evidence(Frame frame, PixelRect region)
     {

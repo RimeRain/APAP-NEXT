@@ -178,10 +178,11 @@ export type Job = {
   category: string
 }
 export type EggNest = { id: string; name: string; at: Point; z: number; suspect: boolean }
+export type EggPhoto = { image?: string; eggName?: string }
 export type EggPreview = {
   mapId: string; day: string; sites: EggNest[]
   stops: { id: string; seconds: number; narrow: boolean; sideEntry: boolean; connect: boolean; path: Point[] }[]
-  history: { today: boolean; result: { time: string; name: string; id: string; reason: string; error?: number; evidence?: string } }[]
+  history: { today: boolean; result: { time: string; name: string; id: string; reason: string; error?: number; evidence?: string; eggName?: string } }[]
 }
 export type DailyChestMarker = Point & { done: boolean }
 export type DailyChestSegment = {
@@ -432,6 +433,7 @@ export interface Commands {
   openReleases: [void, boolean]
   eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
   eggSkip: [{ runId: number; id: string }, boolean]
+  eggPhotos: [{ names: string[] }, Record<string, EggPhoto>]
   eggEvidence: [{ name: string }, string]
   dailyChestsPlan: [{ mapId?: string }, DailyChestsPlan]
   cursorCatalog: [{ refresh: boolean }, { items: CursorItem[]; offline: boolean }]

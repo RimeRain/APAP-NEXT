@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Apap.Games.AzurPromilia;
+using Apap.Games.AzurPromilia.Vision;
 using Apap.Plugins.EggThief;
 using Apap.Plugins.JapaneseClient;
 
@@ -38,26 +39,75 @@ internal sealed partial class Workbench
             string? name = image == null ? null : Guid.NewGuid().ToString("N") + ".jpg";
             var old = _eggHistory[file];
             EggResult[] rows = [result with { Evidence = name }, .. old.Take(999)];
-            _eggHistory[file] = rows;
-            var prior = _eggWriter;
-            _eggWriter = Task.Run(async () =>
-            {
-                await prior.ConfigureAwait(false);
-                try
-                {
-                    string folder = Path.GetDirectoryName(file)!;
-                    JsonFile.Save(file, rows);
-                    if (name != null && image != null)
-                        await File.WriteAllBytesAsync(Path.Combine(folder, name), image).ConfigureAwait(false);
-                    foreach (var item in old.Skip(999))
-                        if (ValidEvidence(item.Evidence)) File.Delete(Path.Combine(folder, item.Evidence!));
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-                {
-                    _log.Add("egg.historyError", e.GetType().Name, failure: true);
-                }
-            });
+            SaveEggs(file, rows, name, image, old.Skip(999));
         }
+    }
+
+    // Called under _eggLock so historical OCR updates and live receipts cannot overwrite one another.
+    private void SaveEggs(string file, EggResult[] rows, string? name, byte[]? image, IEnumerable<EggResult> expired)
+    {
+        _eggHistory[file] = rows;
+        var prior = _eggWriter;
+        _eggWriter = Task.Run(async () =>
+        {
+            await prior.ConfigureAwait(false);
+            try
+            {
+                string folder = Path.GetDirectoryName(file)!;
+                JsonFile.Save(file, rows);
+                if (name != null && image != null)
+                    await File.WriteAllBytesAsync(Path.Combine(folder, name), image).ConfigureAwait(false);
+                foreach (var item in expired)
+                    if (ValidEvidence(item.Evidence)) File.Delete(Path.Combine(folder, item.Evidence!));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _log.Add("egg.historyError", e.GetType().Name, failure: true);
+            }
+        });
+    }
+
+    private async Task<Dictionary<string, EggPhoto>> EggGallery(JsonElement body, CancellationToken cancel)
+    {
+        var names = body.GetProperty("names").Deserialize<string[]>();
+        if (names is not { Length: > 0 and <= 16 } || names.Any(n => !ValidEvidence(n)))
+            throw new DataError("error.job");
+        var file = EggFile;
+        var rows = HistoryFor(file);
+        Task pending;
+        lock (_eggLock) pending = _eggWriter;
+        await pending.WaitAsync(cancel).ConfigureAwait(false);
+        using var photos = new EggPhotos(BundledGameContent, _settings.GameLocale, _library.ModelsPath);
+        Dictionary<string, EggPhoto> gallery = [];
+        bool learned = false;
+        foreach (var name in names.Distinct())
+        {
+            if (rows.FirstOrDefault(r => r.Evidence == name) is not { } row) continue;
+            var path = Path.Combine(Path.GetDirectoryName(file)!, name);
+            try
+            {
+                if (new FileInfo(path) is not { Exists: true, Length: > 0 and <= 2000000 }) continue;
+                var bytes = await File.ReadAllBytesAsync(path, cancel).ConfigureAwait(false);
+                var photo = gallery[name] = photos.Read(bytes, row.EggName, cancel);
+                learned |= row.EggName == null && photo.EggName != null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _log.Add("egg.historyError", e.GetType().Name, failure: true);
+            }
+        }
+        if (learned)
+        {
+            lock (_eggLock)
+            {
+                var latest = _eggHistory[file];
+                var updated = latest.Select(r => r.EggName == null && r.Evidence is { } key &&
+                    gallery.TryGetValue(key, out var photo) && photo.EggName != null
+                    ? r with { EggName = photo.EggName } : r).ToArray();
+                if (!updated.SequenceEqual(latest)) SaveEggs(file, updated, null, null, []);
+            }
+        }
+        return gallery;
     }
 
     private static bool ValidEvidence(string? name) => name is { Length: 36 } && name.EndsWith(".jpg", StringComparison.Ordinal)
@@ -94,19 +144,25 @@ internal sealed partial class Workbench
         return (sites.Where(s => !done.Contains(s.Id)).ToArray(), history, day);
     }
 
+    // Only rank the first transfer. A previous receipt cannot authorize flight or replace a fix.
+    private WorldPoint? RecentEggPosition(string file, string mapId) =>
+        HistoryFor(file).FirstOrDefault() is { Reason: "egg.taken", Error: <= 1.5 } last &&
+        last.Map == mapId && (DateTimeOffset.UtcNow - last.Time).TotalSeconds is >= 0 and < 90 ? last.Measured : null;
+
     private object EggPreview(JsonElement body)
     {
         string id = ReadString(body, "mapId");
         if (!GameLibrary.Supported(id)) throw new DataError("error.job");
         var target = _library.AssetsFor(id);
-        var (sites, history, day) = EggCandidates(target, EggFile);
+        var file = EggFile;
+        var (sites, history, day) = EggCandidates(target, file);
         var ids = body.TryGetProperty("targets", out var values) ? values.Deserialize<string[]>()?.ToHashSet() : null;
         var selected = sites.Where(n => ids?.Contains(n.Id) ?? !n.Suspect).ToArray();
         var state = _engine.View(false, false);
         var plan = state is { Plugin: "egg", State: RunState.Running or RunState.Paused } &&
             CurrentEggs is { } active && active.MapId == id ?
             active.Stops.Where(p => sites.Any(s => s.Id == p.Nest.Id)).ToArray() :
-            EggPlanner.Plan(target, selected);
+            EggPlanner.Plan(target, selected, RecentEggPosition(file, id));
         return new
         {
             mapId = id, day = day.ToString("yyyy-MM-dd"), sites,
@@ -126,16 +182,18 @@ internal sealed partial class Workbench
         if (job.Targets != null && job.Targets.Except(EggTargets.Sites(KiboCatalog(job.Category)).Select(n => n.Id)).Any())
             throw new DataError("error.job");
         var selected = sites.Where(s => (!s.Suspect || job.Rescan) && (job.Targets == null || job.Targets.Contains(s.Id)));
-        var plan = EggPlanner.Plan(target, selected.ToArray());
-        if (IsJapanese)
+        var rank = EggPlanner.Prepare(target, selected.ToArray());
+        var names = IsJapanese ? ReadJapaneseNames() : null;
+        EggStop[] Plan(WorldPoint? from)
         {
-            var names = ReadJapaneseNames();
+            var plan = rank(from);
+            if (names == null) return plan;
             EggLeg Localize(EggLeg leg) => leg with { Route = JapaneseClient.ForPatrol(leg.Route, names) };
-            plan = [.. plan.Select(stop => stop with { Direct = Localize(stop.Direct),
+            return [.. plan.Select(stop => stop with { Direct = Localize(stop.Direct),
                 Alternate = stop.Alternate == null ? null : Localize(stop.Alternate) })];
         }
-        var activity = new EggActivity(game, target.Atlas, plan, day, _text("task.egg"),
-            BundledGameContent, (row, image) => RecordEgg(file, row, image));
+        var activity = new EggActivity(game, target.Atlas, Plan(RecentEggPosition(file, job.Category)), day,
+            _text("task.egg"), BundledGameContent, (row, image) => RecordEgg(file, row, image), Plan);
         _eggs = new(activity);
         return activity;
     }

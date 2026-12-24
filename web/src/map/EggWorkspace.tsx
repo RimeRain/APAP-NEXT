@@ -3,7 +3,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Egg, History, ListChecks, Play, SkipForward, Square } from 'lucide-react'
 import { request, useDiscoveryRevision, useSnapshot, useTaskActive } from '../bridge'
-import type { Atlas, EggPreview, Job } from '../model'
+import type { Atlas, EggPhoto, EggPreview, Job } from '../model'
 import { mapName, t } from '../text'
 import { Blank, Dialog, report, useAction } from '../ui'
 import { emergencyStop, useWorkspace } from '../workspace'
@@ -71,6 +71,22 @@ function initialTargets(id?: string): string[] | undefined {
   } catch { /* Start with confirmed sightings. */ }
 }
 
+function useEggPhotos(records: EggPreview['history'], open: boolean) {
+  const [photos, setPhotos] = useState<Record<string, EggPhoto>>({})
+  const batch = open ? records.flatMap(({ result: { evidence } }) =>
+    evidence && !photos[evidence] ? [evidence] : []).slice(0, 16).join('|') : ''
+  useEffect(() => {
+    if (!batch) return
+    let live = true
+    const names = batch.split('|')
+    void request('eggPhotos', { names }).then(items => {
+      if (live) setPhotos(old => ({ ...old, ...Object.fromEntries(names.map(n => [n, items[n] ?? {}])) }))
+    }, e => { if (live) report(e) })
+    return () => { live = false }
+  }, [batch])
+  return photos
+}
+
 export default function EggWorkspace() {
   const { home, enqueue, go, start, starting } = useWorkspace()
   const active = useTaskActive()
@@ -125,6 +141,7 @@ export default function EggWorkspace() {
   }, [locked, loading, selected, select])
   const sites = visible?.sites ?? []
   const records = visible?.history ?? []
+  const photos = useEggPhotos(records, history)
   const failed = new Set(records.filter(r => r.today && r.result.reason !== 'egg.taken').map(r => r.result.id))
   const retry = sites.filter(s => failed.has(s.id)).map(s => s.id)
   const rows = [...sites].sort((a, b) => (selected.indexOf(a.id) + 1 || 999) - (selected.indexOf(b.id) + 1 || 999))
@@ -161,14 +178,21 @@ export default function EggWorkspace() {
       <div className="route-list panel-scroll">
         {!(history ? records : rows).length && !loading &&
           <Blank icon={Egg} title={t(history ? 'egg.noHistory' : 'egg.empty')}/>}
-        {history ? records.map(({ result: r }, i) =>
-          <div key={r.time + i} className="egg-row">
-            <Egg size={17}/>
-            <div><strong>{r.name} · {r.id.split(':').at(-1)}</strong>
-              <small>{new Date(r.time).toLocaleString()} · {t(r.reason)}</small></div>
-            {r.evidence && <button className="link" onClick={() =>
-              void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>{t('egg.photo')}</button>}
-          </div>) : rows.map(site => {
+        {history ? records.map(({ result: r, today }) => {
+          const photo = r.evidence ? photos[r.evidence] : undefined
+          const name = r.eggName || photo?.eggName || (r.reason === 'egg.taken' ? t('egg.unnamed') : r.name)
+          const stamp = new Date(r.time)
+          return <div key={r.evidence ?? r.time + r.id} className="egg-row egg-record">
+            {r.evidence ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}
+              onClick={() => void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>
+              {photo?.image ? <img src={photo.image} alt={name} loading="lazy"/> : <Egg size={20}/>}
+            </button> : <span className="egg-thumb"><Egg size={20}/></span>}
+            <div><strong title={name}>{name}</strong>
+              <small>{r.id.split(':').at(-1)} · {today ? stamp.toLocaleTimeString() : stamp.toLocaleString()}</small>
+            </div>
+            <span className={'egg-result' + (r.reason === 'egg.taken' ? ' taken' : '')}>{t(r.reason)}</span>
+          </div>
+        }) : rows.map(site => {
             const index = selected.indexOf(site.id)
             const stop = visible?.stops[index]
             return <label key={site.id} className={'egg-row' + (site.id === current ? ' live' : '')}

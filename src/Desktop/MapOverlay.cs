@@ -45,7 +45,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private OverlayPin? _selected, _pressed;
     private Rect _confirm = Rect.Empty;
     private double _hitRadius;
-    private bool _saving;
+    internal Task PendingSave { get; private set; } = Task.CompletedTask;
     private readonly MapGesture _gesture = new();
     private HwndSource? _source;
 
@@ -65,7 +65,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         _gesture.Watch(_handle, 0);
     }
 
-    internal void Attach(Window shell)
+    internal void Attach(CancellationToken closing)
     {
         _window.Content = this;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(32) };
@@ -80,14 +80,14 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
             catch (Exception e) { timer.Stop(); StopWatching(); _window.Hide(); workspace.NoteFault(e); }
         };
         timer.Start();
-        shell.Closed += (_, _) =>
+        closing.Register(() =>
         {
             timer.Stop();
             StopWatching();
             _source?.RemoveHook(OnInput);
             _picker?.Close();
             _window.Close();
-        };
+        });
     }
 
     private void UpdateWindow()
@@ -180,7 +180,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         if (_sample?.View.Large == true)
         {
             e.Handled = true;
-            if (_saving) return;
+            if (!PendingSave.IsCompleted) return;
             var p = Local(e);
             if (ClickSettings(p)) return;
             if (_selected != null && _confirm.Contains(p))
@@ -210,20 +210,24 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
         UpdateWindow();
     }
 
-    protected override async void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    private async Task CollectPin(OverlayPin pin)
+    {
+        try
+        {
+            if (await Task.Run(() => workspace.CollectPin(pin))) _selected = null;
+        }
+        catch (Exception error) { workspace.NoteFault(error); }
+        finally { InvalidateVisual(); }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         if (_pressed is { } pin)
         {
             e.Handled = true;
             ReleaseMouseCapture();
             if (_selected != pin || !_confirm.Contains(Local(e))) return;
-            _saving = true;
-            try
-            {
-                if (await Task.Run(() => workspace.CollectPin(pin))) _selected = null;
-            }
-            catch (Exception error) { workspace.NoteFault(error); }
-            finally { _saving = false; InvalidateVisual(); }
+            PendingSave = CollectPin(pin);
             return;
         }
         if (_drag != null)

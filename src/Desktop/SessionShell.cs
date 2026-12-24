@@ -11,8 +11,23 @@ internal sealed partial class Shell
 
     internal void BeginSessionExit()
     {
+        if (_closing.IsCancellationRequested) return;
         IsEnabled = false;
-        _closing.Cancel();
+        _workspace?.BeginShutdown();
+        try { _closing.Cancel(); }
+        catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }
+        StopWeb();
+    }
+
+    internal void ForceDrain()
+    {
+        // The exit progress window can also be owned by this shell.
+        foreach (var dialog in OwnedWindows.OfType<WorkbenchDialog>().Where(d => d.CancelAction.IsCancel).ToArray())
+        {
+            try { dialog.Close(); }
+            catch (InvalidOperationException error) { System.Diagnostics.Trace.TraceError("Close prompt: {0}", error); }
+        }
+        DisposeWeb();
     }
 
     private void Finished()
@@ -22,8 +37,14 @@ internal sealed partial class Shell
 
     internal async Task DrainAsync()
     {
-        await _background;
-        if (_pending != 0 && _workspace != null) await _drained.Task;
+        // The controller detaches the embedded viewer before entering this phase.
+        BeginSessionExit();
+        try
+        {
+            await Task.WhenAll(_background, _publisher ?? Task.CompletedTask, _map?.PendingSave ?? Task.CompletedTask,
+                _pending == 0 ? Task.CompletedTask : _drained.Task);
+        }
+        finally { DisposeWeb(); }
     }
 
     internal void StartBackground()

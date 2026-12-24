@@ -8,6 +8,7 @@ namespace Apap.Desktop;
 internal sealed partial class Workbench
 {
     internal void RecordSession(string detail, bool failure = false) => _log.Add("session.event", detail, failure);
+    internal void RecordExit(string source) => _log.Add("session.stop." + source, "Worker.shutdown");
     internal (string Game, string Launcher) SessionPaths => (_settings.GameExe, _settings.LauncherExe);
     private int _loginPending = 1;
     private bool _interactive;
@@ -162,7 +163,12 @@ internal sealed partial class SessionRpc
                     // the previous Workbench intent, invalidated by SessionEmergency.
                     lock (admission)
                     {
-                        if (signal[0] is DisconnectSignal or ExitSignal or ButtonSignal) w.Stop(source);
+                        if (signal[0] is DisconnectSignal or ExitSignal)
+                        {
+                            w.BeginShutdown();
+                            w.RecordExit(source);
+                        }
+                        else if (signal[0] == ButtonSignal) w.Stop(source);
                         else w.SessionEmergency(feedback, source);
                         completedEpoch = next;
                     }
@@ -267,7 +273,6 @@ internal sealed partial class SessionRpc
         }
 
         var jobs = new List<Task> { Task.Run(EmergencyLoop), w.MaintainAsync(token) };
-        bool stopped = false;
         try
         {
             lifetime.CancelAfter(TimeSpan.FromSeconds(30));
@@ -279,9 +284,9 @@ internal sealed partial class SessionRpc
                 if (request.Op == "exit")
                 {
                     w.ReleaseSessionInput();
-                    w.Stop("exit");
-                    stopped = true;
+                    w.BeginShutdown();
                     await Acknowledge(request.Id);
+                    w.RecordSession("Worker.exit.ack");
                     return;
                 }
 
@@ -308,10 +313,13 @@ internal sealed partial class SessionRpc
         finally
         {
             w.ReleaseSessionInput();
-            if (!stopped) w.Stop("disconnect"); // Invalidate starts before joining commands.
+            w.BeginShutdown(); // Also fence starts and reservations on pipe loss or heartbeat expiry.
             lifetime.Cancel();
+            long start = Environment.TickCount64;
+            w.RecordSession("Worker.drain.begin");
             try { await Task.WhenAll(jobs); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            finally { w.RecordSession($"Worker.drain.end ms={Environment.TickCount64 - start}"); }
         }
     }
 

@@ -77,10 +77,16 @@ internal partial class WorkbenchDialog : Window
 
     internal void BeginCleanup()
     {
-        Actions.Visibility = Visibility.Collapsed;
+        ResetRetry("session.retryLogoff");
         CancelAction.Visibility = Visibility.Collapsed;
-        AcceptAction.Content = Program.Text("session.retryLogoff");
         AcceptAction.Click += (_, _) => { _retry = true; AcceptAction.IsEnabled = false; };
+    }
+
+    internal void ResetRetry(string action)
+    {
+        _retry = false;
+        Actions.Visibility = Visibility.Collapsed;
+        AcceptAction.Content = Program.Text(action);
     }
 
     internal bool RetryRequested()

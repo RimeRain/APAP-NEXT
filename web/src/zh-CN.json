@@ -1,4 +1,13 @@
 {
+  "exit.title": "正在关闭工作台",
+  "exit.draining": "正在停止任务、释放按键并等待后台请求结束…",
+  "exit.saving": "正在关闭采集并保存进度和运行记录…",
+  "exit.logs": "正在写入最后的退出记录…",
+  "exit.slow": "清理超过 15 秒，已再次请求停止。为保护数据，工作台将在清理完成后关闭。",
+  "exit.waitHost": "正在等待子会话宿主退出…",
+  "exit.hostSlow": "子会话清理检查已完成，预览宿主仍未退出。可以继续等待，或仅结束本次工作台启动的预览宿主。",
+  "exit.endHost": "结束预览宿主",
+  "exit.hostStopFailed": "未能结束预览宿主，请稍后重试。",
   "session.quitTitle": "关闭工作台并退出子会话？",
   "session.quitAction": "确认关闭",
   "session.endAction": "退出子会话",

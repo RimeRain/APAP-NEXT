@@ -48,6 +48,7 @@ internal sealed partial class Workbench
         int current;
         lock (_control)
         {
+            if (_closed) throw new DataError("error.cancelled");
             if (!_child && command is "start" or "explore" or "resume" && expectedEpoch != _controlEpoch)
                 throw new DataError("error.cancelled");
             if (command == "stop") Stop();

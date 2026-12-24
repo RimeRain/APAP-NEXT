@@ -217,8 +217,8 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     {
         try
         {
-            var expected = _sample?.WikiMarks;
-            if (await Task.Run(() => workspace.CollectPin(pin, expected))) _selected = null;
+            if (_sample is not { } sample) return;
+            if (await Task.Run(() => workspace.CollectPin(pin, sample))) _selected = null;
         }
         catch (Exception error) { workspace.NoteFault(error); }
         finally { InvalidateVisual(); }

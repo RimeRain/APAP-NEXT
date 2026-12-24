@@ -333,7 +333,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         return new
         {
             Cleared = cleared, Screenshot = _shot, FeedbackMark = _feedbackMark, ScreenshotKeyReady = _device.ScreenshotKeyReady,
-            live.ActiveLine, DiscoveryRevision = _journal.DiscoveryRevision,
+            live.ActiveLine, DiscoveryRevision,
             RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),

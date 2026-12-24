@@ -13,6 +13,8 @@ internal sealed partial class Workbench
     private EggActivity? CurrentEggs => _eggs != null && _eggs.TryGetTarget(out var active) ? active : null;
     private readonly Lock _eggLock = new();
     private readonly Dictionary<string, EggResult[]> _eggHistory = [];
+    private long _receiptRevision;
+    private long DiscoveryRevision => _journal.DiscoveryRevision + Volatile.Read(ref _receiptRevision);
     private readonly Dictionary<string, EggResult[]> _eggSaved = [];
     private Task _eggWriter = Task.CompletedTask;
     private readonly HashSet<string> _unsavedEggs = [];
@@ -45,7 +47,9 @@ internal sealed partial class Workbench
         lock (_eggLock)
         {
             if (_eggHistory.TryGetValue(file, out var rows)) return rows;
-            return _eggHistory[file] = _eggSaved[file] = ReadEggs(file);
+            rows = _eggHistory[file] = _eggSaved[file] = ReadEggs(file);
+            if (rows.Length != 0) Interlocked.Increment(ref _receiptRevision);
+            return rows;
         }
     }
 
@@ -60,6 +64,8 @@ internal sealed partial class Workbench
                 : result.EggName == null || prior.EggName == result.EggName ? old
                 : old.Select(r => r.SameReceipt(result) ? r with { EggName = result.EggName } : r).ToArray();
             SaveEggs(file, rows, image, result);
+            // Even a failed attempt can evict a retained success. OCR and photos cannot.
+            if (prior == null) Interlocked.Increment(ref _receiptRevision);
         }
     }
 
@@ -212,12 +218,21 @@ internal sealed partial class Workbench
         HistoryFor(file).FirstOrDefault() is { Reason: "egg.taken", Error: <= 1.5 } last &&
         last.Map == mapId && (DateTimeOffset.UtcNow - last.Time).TotalSeconds is >= 0 and < 90 ? last.Measured : null;
 
+    private EggResult[] DiscoveryReceipts(bool japanese, out string? file)
+    {
+        file = null;
+        try
+        {
+            file = EggLedger(_root, japanese);
+            return HistoryFor(file);
+        }
+        catch (DataError) { return []; } // A damaged gallery must not hide discoveries.
+    }
+
     private ResultPage<MappedDiscovery> WithEggReceipts(ResultPage<MappedDiscovery> page)
     {
         if (!page.Items.Any(EggTargets.CanAssociate)) return page;
-        EggResult[] history;
-        try { history = HistoryFor(EggFile); }
-        catch (DataError) { return page; } // A damaged gallery must not hide the discovery list.
+        var history = DiscoveryReceipts(IsJapanese, out _);
         if (history.Length == 0) return page;
         HashSet<long> ids = [];
         foreach (var group in page.Items.Where(EggTargets.CanAssociate).GroupBy(d => d.MapId))

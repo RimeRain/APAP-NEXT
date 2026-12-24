@@ -7,6 +7,14 @@ public sealed record OverlayPin(WorldPoint Position, string Layer, Discovery? Sc
     public bool Egg => Layer is "discovery.egg" or "refresh_egg" or "fixed_egg";
     public bool Capturable => Scan != null && Layer is ("discovery.egg" or "discovery.special");
 
+    // A normal shortcut toggles the latest state. A click or custom mark confirms the displayed state only.
+    public string? ReviewChange(Discovery current, bool toggle) => current.Review switch
+    {
+        "caught" when toggle || Done => "",
+        null or "" when toggle || !Done => "caught",
+        _ => null
+    };
+
     public static string[] NormalizeTargets(string[]? targets)
     {
         var slots = new string[10];

@@ -89,6 +89,27 @@ internal static partial class Program
             Check(!EggTargets.Captured([found with { Review = "" }, found with { Review = "falsePositive" },
                 found with { Review = "caught" }, found with { Unlocated = true }, found with { Kind = "discovery.special" }],
                 results, catalog, atlas).Any(), "egg.receiptManualOverride");
+            Discovery[] raw = [Row(20, 0), Row(21, 0) with { Review = "" }, Row(22, 0) with { Review = "falsePositive" },
+                Row(23, 0, "discovery.special"), Row(24, 25) with { Review = "caught" }];
+            var snapshot = new DiscoverySnapshot(raw, new Dictionary<long, DiscoveryMeasurement>());
+            var effective = EggTargets.Effective(snapshot, raw, results, catalog, atlas);
+            Check(effective.Select(d => d.Review).SequenceEqual(["caught", "", "falsePositive", null, "caught"]) &&
+                raw[0].Review == null && EggTargets.Effective(snapshot, raw, [], catalog, atlas)[0].Review == null,
+                "egg.receiptProjectionIsReversible");
+            var projected = snapshot with { Rows = effective };
+            var pins = projected.OverlayPins(atlas, true, true, day, includeCaught: true)
+                .Select(d => new OverlayPin(d.Position, d.Kind, d, Done: d.Review == "caught")).ToArray();
+            Check(projected.OverlayPins(atlas, true, true, day).Select(d => d.Id).SequenceEqual([21L, 23L]) &&
+                OverlayPin.Nearest(pins, At(0), "egg")?.Scan?.Id == 21 &&
+                OverlayPin.CustomPins(pins, null, atlas, ["discovery.egg"], []).Single().Scan?.Id == 21 &&
+                OverlayPin.Nearest(pins, At(0)) is { Done: true, Scan.Id: 20 }, "egg.receiptDisplayTrackAndToggle");
+            var pending = pins[0] with { Done = false };
+            Check(pending.ReviewChange(effective[0], toggle: true) == "" &&
+                pending.ReviewChange(effective[0], toggle: false) == null &&
+                pins[0].ReviewChange(effective[0], toggle: false) == "" &&
+                pending.ReviewChange(raw[0] with { Review = "" }, toggle: false) == "caught" &&
+                pending.ReviewChange(raw[0] with { Review = "falsePositive" }, toggle: true) == null,
+                "egg.receiptOverrideAndStaleMark");
             var fine = new FineApproach(atlas, true);
             Check(fine.AlignedLanding(.74, 168, 163, 160, true) &&
                 fine.AlignedLanding(.77, 3, 355, 358, true), "egg.forwardShift");

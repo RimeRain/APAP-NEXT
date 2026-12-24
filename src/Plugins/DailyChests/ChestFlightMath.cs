@@ -91,6 +91,7 @@ public sealed record ChestHandoffOptions
     public double ApproachStallProgressMeters { get; init; } = 0.5;
     public int ApproachStallLimit { get; init; } = 3;
     public int CameraMissingFallbackMs { get; init; } = 500;
+    public int StationaryHeadingHoldMs { get; init; } = 15000;
     public int MountUnknownLimitMs { get; init; } = 600;
     public int WaitLogIntervalMs { get; init; } = 1500;
     public int LandingSettleMs { get; init; } = 350;
@@ -106,6 +107,7 @@ public sealed record ChestHandoffOptions
     public int SkillESettleMs { get; init; } = 160;
     public int AttackCooldownMs { get; init; } = 45;
     public int TapMs { get; init; } = 60;
+    public int WalkInteractTapMs { get; init; } = 90;
     public int NudgeMs { get; init; } = 100;
     public int NudgeSettleMs { get; init; } = 360;
     public int NudgeRounds { get; init; } = 2;
@@ -127,6 +129,7 @@ public sealed record ChestHandoffOptions
             !double.IsFinite(MaxStandingSlopeRatio) || MaxStandingSlopeRatio is < 0 or > 2.0 ||
             MaxStandingSlopeDeltaMeters < SurfaceToleranceMeters || MaxStandingSlopeDeltaMeters > 20.0 ||
             MaxVerticalHoldMs is < 500 or > 2000 ||
+            StationaryHeadingHoldMs is < 1000 or > 60000 ||
             !double.IsFinite(EmptyTouchdownDepthMeters) || EmptyTouchdownDepthMeters is < 1.0 or > 20.0 ||
             EmptyTouchdownMaxHoldMs is < 500 or > 2500 ||
             EmptyTouchdownSettleMs is < 100 or > 1500 ||
@@ -161,6 +164,7 @@ public sealed record ChestHandoffOptions
             AimToleranceDeg * 2 >= SweepStepDeg || SweepStepDeg + 2 * AimToleranceDeg > HorizontalFovDeg ||
             string.IsNullOrWhiteSpace(DismountKey) || string.IsNullOrWhiteSpace(SkillEKey) ||
             SkillESettleMs is <= 0 or > 2000 || AttackCooldownMs is < 0 or > 1000 ||
+            WalkInteractTapMs is < 40 or > 300 ||
             SettleMs is < 500 or > 1000 ||
             NudgeRounds is < 1 or > 4 || LaunchRetries is < 1 or > 2 ||
             ApproachBudgetMs is <= 0 or > 30000 || ApproachStallLimit is < 1 or > 10 ||
@@ -638,6 +642,24 @@ public static class ChestFlightMath
     public static bool CanDashAfterBearingTurnCap(double offsetDeg, double fallbackToleranceDeg) =>
         double.IsFinite(offsetDeg) && double.IsFinite(fallbackToleranceDeg) &&
         Math.Abs(offsetDeg) <= Math.Max(0, fallbackToleranceDeg);
+
+    public static double NormalizeHeading(double degrees) =>
+        double.IsFinite(degrees) ? (degrees % 360.0 + 360.0) % 360.0 : 0.0;
+
+    public static double AdvanceHeading(double degrees, int pixels, double pixelsPerDegree) =>
+        !double.IsFinite(degrees) || !double.IsFinite(pixelsPerDegree) || pixelsPerDegree <= 0
+            ? NormalizeHeading(degrees)
+            : NormalizeHeading(degrees + pixels / pixelsPerDegree);
+
+    public static bool CanHoldStationaryHeading(long anchorMs, long nowMs, int maxHoldMs) =>
+        anchorMs > 0 && maxHoldMs > 0 && nowMs >= anchorMs && nowMs - anchorMs <= maxHoldMs;
+
+    public static double BlindUnwindResidual(double netBlindYawDeg, double toleranceDeg)
+    {
+        if (!double.IsFinite(netBlindYawDeg) || !double.IsFinite(toleranceDeg)) return 0.0;
+        double residual = Geometry.Turn(0.0, NormalizeHeading(netBlindYawDeg));
+        return Math.Abs(residual) > Math.Max(0.0, toleranceDeg) ? residual : 0.0;
+    }
 
     public static bool MatchesSearchBearing(WorldPoint position, WorldPoint chest, double heading,
         ChestDetectionBox box, ChestHandoffOptions options)

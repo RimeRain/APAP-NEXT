@@ -9,6 +9,10 @@ public sealed partial class ChestHandoffController
     private readonly ChestSweepWindow _window = new();
     private readonly MouseCourse _course = new();
     private bool _courseSeeded;
+    private double? _stationaryHeadingDeg;
+    private long _stationaryHeadingAnchorMs;
+    private double _untrackedBlindYawDeg;
+    private int _blindUnwindTurns;
     private (double Heading, double Score)? _suspect;
     private double? _recheckHeading;
     private double? _lastBearing;
@@ -22,23 +26,63 @@ public sealed partial class ChestHandoffController
     {
         _course.Reset(keep: false);
         _courseSeeded = false;
+        _stationaryHeadingDeg = null;
+        _stationaryHeadingAnchorMs = 0;
+        _untrackedBlindYawDeg = 0;
+        _blindUnwindTurns = 0;
     }
 
     private double? ObserveFusedCamera(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
+        bool stationary = scene.Flying && !_dashing;
         if (!_courseSeeded)
         {
             _courseSeeded = true;
-            if (run.Live.Steering is { Degrees: { } deg, CaptureId: var cid, CapturedMs: var ms } &&
-                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
-                _course.Seed(deg, ms);
+            if (run.Live.Steering is { Degrees: { } deg, Source: not "lost", CaptureId: var cid, CapturedMs: var ms } &&
+                cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= _options.ConfirmedBearingTtlMs)
+            {
+                // Preserve known transit heading across arrival vertical settle so multi-turn sweeps do not expire mid-turn.
+                _course.Seed(deg, stationary ? frame.CapturedMs : ms);
+                if (stationary)
+                {
+                    _stationaryHeadingDeg = ChestFlightMath.NormalizeHeading(deg);
+                    _stationaryHeadingAnchorMs = frame.CapturedMs;
+                }
+            }
         }
         if (run.Live.Confidence < 0.46)
             Locate(frame, scene, run, cancel);
         var mapCam = _game.Locator?.ReadCamera(frame, scene, _position, run.Live.Confidence);
-        bool stationary = scene.Flying && !_dashing;
         double? initialArrow = !stationary ? scene.HeadingDeg : null;
         double? facing = _course.Observe(mapCam, null, initialArrow, frame.CapturedMs, stationaryFlight: stationary);
+        if (facing is { } liveFacing)
+        {
+            _untrackedBlindYawDeg = 0;
+            _blindUnwindTurns = 0;
+            if (stationary)
+            {
+                _stationaryHeadingDeg = ChestFlightMath.NormalizeHeading(liveFacing);
+                if (_course.Visual || _course.Source == "arrow" || _stationaryHeadingAnchorMs == 0)
+                    _stationaryHeadingAnchorMs = frame.CapturedMs;
+            }
+            else
+            {
+                _stationaryHeadingDeg = null;
+                _stationaryHeadingAnchorMs = 0;
+            }
+        }
+        else if (stationary && _stationaryHeadingDeg is { } held &&
+            ChestFlightMath.CanHoldStationaryHeading(_stationaryHeadingAnchorMs, frame.CapturedMs, _options.StationaryHeadingHoldMs))
+        {
+            // Keep mouse-integrated camera bearing alive while hovering in minimap-icon blind zones.
+            _course.Seed(held, frame.CapturedMs);
+            facing = held;
+        }
+        else if (!stationary)
+        {
+            _stationaryHeadingDeg = null;
+            _stationaryHeadingAnchorMs = 0;
+        }
         run.Update(run.Live with
         {
             Steering = new SteeringView(facing, facing.HasValue ? _course.Source : "lost", frame.CaptureId, frame.CapturedMs)

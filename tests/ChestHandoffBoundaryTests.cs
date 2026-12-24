@@ -70,6 +70,8 @@ internal static partial class Program
               ChestFlightMath.ShouldFallbackAirInteract(true, true, false, false, false, 2100, 2000, true, 7500, 3.6, 3.5, 2500, dashed: false),
             "non-dashed viewpoint F waits full prompt-gone window while dashed overshoot and still-visible F keep fast fallback");
         Check(calOpts.NudgeSettleMs >= 300, "WASD nudge settle leaves time for single-frame F prompt to appear before next step");
+        Check(calOpts.TapMs == 60 && calOpts.WalkInteractTapMs == 90,
+            "walking-stage interact tap uses 90ms while airborne/other taps stay at 60ms");
 
         // CapCruiseToViewpoint prevents overhead sky structures (e.g. Felis City airship) from forcing sky-high climbs.
         const string airshipJson = """
@@ -96,5 +98,38 @@ internal static partial class Program
         Check(airSeg.Route.Points[0].AltitudeSeconds is > 2.2 and < 2.8 &&
               airSeg.Route.Points[1].AltitudeSeconds is < -0.25 and > -0.50,
             "cap_cruise_to_viewpoint climbs to viewpoint + clearance to clear railings without climbing to 475m airship");
+
+        // Option A: Stationary heading hold across high-PPD multi-turn sweeps in minimap-icon blind zones and blind-sweep unwind.
+        const double highPpd = 23.61;
+        double tracked = ChestFlightMath.NormalizeHeading(190.0);
+        var blindCourse = new MouseCourse();
+        blindCourse.Seed(tracked, 1000);
+        long tMs = 1550; // after 500ms SettleMs
+        for (int i = 0; i < 9; i++)
+        {
+            double yaw = Geometry.Turn(tracked, 2.5);
+            int px = Geometry.TurnPixels(yaw, highPpd);
+            blindCourse.Turn(px, highPpd);
+            tracked = ChestFlightMath.AdvanceHeading(tracked, px, highPpd);
+            tMs += 350;
+            double? obs = blindCourse.Observe(null, null, null, tMs, stationaryFlight: true);
+            if (!obs.HasValue && ChestFlightMath.CanHoldStationaryHeading(1000, tMs, calOpts.StationaryHeadingHoldMs))
+            {
+                blindCourse.Seed(tracked, tMs);
+                obs = tracked;
+            }
+            Check(obs.HasValue, $"stationary heading stays alive at turn {i + 1} despite >2500ms minimap blind zone");
+        }
+        Check(Math.Abs(Geometry.Turn(tracked, 2.5)) <= 1.0,
+            "9 high-PPD clamped turns from 190deg reach 2.5deg accurately when stationary heading is preserved");
+        Check(ChestFlightMath.CanHoldStationaryHeading(1000, 16000, 15000) &&
+              !ChestFlightMath.CanHoldStationaryHeading(1000, 16001, 15000) &&
+              !ChestFlightMath.CanHoldStationaryHeading(0, 1000, 15000),
+            "stationary heading hold respects configured upper time bound");
+        Check(Math.Abs(ChestFlightMath.BlindUnwindResidual(45.0, 12.0) - 45.0) < 0.01 &&
+              Math.Abs(ChestFlightMath.BlindUnwindResidual(250.0, 12.0) - (-110.0)) < 0.01 &&
+              ChestFlightMath.BlindUnwindResidual(-11.0, 12.0) == 0.0 &&
+              ChestFlightMath.BlindUnwindResidual(double.NaN, 12.0) == 0.0,
+            "blind sweep unwind computes shortest residual outside tolerance and stops inside tolerance");
     }
 }

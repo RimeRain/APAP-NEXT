@@ -102,6 +102,7 @@ public sealed class DailyChestsActivity : IActivity
     private bool _targetSet;
     private bool _continuous;
     private bool _freshResume;
+    private bool _carryFreshHeading;
     private WorldPoint? _hint;
     private Mode _mode = Mode.Traveling;
     private ChestCheckpointSpec? _activeCheckpoint;
@@ -162,6 +163,7 @@ public sealed class DailyChestsActivity : IActivity
         _handoffWaitReason = "";
         _continuous = false;
         _freshResume = false;
+        _carryFreshHeading = false;
     }
 
     public void RestartRoute(long releasedAt)
@@ -301,6 +303,7 @@ public sealed class DailyChestsActivity : IActivity
                 _travel.Reobserve();
             _continuous = step.FlightRestored;
             _freshResume = true;
+            _carryFreshHeading = step.FlightRestored;
             _hint = run.Live.Pose;
             AdvanceWaypoint(run);
             return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
@@ -354,8 +357,9 @@ public sealed class DailyChestsActivity : IActivity
             if (point.Teleport == null && frame != null &&
                 run.Live.Steering is { Degrees: { } deg, Source: not "lost", CaptureId: var cid, CapturedMs: var ms } &&
                 cid == frame.CaptureId && frame.CapturedMs >= ms && frame.CapturedMs - ms <= 2500)
-                _travel.SeedHeading(deg, ms);
+                _travel.SeedHeading(deg, _carryFreshHeading ? frame.CapturedMs : ms);
             _freshResume = false;
+            _carryFreshHeading = false;
             _targetSet = true;
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
                 ? $"{segment.SegmentId} wp={_waypointIndex} {bound.ChestId}"
@@ -408,6 +412,9 @@ public sealed class DailyChestsActivity : IActivity
         }
 
         _continuous = arrival == Arrival.Confirmed;
+        _carryFreshHeading = _continuous && point.Kind == WaypointKind.Stop && point.Teleport == null &&
+            !segment.CheckpointsByWaypointIndex.ContainsKey(_waypointIndex) &&
+            _hint is { } stopHint && stopHint.DistanceTo(point.Position) <= Math.Max(point.Radius, 4.0);
         if (_continuous) _hint = run.Live.Pose;
         AdvanceWaypoint(run);
         return _segmentIndex >= _segments.Count ? Finish(run) : StepResult.Continue;
@@ -654,6 +661,7 @@ public sealed class DailyChestsActivity : IActivity
         _targetSet = false;
         _continuous = false;
         _freshResume = false;
+        _carryFreshHeading = false;
         _hint = null;
     }
 

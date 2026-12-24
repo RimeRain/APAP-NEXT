@@ -64,9 +64,27 @@ public sealed partial class ChestHandoffController
     {
         int pixels = Geometry.TurnPixels(yaw, _turn.PixelsPerDegree);
         _course.Turn(pixels, _turn.PixelsPerDegree);
+        if (_stationaryHeadingDeg is { } held)
+            _stationaryHeadingDeg = ChestFlightMath.AdvanceHeading(held, pixels, _turn.PixelsPerDegree);
+        else if (_stage is HandoffStage.SweepVisual or HandoffStage.RecoverFlight &&
+            double.IsFinite(_turn.PixelsPerDegree) && _turn.PixelsPerDegree > 0)
+            _untrackedBlindYawDeg += pixels / _turn.PixelsPerDegree;
         run.Send(new(InputKind.Turn, Value: pixels));
         _ready = run.NowMs + (settleMs ?? _options.TurnSettleMs);
         return Pending;
+    }
+
+    private HandoffStepResult? TryUnwindBlindSweep(RunContext run)
+    {
+        double residual = ChestFlightMath.BlindUnwindResidual(_untrackedBlindYawDeg, _options.SweepAimToleranceDeg);
+        if (residual == 0.0) return null;
+        int cap = ChestFlightMath.EffectiveTurnBudget(4, 180.0, _turn.PixelsPerDegree, maxCap: 10);
+        if (_blindUnwindTurns >= cap) return null;
+        if (_blindUnwindTurns == 0)
+            run.Log.Add("dailyChests.recover", $"{_spec.ChestId} unwind_blind_yaw residual={residual:F0} cap={cap}");
+        _blindUnwindTurns++;
+        ClearWait();
+        return Turn(run, -residual);
     }
 
     private ChestOutcome Review(string reason, long now) =>
@@ -98,6 +116,7 @@ public sealed partial class ChestHandoffController
                 _jump = 0;
             }
             if (Adjust(run, _returnZ)) return Pending;
+            if (!scene.CameraDeg.HasValue && TryUnwindBlindSweep(run) is { } unwind) return unwind;
             Locate(frame, scene, run, cancel);
             return Finish(run, true);
         }

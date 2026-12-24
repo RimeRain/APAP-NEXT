@@ -722,7 +722,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 _everPressedInteract = true;
                 if (scene.Flying && _airInteractStartMs == 0) _airInteractStartMs = run.NowMs;
                 run.Log.Add("dailyChests.interact", $"{_spec.ChestId} press=F fly={scene.Flying} mnt={snap.MountHudVisible}");
-                return Key(run, "interact", _options.TapMs, 0);
+                return Key(run, "interact", !scene.Flying && snap.MountHudVisible == false ? _options.WalkInteractTapMs : _options.TapMs, 0);
             case ChestIntent.DismountT when snap.MountHudVisible == true || scene.Flying:
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=dismount_T note={decision.Note}");
                 _dismountSent = false;

@@ -83,7 +83,8 @@ internal sealed record Altitude(string Status, double? Height = null, double? Lo
         return z;
     }
 
-    internal static double Hold(FlightSpeed speed, double delta, long now, bool sprinting = false) =>
-        Math.Abs(delta) < 2.5 ? 0 : speed.ForMeters(delta, AltitudeMode.Stop, now,
+    internal static double Hold(FlightSpeed speed, double delta, long now, bool sprinting = false,
+        bool fine = false) =>
+        Math.Abs(delta) < (fine ? 1 : 2.5) ? 0 : speed.ForMeters(delta, AltitudeMode.Stop, now,
             sprinting ? null : speed.MeasuredRate(AltitudeMode.Stop, now));
 }

@@ -43,6 +43,7 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/models/zh-CN/keys.txt',
     'content/games/azur-promilia/icons/common/lockon_star_tpl.png',
     'content/games/azur-promilia/icons/common/player-arrow.png',
+    'content/games/azur-promilia/icons/common/custom_pin_flag_rgba.png',
     'content/games/azur-promilia/icons/common/month-gem.png',
     'content/games/azur-promilia/icons/common/month-drop.png',
     'content/games/azur-promilia/icons/common/month-coins.png',

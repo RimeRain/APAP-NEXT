@@ -4,6 +4,45 @@ namespace Apap.Algorithms;
 
 internal static partial class Program
 {
+    private static void PinSurfaces()
+    {
+        var sprout = PinSurface.For("sprout-valley");
+        var felis = PinSurface.For("felis");
+        KiboSite reference = new("tp:1000016", "tp", "", "", 0, 0, 0, true, 104.773, [], new(1, 2), 105.5);
+        Check(sprout.Ceiling == 226.935 && PinSurface.For("sprout-valley", [reference]).Ceiling == 227.5 &&
+            PinSurface.For("sprout-valley", [reference with { LandingAltitude = null }]) == sprout &&
+            double.IsPositiveInfinity(PinSurface.For("felis", [reference]).Ceiling),
+            "only Sprout caps markers relative to the teleport landing, independent of the pin");
+        Layer water = new(1013, 1, 0), middle = new(2269, 3, 0), upper = new(2270, 4, 0), island = new(3490, 3, 0);
+        TerrainColumn stack = new([water, middle, upper, island], 349, 350, null, false, true);
+        Check(sprout.At(stack) == middle && felis.At(stack) == island && stack.FlightTop == 350,
+            "choose highest surface within the map cap without lowering flight obstacles");
+        Check(sprout.At(stack with { Layers = [upper, island] }) == null &&
+            sprout.At(stack with { Layers = [water, island] }) == water,
+            "no invented surface at the cap and no walking links required on water");
+        Check(felis.At(stack with { Layers = [new(980, 3, 0), water], Ground = 101.3f, Obstacle = null }) == water &&
+            felis.At(stack with { Layers = [water, middle], Ground = 101.3f, Obstacle = null }) == middle,
+            "select water above the bed or a platform above the water");
+        Check(sprout.At(stack with { Wall = true }) == null &&
+            sprout.At(stack with { Layers = [water, new(2010, 0, 0), island] }) == null &&
+            sprout.At(stack with { Layers = [water], Obstacle = 150 }) == null &&
+            sprout.At(stack with { Layers = [water], TreeTop = 124 }) == null,
+            "unverified objects below the cap block a reference instead of exposing a lower surface");
+        Check(Altitude.Resolve(447.6, 0, 176, 1, 241.3) == null &&
+            Altitude.Resolve(101.3, 0, 30, 1, 101.3) == 131.3,
+            "an overhead flag cannot turn a lower passage into a positive climb");
+        var lake = new TerrainColumn([new(890, 3, 0), water], 101.3f, 102, null, false, true);
+        Check(lake.LaunchLayer() == water && (lake with { Layers = [water] }).LaunchLayer() == water &&
+            (lake with { Layers = [water, island] }).LaunchLayer() == null &&
+            (lake with { Obstacle = 302 }).LaunchLayer() == null &&
+            (lake with { TreeTop = 112 }).LaunchLayer() == null && (lake with { Wall = true }).LaunchLayer() == null,
+            "water can launch over a submerged bed, never through a roof or other obstruction");
+        var speed = new FlightSpeed();
+        Check(Altitude.Hold(speed, 1.5, 0) == 0 && Altitude.Hold(speed, .9, 0, fine: true) == 0 &&
+            Altitude.Hold(speed, 1.5, 0, fine: true) > 0 && Altitude.Hold(speed, -1.5, 0, fine: true) < 0,
+            "allow small measured corrections after water takeoff while ignoring sub-metre jitter");
+    }
+
     private static void FlightHeights()
     {
         foreach (int direction in new[] { -1, 1 })
@@ -30,6 +69,7 @@ internal static partial class Program
             new(0, 0, AltitudeSeconds: 4.3, AltitudeMode: AltitudeMode.Smooth), valleyHeight.ExecutedMeters, valleyTail) &&
             Math.Abs(valleyHeight.Read(5600).Z!.Value - 130.54703) < .00001 && !valleyLift.Settling(4600),
             "valley 007: skip 458ms tail without claiming unflown height or waiting for a stationary pulse");
+        PinSurfaces();
         var speed = new FlightSpeed();
         Check(Altitude.Resolve(153.3, .4, 39, .5, 153.3) == 192.3, "measured flag altitude");
         Check(Altitude.Resolve(198, 0, 12, 1, 165) == null, "reject both possible sides of a raised flag");

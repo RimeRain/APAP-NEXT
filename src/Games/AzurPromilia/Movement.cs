@@ -134,6 +134,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
 
     internal WorldPoint? LastClimb { get; set; }
     internal bool Returning { get; set; }
+    internal bool SprintReady { get; private set; }
     internal bool SustainedFlight(long at) => Cruising(at) && at - _forwardSince >= 600;
     internal bool Cruising(long now) => _moving && now < _pulseUntil && now >= _turnUntil &&
         now >= _brakeUntil && now >= _recoveryUntil && _unorientedAt == 0;
@@ -206,6 +207,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     {
         long now = run.NowMs;
         var goal = target.Position;
+        SprintReady = false;
         planner.Layers?.Observe(p);
         // A spatial pass can become a mandatory stop after a height correction.
         if (target.Kind != WaypointKind.Pass) _passed = false;
@@ -280,7 +282,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         }
         double look = Math.Clamp(_speed * 1.7, 4, 22);
         bool walking = !scene.Mounted && !scene.Flying && target.Travel == Travel.Ground;
-        var aim = _path.Aim(p, look, delta, walking && planner.Layers is { } layers ? layers.CanAim : null);
+        var aim = _path.Aim(p, look, delta, walking && planner.Layers is { } layers ? layers.CanAim :
+            _bypass && Terrain != null && FlightZ.HasValue ? ClearFlightBend : null);
         bool clear = planner.Layers?.CanAim(p, aim) ?? planner.Clear(p, aim);
         // A lookahead may cut across a pillar. Keep the reachable bend before replanning.
         if (!clear && planner.Layers is { } ground && ground.CanAim(p, _path.Path[_path.Segment + 1]))
@@ -422,6 +425,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             return DriveResult.Moving;
         }
 
+        if (settings.TravelSprint && !planned && !precise && !Returning && !_bypass && !Recovering &&
+            Cruising(now) && now - _forwardSince >= 1000 && now - _turnUntil >= 500 &&
+            now - _lastProgress < 420 && _travelHeading is double heading &&
+            Math.Abs(yaw) <= 6 && Math.Abs(Geometry.Turn(heading, direction)) <= 10)
+        {
+            double room = Math.Max(scene.Flying ? 28 : 15, Speed * 2.5);
+            SprintReady = distance - target.Radius >= room && p.DistanceTo(_path.Path[_path.Segment + 1]) >= room;
+        }
+
         // Inside the approach band, let the bounded pulse run until a measured arrival or expiry.
         if (now < _pulseUntil - (precise ? walking ? 100 : 0 : 450)) return DriveResult.Moving;
         double duration = Geometry.PulseSeconds(walking, distance, aim.DistanceTo(p), aim.DistanceTo(goal) < .01, target.Radius, _speed);
@@ -441,6 +453,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         run.Update(run.Live with { Status = "nav.forward", Prediction = [p, prediction] });
         return DriveResult.Moving;
     }
+
+    private bool ClearFlightBend(WorldPoint from, WorldPoint to) =>
+        planner.Clear(from, to) && Terrain!.ClearChord(from, to, FlightZ!.Value);
 
     // The rungs come from the shared ladder. In the air the point is given up once they are used up;
     // on the ground a target that stays blocked falls back to an anchor.

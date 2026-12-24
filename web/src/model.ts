@@ -66,6 +66,7 @@ export type Route = {
   revision: number
   points: Waypoint[]
   fences: Point[][]
+  boundary?: Point[]
   roads: Point[][]
   loop: boolean
   flight?: boolean
@@ -141,13 +142,15 @@ export type Settings = {
   reviewMeters: number
   patrolRetentionDays: number
   calibrateFlight: boolean
+  healBetweenBosses: boolean
+  travelSprint: boolean
   rejoinFlight: boolean
   switchParty: boolean
   switchSeconds: number
   partyKeys: string
 }
 export type FarmOverrides = Partial<Omit<NonNullable<Route['farmOptions']>, 'rounds'>> & {
-  scan?: boolean; refreshSeconds?: number
+  scan?: boolean; refreshSeconds?: number; bossVisit?: string; stationSeconds?: number
 }
 export type Job = {
   farmSettings?: FarmOverrides
@@ -224,7 +227,7 @@ export type Snapshot = {
   hatchVisit?: string | null
   nests?: { number: number; seconds: number[]; ends?: string | null; visit: string }[]
   /** Spots the farm batch cleared lately, with their age, for the rings that show when the mobs are due back. */
-  cleared?: (Point & { mapId: string; remainingMs: number })[]
+  cleared?: (Point & { mapId: string; remainingMs: number; kills?: number; limit?: number })[]
   mapId?: string
   runId: number
   state: 'idle' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
@@ -269,6 +272,7 @@ export type Snapshot = {
   measuredCount: number
   prediction: Point[]
   rejoinHeight?: number | null
+  rejoinAreas?: Point[] | null
   rejoin: Point[]
   target?: Point | null
   logs: LogLine[]
@@ -441,6 +445,8 @@ export interface Commands {
   saveRoute: [{ route: Route; asCopy: boolean }, Route]
   deleteRoute: [ById & { baseHash?: string }, boolean]
   suggestCircuit: [{route:Route; index:number}, Point[]]
+  planSpawns: [{ mapId: string; ids: string[]; nearest: boolean; fences: Point[][]; roads: Point[][]; boundary?: Point[]
+    travel: 'ground'|'air'|'auto'; patrol: boolean; start: string }, Route]
   flightLayers: [{ route: Route }, FlightBand[]]
   planFlight: [{ route: Route; clearance: number; preserve: boolean; flyOver: boolean },
     { route: Route; indices: number[]; moving: number; stops: number; bands: FlightBand[] } | null]

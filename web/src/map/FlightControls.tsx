@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { EditorHelp } from './EditorHelp'
 import { useSnapshot } from '../bridge'
 import type { Waypoint } from '../model'
 import { maxReferenceSeconds } from '../routes'
@@ -62,6 +63,7 @@ export function LiftInput({ seconds, mode, direction, amount, change }: {
     <Segments<Unit> label={t('profile.unit')} value={unit} onChange={select}
       items={[{ key: 'meters', title: t('profile.unitMeters') }, { key: 'reference', title: t('mixed.sec') },
         ...(panel && panel !== 900 ? [{ key: 'local' as const, title: t('profile.local') }] : [])]}/>
+    <EditorHelp label={t('profile.manual')}><p>{t('profile.signed')}</p></EditorHelp>
     {tiny && <small>{t('profile.tap', { s: seconds })}</small>}
     {Math.abs(seconds) > maxReferenceSeconds && <small className="warn-ink">{t('profile.limitHold')}</small>}
   </div>
@@ -121,7 +123,6 @@ export function HoldFields({ ed, wp }: { ed: Editor; wp: Waypoint }) {
         patch({ altitudeSeconds: v, holdMeters: unit === 'meters' || v === 0 ? input : undefined }, 'hold-' + unit)}/>
       {Number.isFinite(clearance) ? <small>{t('profile.predicted', { z: z.toFixed(1), h: clearance.toFixed(1) })}</small>
         : <small>{t('profile.noFloor')}</small>}
-      <small>{t('profile.signed')}</small>
     </>}
     {clearance < -1e-6 && <small>{t('profile.belowSurface')}</small>}
   </>

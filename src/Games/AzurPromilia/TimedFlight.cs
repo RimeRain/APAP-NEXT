@@ -51,13 +51,13 @@ public sealed partial class TimedFlight : IRouteTravel
         if (route.Flight)
         {
             game.Spatial.Requested |= SpatialFields.Panel | SpatialFields.Motion | SpatialFields.Terrain;
-            _height.Publish(game.Spatial, () => _returnPoint == null && _correctedZ == null &&
+            _height.Publish(game.Spatial, () => _return?.Point == null &&
                 _movement.LastClimb == null && (_index != 0 || _departureHandled));
         }
-        if (route.Flight && route.Purpose == RoutePurpose.Patrol &&
-            game.NavMesh is { Layers: { } layers } mesh && layers.Matches(atlas))
+        if (route.Flight && route.Purpose == RoutePurpose.Patrol && game.FlightTerrainFor(atlas) is { } terrain)
         {
-            _movement.Terrain = _terrain = new(atlas, mesh, layers);
+            _movement.Terrain = _terrain = terrain;
+            _return = new(game, _terrain, _movement, _planner, _position);
             var first = route.Points[0];
             var marker = first.Teleport is { } tp && string.IsNullOrWhiteSpace(first.BossName)
                 && game.TeleportAt(tp) is { Landing: { } landing } node && new WorldPoint(landing.X * atlas.MetersPerPixel, landing.Y * atlas.MetersPerPixel).DistanceTo(first.Position) < 2
@@ -72,7 +72,12 @@ public sealed partial class TimedFlight : IRouteTravel
 
     void IRouteTravel.Resume(long releasedAt, WorldPoint? checkpoint, bool targetSet)
     {
-        if (targetSet) ResumeFlight(checkpoint);
+        if (targetSet && _game.Settings.RejoinFlight && _return != null &&
+            (_target?.Travel == Travel.Air || _finishAfterVertical || _arrived))
+        {
+            _vertical.StopPulse(releasedAt);
+            _return.Begin(_lastFlightFix ?? checkpoint ?? _route.Points[Math.Max(0, _index - 1)].Position, EstimatedZ);
+        }
         Reobserve(releasedAt);
     }
 
@@ -117,11 +122,11 @@ public sealed partial class TimedFlight : IRouteTravel
 
     public void Reobserve(long? releasedAt = null)
     {
-        InterruptRecovery(null);
+        _return?.Interrupt(null);
         _planner.Layers?.Target(true, null);
         _game.Scanner?.Reset();
         _movement.Reset();
-        if (_returnPoint is { } point) _position.ReacquireNear(point);
+        if (_return?.Point is { } point) _position.ReacquireNear(point);
         else _position.Reset(_wasControlling ? null : _target?.Teleport, departure: _target);
         _reviewing = false;
         _settlingSince = null;
@@ -135,16 +140,16 @@ public sealed partial class TimedFlight : IRouteTravel
     public async ValueTask<Arrival> AdvanceAsync(Frame? frame, RunContext run, CancellationToken token)
     {
         var target = _target!;
-        var scene = await _game.ObserveAsync(frame, run, token, position: _pin == null ? _position : null,
-            readingPin: _pin?.OnMap == true,
-            waitingPin: _pin?.WaitingForHud(run.NowMs) == true,
+        var scene = await _game.ObserveAsync(frame, run, token, position: _return?.Pin == null ? _position : null,
+            readingPin: _return?.Pin?.OnMap == true,
+            waitingPin: _return?.Pin?.WaitingForHud(run.NowMs) == true,
             lookForInteraction: _atDestination && target.Kind == WaypointKind.Interact)
             .ConfigureAwait(false);
         long observed = run.NowMs;
         if (_game.Discontinuity != _continuity)
         {
             _vertical.StopPulse(observed);
-            InterruptRecovery(run);
+            _return?.Interrupt(run);
             // Never replay movement samples or a half-completed interaction after combat or capture loss.
             if (_wasControlling) Reobserve();
             _continuity = _game.Discontinuity;
@@ -160,17 +165,16 @@ public sealed partial class TimedFlight : IRouteTravel
         if (scene == null || frame == null) return Arrival.Approaching;
         if (_route.Flight)
         {
-            // Settle the previous rate up to this capture before applying new HUD evidence.
             _vertical.Advance(frame.CapturedMs);
-            bool climbing = _vertical.SustainedClimb || _correction.SustainedClimb;
-            bool sample = _pin == null && !_reviewing && !_rotation.LightEffect(frame.CapturedMs) &&
+            bool climbing = _vertical.SustainedClimb || _return?.Climbing == true;
+            bool sample = _return?.Pin == null && !_reviewing && !_rotation.LightEffect(frame.CapturedMs) &&
                 (climbing || _movement.SustainedFlight(frame.CapturedMs));
             var (food, reading) = _game.Hud.Observe(frame, scene, token, true, sample, _rotation.LightEffect(frame.CapturedMs));
             if (food is { } ratio) _game.Speed.Food(ratio);
             if (reading is { } panel && _game.Speed.Observe(panel.At, panel.Speed, DateTimeOffset.UtcNow))
                 run.Log.Add("nav.flightSpeed", $"panel={panel.Speed}");
         }
-        if (_pin != null) return await ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
+        if (_return?.Pin != null) return await _return.ReadAltitude(frame, scene, run, token).ConfigureAwait(false);
 
         if (_lastInteract != 0 && _atDestination && scene.Page == "ap.world" &&
             !scene.Hits.ContainsKey("interact") && run.NowMs - _lastInteract < 4500)
@@ -186,7 +190,7 @@ public sealed partial class TimedFlight : IRouteTravel
         var state = _position.Observe(frame, scene, run, token, _rotation.MapGrace(run.NowMs), panelHandled: _route.Flight);
         if (!_game.IsCurrent(frame)) return Arrival.Approaching;
         if (state == LocationState.Unavailable)
-            return _returnPoint != null ? Review(run, "location") : Recovery(run, "nav.locationFailed");
+            return _return?.Point != null ? _return.Review(run, "location") : Recovery(run, "nav.locationFailed");
         if (state == LocationState.Observing)
         {
             // Relocation owns the map round trip. Its transition frames must not reset the
@@ -194,11 +198,12 @@ public sealed partial class TimedFlight : IRouteTravel
             if (_position.InMap) _wasControlling = false;
             if (_position.InMap || (_position.Failures >= 2 && !_rotation.FlightGrace(run.NowMs)))
             {
+                _return?.LostPosition(run);
                 if (_reviewing) _game.Scanner?.Reset();
                 _reviewing = false;
                 bool releaseLift = _vertical.StopPulse(run.NowMs);
                 _movement.Halt(run, scene.Page == "ap.world", releaseAll: releaseLift);
-                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop && _returnPoint == null &&
+                if (!_position.InMap && !_arrived && !_finishAfterVertical && !_localStop && _return?.Point == null &&
                     _position.RecoveryPoint is { } measured)
                     _movement.TryNudge(_game, scene, run, target, measured, _vertical, _index);
             }
@@ -299,7 +304,7 @@ public sealed partial class TimedFlight : IRouteTravel
         }
         _movement.FlightZ = !_vertical.Pending && _movement.LastClimb == null ? EstimatedZ : null;
         _movement.AllowClimb = _movement.FlightZ.HasValue && _game.Settings.CalibrateFlight &&
-            _game.Pin != null && !_pinOutstanding && !scene.InCombat;
+            _game.Pin != null && !_return!.Retained && !scene.InCombat;
         var result = _movement.Advance(frame, scene, target, here, _canContinue && !movingHold, run, token);
         if (movingHold)
         {
@@ -323,18 +328,19 @@ public sealed partial class TimedFlight : IRouteTravel
                 }
             }
         }
-        if (_movement.LastClimb != null && result != DriveResult.Moving)
-        {
-            _movement.Halt(run, true, releaseAll: true);
-            _movement.Returning = true;
-            _returnPoint = here;
-            _movement.LastClimb = null;
-            _stableSince = run.NowMs;
-            return Arrival.Approaching;
-        }
+        if (_movement.LastClimb != null && result != DriveResult.Moving) return Remeasure(here, run);
         if (result == DriveResult.Moving && _game.Foreground && _game.IsCurrent(frame))
+        {
+            int active = _game.Settings.TravelSprint && _game.Settings.SwitchParty && scene.Flying
+                ? PartyHealth.Active(frame) : 0;
+            if (_game.Settings.TravelSprint && _rotation.Checking)
+                _rotation.ObserveFlight(run, frame.CapturedMs, active);
             _rotation.Tick(run, scene, target, remaining, _movement.Speed, _movement.Cruising(run.NowMs),
-                _vertical.BlocksParty(frame.CapturedMs));
+                _vertical.BlocksParty(frame.CapturedMs), active);
+            if (!movingHold && !_reviewing && _return?.Point == null && _movement.LastClimb == null &&
+                !_vertical.BlocksParty(frame.CapturedMs) && !_vertical.Settling(run.NowMs))
+                _game.TryTravelSprint(run, scene, target, here, _movement, _rotation);
+        }
         switch (result)
         {
             case DriveResult.Arrived:

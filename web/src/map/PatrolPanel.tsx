@@ -37,6 +37,7 @@ function LiveProgress({ observe }: { observe: boolean }) {
     {review && data.status === 'nav.returnManual' && data.rejoinHeight != null &&
       <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
     <Progress data={data} />
+    {data.rejoinHeight != null && !data.status.startsWith('nav.returnManual') && <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
     {observe && <div className="two height-observation">
         <small>{t('kibo.altitude')} {measure(fix?.groundZ)}</small>
         <small>{t('patrol.estimatedZ')} {measure(fix?.z)}</small>

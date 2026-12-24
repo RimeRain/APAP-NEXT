@@ -46,8 +46,18 @@ internal static class Program
             }
             using var single = new Mutex(true, @"Global\ApapNext.Workbench", out bool first);
             using var legacy = new Mutex(true, @"Local\ApapNext.Workbench", out bool localFirst);
+            const string activation = @"Local\ApapNext.Workbench.Activate";
             if (!first || !localFirst)
             {
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(activation, out var signal))
+                    {
+                        using (signal) signal.Set();
+                        return 0;
+                    }
+                }
+                catch (UnauthorizedAccessException) { }
                 MessageBox.Show(Text("app.duplicate"), Text("app.title"));
                 return 0;
             }
@@ -59,7 +69,20 @@ internal static class Program
                 controller.Fault(error.Exception);
             };
             controller.Start();
-            return app.Run();
+            using var restore = new EventWaitHandle(false, EventResetMode.AutoReset, activation);
+            var listener = ThreadPool.RegisterWaitForSingleObject(restore, (_, _) =>
+            {
+                app.Dispatcher.InvokeAsync(() =>
+                {
+                    if (app.MainWindow is not Shell { IsVisible: true } window) return;
+                    if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                    var target = app.Windows.OfType<Window>().FirstOrDefault(w =>
+                        w.Owner == window && w.IsVisible && w.IsEnabled) ?? window;
+                    target.Activate();
+                });
+            }, null, Timeout.Infinite, false);
+            try { return app.Run(); }
+            finally { listener.Unregister(null); }
         }
         catch (Exception error)
         {

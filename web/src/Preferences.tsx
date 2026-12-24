@@ -177,8 +177,8 @@ function captureKeyName(event: KeyboardEvent): string | undefined {
   return undefined
 }
 
-export function KeyCapture({ value, onChange, hotkey = false, combination = false }: {
-  value: string; onChange: (key: string) => void; hotkey?: boolean; combination?: boolean
+export function KeyCapture({ value, onChange, hotkey = false, combination = false, mouse = false }: {
+  value: string; onChange: (key: string) => void; hotkey?: boolean; combination?: boolean; mouse?: boolean
 }) {
   const [listening, setListening] = useState(false)
   useEffect(() => {
@@ -211,11 +211,24 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
 
   return <button type="button" className={'key-capture' + (listening ? ' listening' : '')}
     aria-pressed={listening}
-    onClick={() => setListening(active => !active)}
+    onClick={() => {
+      if (mouse && listening) {
+        onChange('LButton')
+        setListening(false)
+      } else setListening(active => !active)
+    }}
+    onContextMenu={event => {
+      if (!mouse) return
+      event.preventDefault()
+      if (listening) {
+        onChange('RButton')
+        setListening(false)
+      }
+    }}
     onBlur={() => setListening(false)}>
-    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(combination ? 'hud.shortcutPress' : hotkey ? 'settings.stopKeyCancel' : 'settings.keyPress')}</span>
+    {listening ? <span className="key-prompt"><i className="key-pulse" />{t(combination ? 'hud.shortcutPress' : hotkey ? 'settings.stopKeyCancel' : mouse ? 'settings.mousePress' : 'settings.keyPress')}</span>
       : <>
-        <kbd className="key-badge">{value || t('settings.neutral')}</kbd>
+        <kbd className="key-badge">{value === 'LButton' || value === 'RButton' ? t('key.' + value) : value || t('settings.neutral')}</kbd>
         <span className="key-hint">{t('settings.keyClick')}</span>
       </>}
   </button>
@@ -223,6 +236,13 @@ export function KeyCapture({ value, onChange, hotkey = false, combination = fals
 function Keys({ settings, update }: SectionProps) {
   const { home } = useWorkspace()
   const { device, bindings } = settings
+  const legacyMovement = Object.entries({ forward: 'W', backward: 'S', left: 'A', right: 'D' })
+    .filter(([key, standard]) => bindings[key] && bindings[key] !== standard).map(([key]) => key)
+  const groups = [
+    ['base', ['interact', 'jump', 'mount', 'descend', ...legacyMovement]],
+    ['combat', ['attack', 'skillE', 'skillR', 'skillQ', 'counter', 'sprint', 'combo']],
+    ['interface', ['menu', 'map', 'rewards']],
+  ] as const
   return <>
     <section className="panel panel-section stack">
       <Caption>{t('settings.input')}</Caption>
@@ -245,11 +265,15 @@ function Keys({ settings, update }: SectionProps) {
     <section className="panel panel-section stack">
       <Caption>{t('settings.binding')}</Caption>
       <p>{t('settings.keyHelp')}</p>
-      <div className="three">
-        {Object.entries(bindings).map(([key, value]) => <Field key={key} label={t('key.' + key)}>
-          <KeyCapture value={value} onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
-        </Field>)}
-      </div>
+      {groups.map(([name, keys]) => <div className="binding-group" key={name}>
+        <strong>{t('keys.' + name)}</strong>
+        <div className="three">
+          {keys.map(key => <Field key={key} label={t('key.' + key)}>
+            <KeyCapture value={bindings[key]} mouse={key === 'attack' || key === 'counter'}
+              onChange={next => update({ bindings: { ...bindings, [key]: next } })} />
+          </Field>)}
+        </div>
+      </div>)}
     </section>
   </>
 }
@@ -288,6 +312,10 @@ function PatrolOptions({ settings, update }: SectionProps) {
     <small>{t('settings.timedHelp')}</small>
     <Switch label={t('settings.calibrateFlight')} help={t('settings.calibrateHelp')} checked={settings.calibrateFlight}
       onChange={calibrateFlight => update({ calibrateFlight })} />
+    <Switch label={t('settings.healBetweenBosses')} help={t('settings.healBetweenBossesHelp')} checked={settings.healBetweenBosses}
+      onChange={healBetweenBosses => update({ healBetweenBosses })} />
+    <Switch label={t('settings.travelSprint')} help={t('settings.travelSprintHelp')} checked={settings.travelSprint}
+      onChange={travelSprint => update({ travelSprint })} />
     <Switch label={t('settings.rejoinFlight')} help={t('settings.rejoinHelp')} checked={settings.rejoinFlight}
       onChange={rejoinFlight => update({ rejoinFlight })} />
     <Switch label={t('settings.switchParty')} help={t('settings.switchHelp')} checked={settings.switchParty}

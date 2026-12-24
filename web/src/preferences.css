@@ -21,6 +21,9 @@
 .preferences .page-scroll { padding: 1px 3px 2px 1px; }
 .preferences .three, .preferences .two { column-gap: 24px; row-gap: 16px; }
 .preferences .caption + p { margin-top: -6px; }
+.binding-group { display: grid; gap: 10px; }
+.binding-group > strong { color: var(--green-text); font-size: 13px; }
+.preferences .binding-group .three { row-gap: 10px; }
 .preferences .bottom { align-items: flex-end; }
 .preferences .stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 38px; row-gap: 14px; }
 .key-capture {

@@ -71,7 +71,7 @@ export function useWorkspaceState() {
   const [starting, setStarting] = useState(false)
   const [historyTarget, setHistoryTarget] = useState<{ group: HistoryGroup; id?: number }>({ group: 'patrol' })
   const [highlight, setHighlight] = useState<Highlight>()
-  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean }>()
+  const [editRequest, setEditRequest] = useState<{ id: string; shiny?: boolean; pick?: boolean }>()
   const [downloadingMap, setDownloadingMap] = useState('')
   const [mapDialog, showMapDialog] = useState<'import' | 'calibrate' | 'download'>()
   const [draftChanged, setDraftChanged] = useState(false)
@@ -81,7 +81,7 @@ export function useWorkspaceState() {
   const previous = useRef(new Map<string, string>())
   const patrol = usePatrol(home)
   const farmShiny = useFarmShiny(home)
-  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || (page === 'history' && historyTab === 'discoveries')), markRevision,
+  const today = useToday(!!home && (page === 'home' || page === 'map' || page === 'farm' || page === 'farm_shiny' || (page === 'history' && historyTab === 'discoveries')), markRevision,
     page === 'history' && historyTab === 'discoveries' && allDates, home?.settings.gameLocale === 'ja-JP')
 
   useEffect(() => {
@@ -118,7 +118,7 @@ export function useWorkspaceState() {
     refreshMarks(n => n + 1)
     showDiscoveries(discovery.mapId, discovery)
   }
-  const edit = (id: string) => { setEditRequest({ id, shiny: page === 'farm_shiny' }); go('editor') }
+  const edit = (id: string, pick = false) => { setEditRequest({ id, shiny: page === 'farm_shiny', pick }); go('editor') }
   async function refreshRoutes(routeId?: string) {
     const routes = await request('routes')
     setHome(prev => prev && { ...prev, routes })

@@ -29,7 +29,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     private readonly IReadOnlySet<string> _held = journal.OpenLines(Id);
     private long? _finishedFrame;
     private FarmLine? _line;
-    private (WorldPoint Pin, int Slots)? _healing;
+    private (WorldPoint Pin, int Slots, bool Restoring)? _healing;
     private int _index = -1, _goals, _finished, _restarts;
     private bool _gaveUp, _worked, _departed;
 
@@ -46,7 +46,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         var line = _line;
         if (line == null)
         {
-            int next = _restarts > 0 ? _index : _index + 1;
+            int next = _restarts > 0 || _healing != null ? _index : _index + 1;
             while (next < lines.Count && _held.Contains(lines[next].Id))
             {
                 run.Log.Add("farmShiny.avoided", lines[next].Name);
@@ -58,7 +58,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
                 return StepResult.Continue;
             _index = next;
             // Each line counts its goals from where the lines before it stopped.
-            if (_restarts == 0) _goals += _finished;
+            if (_restarts == 0 && _healing == null) _goals += _finished;
             run.Update(new(GoalIndex: _goals, CompletedActions: run.Live.CompletedActions, ActiveLine: lines[next].Id));
             var game = session();
             bool last = run.LastInBatch && !lines.Skip(next + 1).Any(l => !_held.Contains(l.Id));
@@ -70,7 +70,7 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
         _departed |= line.Departed;
         if (line.RetryFromStart)
         {
-            if (++_restarts <= 3)
+            if (line.HealingRetry is { Restoring: true } || ++_restarts <= 3)
             {
                 _healing = line.HealingRetry;
                 run.Log.Add(_healing == null ? "farm.retryStart" : "farm.retryHeal", _restarts.ToString());
@@ -104,6 +104,8 @@ public sealed class FarmBatch(IReadOnlyList<Route> lines, Func<GameSession> sess
     {
         _line?.Reset(releasedAt);
     }
+
+    public void Resume(long releasedAt) => _line?.Resume(releasedAt);
 
     public void Dispose()
     {

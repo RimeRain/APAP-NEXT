@@ -268,6 +268,7 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private static readonly Brush EggEdge = new SolidColorBrush(Color.FromRgb(17, 179, 167));
     private static readonly Brush SpecialEdge = new SolidColorBrush(Color.FromRgb(244, 157, 36));
     private static readonly Brush Ink = new SolidColorBrush(Color.FromArgb(224, 18, 38, 48));
+    private static readonly Brush RejoinArea = new SolidColorBrush(Color.FromArgb(100, 255, 255, 255));
     private static readonly Brush Play = new SolidColorBrush(Color.FromRgb(128, 83, 193));
     private static readonly Brush Creature = new SolidColorBrush(Color.FromRgb(202, 62, 115));
     private static readonly Typeface Font = new("Microsoft YaHei UI");
@@ -459,6 +460,12 @@ internal sealed partial class MapOverlay(Workbench workspace) : FrameworkElement
     private void DrawLines(DrawingContext dc, OverlaySample s, WorldPoint center, double width)
     {
         double scale = width / s.Options.Range;
+        if (s.RejoinAreas is { Length: > 0 } areas)
+        {
+            Point Local(WorldPoint p) => new(width / 2 + (p.X - center.X) * scale, width / 2 + (p.Y - center.Y) * scale);
+            for (int i = 1; i < areas.Length; i += 2)
+                dc.DrawRectangle(RejoinArea, null, new Rect(Local(areas[i - 1]), Local(areas[i])));
+        }
         if (s.Plan != null) _planStroke.Draw(dc, s.Plan, PlannedLine, center, width, scale);
         if (s.CombatStops is { } stops)
         {

@@ -1004,6 +1004,7 @@
   "patrol.points": "{n} 点",
   "patrol.search": "搜索路线",
   "patrol.group": "路线分组",
+  "patrol.defaultGroup": "默认路线1",
   "patrol.all": "全部分组",
   "patrol.onlyChecked": "只看已选",
   "patrol.showAll": "显示全部",

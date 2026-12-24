@@ -194,7 +194,7 @@ function EggView() {
         if (match && match[1] < day) localStorage.removeItem(old)
       }
     } catch { /* Storage is optional. */ }
-    const timer = window.setTimeout(() => { setDraft(undefined); refresh() },
+    const timer = window.setTimeout(() => { setDraft(undefined); setFocus(''); refresh() },
       Math.max(1000, Date.parse(day + 'T04:00:00+08:00') + 86400250 - Date.now()))
     return () => clearTimeout(timer)
   }, [day, refresh])
@@ -205,6 +205,8 @@ function EggView() {
   }, [locked, loading, selected, select])
   const sites = visible?.sites ?? []
   const records = visible?.history ?? []
+  const focusedRecord = history && focus ? records.find(({ result, today }) =>
+    today && result.id === focus && result.reason === 'egg.taken')?.result : undefined
   const photos = useEggPhotos(records, history, refresh)
   const retry = visible?.retryIds ?? []
   const failed = new Set(retry)
@@ -247,7 +249,7 @@ function EggView() {
           const photo = r.evidence ? photos[r.evidence] : undefined
           const name = r.eggName || photo?.eggName || (r.reason === 'egg.taken' ? t('egg.unnamed') : r.name)
           const stamp = new Date(r.time)
-          const matched = today && r.id === focus && r.reason === 'egg.taken'
+          const matched = r === focusedRecord
           return <div key={r.time + r.id} ref={matched ? highlighted : undefined}
             className={'egg-row egg-record' + (matched ? ' live' : '')}>
             {r.evidence && photo ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}

@@ -45,6 +45,8 @@
   "height.remaining": "剩余升降",
   "height.rejoin": "接回目标高度",
   "exit.title": "正在关闭工作台",
+  "exit.failed": "工作台未能正常关闭",
+  "exit.check": "后台任务收尾或数据保存时出错，请检查运行日志。",
   "exit.draining": "正在停止任务、释放按键并等待后台请求结束…",
   "exit.saving": "正在关闭采集并保存进度和运行记录…",
   "exit.logs": "正在写入最后的退出记录…",

@@ -12,7 +12,11 @@ internal sealed partial class Shell
     internal void BeginSessionExit()
     {
         if (_closing.IsCancellationRequested) return;
-        IsEnabled = false;
+        try { IsEnabled = false; }
+        catch (System.ComponentModel.Win32Exception error) when (_workspace != null)
+        {
+            _workspace.RecordSession($"exit.disable {Apap.Core.RecentLog.ExceptionDetail(error)}", true);
+        }
         _workspace?.BeginShutdown();
         try { _closing.Cancel(); }
         catch (AggregateException error) { System.Diagnostics.Trace.TraceError("Cancel shell: {0}", error); }

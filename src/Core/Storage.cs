@@ -111,6 +111,7 @@ public sealed class RecentLog : IDisposable
         var cause = error.GetBaseException();
         var method = cause.TargetSite;
         string code = $"{cause.GetType().Name} 0x{cause.HResult:X8}";
+        if (cause is System.ComponentModel.Win32Exception native) code += $" win32={native.NativeErrorCode}";
         return method == null ? code : $"{code} {method.DeclaringType?.FullName}.{method.Name}";
     }
 

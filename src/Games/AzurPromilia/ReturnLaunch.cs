@@ -4,7 +4,7 @@ namespace Apap.Games.AzurPromilia;
 
 // All decisions are local to one observed return. Repeat the check after walking and braking.
 internal sealed class ReturnLaunch(FlightTerrain terrain, GroundPlanner planner, FlightSpeed speed,
-    WorldPoint anchor, double target, long now, bool sprinting)
+    WorldPoint anchor, double target, long now)
 {
     internal const int MaxDistance = 80;
     private const int WalkRadius = 20;
@@ -17,7 +17,7 @@ internal sealed class ReturnLaunch(FlightTerrain terrain, GroundPlanner planner,
         if (terrain.Landing(terrain.CellAt(here)) is not { } pad) return "noPad";
         double launch = pad.Height + Altitude.TakeoffHeight;
         if (launch > target) return "launchHeight";
-        double hold = Altitude.Hold(speed, target - launch, now, sprinting);
+        double hold = Altitude.Hold(speed, target - launch, now);
         if (!double.IsFinite(hold) || Math.Abs(hold) > 15) return "liftBudget";
         if (!planner.Clear(here, anchor)) return "fence";
         if (distance > 3 && !terrain.Approach(here, anchor, hold == 0 ? launch : target)) return "approach";

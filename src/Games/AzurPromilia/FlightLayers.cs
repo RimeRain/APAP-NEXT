@@ -194,9 +194,9 @@ internal sealed class FlightLayers(Func<WorldPoint, WorldPoint> scene, Func<Worl
             var p = points[i];
             double seconds = p.AltitudeSeconds;
             double length = i + 1 < points.Length ? atlas.DistanceMeters(p.Position, points[i + 1].Position) : 0;
-            double next = z + (p.HoldMeters ?? FlightSpeed.Meters(seconds, p.AltitudeMode));
+            double next = z + (p.HoldMeters ?? FlightSpeed.ReferenceMeters(seconds, p.AltitudeMode));
             double At(double d) => p.AltitudeMode != AltitudeMode.Smooth || d >= distance + length ? next :
-                z + FlightSpeed.Meters(Math.CopySign(Math.Clamp((d - distance) / FlightSpeed.ForwardAtReference,
+                z + FlightSpeed.ReferenceMeters(Math.CopySign(Math.Clamp((d - distance) / FlightSpeed.ForwardAtReference,
                     0, Math.Abs(seconds)), seconds), AltitudeMode.Smooth);
             for (int j = Find(distance); j < bands.Count && bands[j].Start <= distance + length + 1e-7; j++)
             {

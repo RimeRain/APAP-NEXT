@@ -138,22 +138,22 @@ internal static partial class Program
         foreach (int sign in new[] { 1, -1 })
         {
             FarmAction Meters(double delta, AltitudeMode mode) =>
-                RouteMovement.Lift(Math.Round(FlightSpeed.Seconds(delta, mode), 8), mode) with { HoldMeters = Math.Abs(delta) };
-            var moving = Meters(sign * 5.9, AltitudeMode.Smooth);
+                RouteMovement.Lift(Math.Round(FlightSpeed.ReferenceSeconds(delta, mode), 8), mode) with { HoldMeters = Math.Abs(delta) };
+            var moving = Meters(sign * (1.06 * 8 / Math.Sqrt(2)), AltitudeMode.Smooth);
             var stop = Meters(-sign * 8, AltitudeMode.Stop);
             var stored = Open(Json(five with { Points = [five.Points[0], a with { Actions = [moving] },
                 b with { Actions = [stop, new("dismount")] }] }));
             var leg = MixedRoute.Commands(stored, 2).ToArray();
-            Check(stored.PreviewReason() == null && leg[0].Target.HoldMeters == sign * 5.9 &&
+            Check(stored.PreviewReason() == null && leg[0].Target.HoldMeters == sign * (1.06 * 8 / Math.Sqrt(2)) &&
                 leg[1].Target.HoldMeters == -sign * 8 && leg[2].Target.HoldMeters == null &&
                 MixedRoute.Commands(stored, 1).All(c => c.Target.HoldMeters == null),
                 "meter commands follow the departing air leg and the stationary stop exactly once");
             var panel = new FlightSpeed(new(800, 800, false, DateTimeOffset.UtcNow));
             foreach (var (_, target) in leg.Take(2))
             {
-                var hold = new VerticalMotion().StartRoute(panel, 1, false, target.AltitudeSeconds, target.AltitudeMode,
+                var hold = new VerticalMotion().StartRoute(panel, 1, target.AltitudeSeconds, target.AltitudeMode,
                     residual: target.HoldMeters);
-                Check(Math.Abs(hold.Hold) == 1 && hold.Meters == target.HoldMeters,
+                Check(Math.Abs(Math.Abs(hold.Hold) - 1) < 1e-9 && hold.Meters == target.HoldMeters,
                     "explicit farm displacement uses the same fixed panel calibration as patrol");
             }
             foreach (var invalid in new[] { moving with { HoldMeters = -5.9 }, moving with { Seconds = 7 },

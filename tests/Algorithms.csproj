@@ -72,6 +72,9 @@
     <Compile Include="../src/Games/AzurPromilia/PatrolDuration.cs" Link="PatrolDuration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/VerticalMotion.cs" Link="VerticalMotion.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightSpeed.cs" Link="FlightSpeed.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/FlightSpeed.Vertical.cs" Link="FlightSpeed.Vertical.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/LegacyFlight.cs" Link="LegacyFlight.cs"/>
+    <EmbeddedResource Include="../src/Games/AzurPromilia/flightCalibration.json" LogicalName="flightCalibration.json"/>
     <Compile Include="../src/Games/AzurPromilia/FlightPlanner.cs" Link="FlightPlanner.cs"/>
     <Compile Include="../src/Games/AzurPromilia/FlightLayers.cs" Link="FlightLayers.cs"/>
     <Compile Include="../src/Plugins/DailyChests/ChestContracts.cs" Link="DailyChests/ChestContracts.cs"/>

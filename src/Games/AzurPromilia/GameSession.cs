@@ -37,8 +37,7 @@ public sealed partial class GameSession : IDisposable
     public (int Milliseconds, double Meters) StationaryAdjustment(long now, double delta, int limitMs) =>
         VerticalMotion.Adjustment(Speed, now, delta, limitMs, Hud.Sprinting);
     public double StationaryRise(long start, int milliseconds) =>
-        Speed.SurveyDelta(start, start, start + milliseconds, AltitudeMode.Stop, true,
-            Hud.Sprinting ? null : Speed.MeasuredRate(AltitudeMode.Stop, start));
+        Speed.ChestDelta(start, milliseconds, true, Hud.Sprinting);
     public void ConfirmLaunch(long at) => Speed.Launch(at);
     public SpatialTrack Spatial { get; }
     internal FlightHud Hud { get; }

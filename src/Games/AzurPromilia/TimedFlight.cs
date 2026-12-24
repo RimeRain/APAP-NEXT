@@ -320,7 +320,7 @@ public sealed partial class TimedFlight : IRouteTravel
                     run.Log.Add("nav.flightTailSkipped", $"point={_index + 1} remaining={left:F4}m Z={EstimatedZ:F2}");
                 else if (left != 0)
                 {
-                    if (!_game.Speed.FitsHold(left, AltitudeMode.Stop, run.NowMs, _game.Hud.Sprinting))
+                    if (!_game.Speed.FitsHold(left, AltitudeMode.Stop, run.NowMs))
                         return Skip(run, "nav.heightUnavailable");
                     StartVertical(0, AltitudeMode.Stop, run, 0, residual: left);
                     _arrived = true;
@@ -372,10 +372,10 @@ public sealed partial class TimedFlight : IRouteTravel
     private void StartVertical(double seconds, AltitudeMode mode, RunContext run, double extra, double? residual = null, bool final = false)
     {
         long at = run.NowMs;
-        var action = _vertical.StartRoute(_game.Speed, at, _game.Hud.Sprinting, seconds, mode, extra, residual, final, _height);
+        var action = _vertical.StartRoute(_game.Speed, at, seconds, mode, extra, residual, final, _height);
         _actionMode = action.Mode;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode={_actionMode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={action.Hold:F3}s extra={extra:F1}m " +
-            $"estimate={action.Meters:F3} rate={_vertical.Rate:F2} " +
+            $"estimate={action.Meters:F3} " +
             $"panel={_game.Speed.Estimate?.Panel.ToString() ?? "fallback"} tp={_position.Teleported} launched={_launchedAt != 0}");
     }
 
@@ -414,7 +414,7 @@ public sealed partial class TimedFlight : IRouteTravel
             delta = TargetLift(point, _index, EstimatedZ);
             if (delta is double meters)
             {
-                if (!_game.Speed.FitsHold(meters, _lastPoint ? AltitudeMode.Stop : point.AltitudeMode, run.NowMs, _game.Hud.Sprinting))
+                if (!_game.Speed.FitsHold(meters, _lastPoint ? AltitudeMode.Stop : point.AltitudeMode, run.NowMs))
                     return Skip(run, "nav.heightUnavailable");
             }
             else run.Log.Add("nav.targetFallback", $"point={_index + 1}");

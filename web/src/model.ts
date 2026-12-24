@@ -219,8 +219,6 @@ export type Snapshot = {
   screenshotKeyReady?: boolean
   learnedTurn?: number
   flightSpeed?: number | null
-  flightStopRate?: number | null
-  flightMovingRate?: number | null
   explore?: ExploreOptions
   coverage?: Point[]
   workflow?: import('./workflowPlan').FlowProgress | null

@@ -640,7 +640,7 @@ public sealed partial class GroundTravel : IRouteTravel
             if (lease == 0 || !_movement.Cruising(now)) return;
             _movingDelta = limit - start;
             if (Math.Abs(_movingDelta) <= target.Vertical!.Tolerance ||
-                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now, _game.Hud.Sprinting) is not double seconds)
+                _game.Speed.DurationForDistance(_movingDelta, AltitudeMode.Smooth, now) is not double seconds)
             {
                 _movingLimit = null;
                 return;
@@ -648,8 +648,7 @@ public sealed partial class GroundTravel : IRouteTravel
             _movingStart = now;
             int duration = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
             _movingEnd = now + duration;
-            _movingAction = new(_movingDelta, AltitudeMode.Smooth, duration,
-                _game.Hud.Sprinting ? null : _game.Speed.MeasuredRate(AltitudeMode.Smooth, now));
+            _movingAction = new(_movingDelta, AltitudeMode.Smooth, duration);
             run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s");
         }
         else if (lease == 0 || now > _movingUntil || now >= _movingEnd || (_movingDelta > 0 ? start >= limit : start <= limit))
@@ -712,7 +711,7 @@ public sealed partial class GroundTravel : IRouteTravel
             if (!_atDestination || _position.Position.DistanceTo(point.Position) > point.Radius)
                 return Arrival.Approaching;
         }
-        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly, _game.Hud.Sprinting) is not { } plan)
+        if (VerticalMotion.Plan(_game.Speed, now, delta, tolerance, _adjustments, climbOnly) is not { } plan)
             return Skip(run, "nav.heightUnavailable");
         if (plan.Seconds == 0) return null;
         _movement.Halt(run, true);

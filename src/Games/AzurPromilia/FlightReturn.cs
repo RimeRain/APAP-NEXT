@@ -145,11 +145,11 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
     }
 
     private ReturnLaunch LaunchAt(WorldPoint point, double target, long now) =>
-        new(_terrain, _planner, _game.Speed, point, target, now, _game.Hud.Sprinting);
+        new(_terrain, _planner, _game.Speed, point, target, now);
 
     private Arrival Correct(WorldPoint here, double measured, double target, RunContext run, bool fine = false)
     {
-        double hold = Altitude.Hold(_game.Speed, target - measured, run.NowMs, _game.Hud.Sprinting, fine);
+        double hold = Altitude.Hold(_game.Speed, target - measured, run.NowMs, fine);
         if (!double.IsFinite(hold) || Math.Abs(hold) > 15) return Review(run, "liftBudget");
         if (hold != 0 && !_terrain.CanAdjust(here, measured, target) &&
             (Point is not { } anchor || _terrain.Distance(here, anchor) > 4 ||

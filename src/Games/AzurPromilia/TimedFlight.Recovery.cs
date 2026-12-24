@@ -85,7 +85,7 @@ public sealed partial class TimedFlight
         }
         if (_vertical.Pending && _vertical.HasDisplacement)
         {
-            if (!_game.Speed.FitsHold(remainder, _actionMode, run.NowMs, _game.Hud.Sprinting))
+            if (!_game.Speed.FitsHold(remainder, _actionMode, run.NowMs))
                 return Skip(run, "nav.heightUnavailable");
             _vertical.Clear();
             if (Math.Abs(remainder) > .01)

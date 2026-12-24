@@ -38,7 +38,7 @@ internal static partial class Program
                 double seconds = p.AltitudeSeconds;
                 if (p.AltitudeMode == AltitudeMode.Smooth)
                     seconds = Math.CopySign(Math.Min(Math.Abs(seconds), (x - p.X) / FlightSpeed.ForwardAtReference), seconds);
-                z += FlightSpeed.Meters(seconds, p.AltitudeMode);
+                z += FlightSpeed.ReferenceMeters(seconds, p.AltitudeMode);
             }
             return z;
         }
@@ -113,7 +113,7 @@ internal static partial class Program
         var manual = Line(0, 100, 200, 300, 400);
         var way = manual.Points;
         way[0] = way[0] with { AltitudeSeconds = .05 };
-        way[1] = way[1] with { HoldMeters = 14.12345678, AltitudeSeconds = FlightSpeed.Seconds(14.12345678) };
+        way[1] = way[1] with { HoldMeters = 14.12345678, AltitudeSeconds = FlightSpeed.ReferenceSeconds(14.12345678) };
         way[2] = way[2] with { AltitudeMode = AltitudeMode.Smooth, HoldTarget = new(1, AboveGround: 10) };
         way[3] = way[3] with { HoldMeters = 0 };
         var kept = FlightPlanner.Generate(manual, atlas, p => 100 + p.X / 20, 35)!;
@@ -133,7 +133,7 @@ internal static partial class Program
         var drop = scaledPlan.Route.Points[1];
         Check(scaledPlan.Route.Points[^1] is { X: 84, Radius: 4.2 } && drop.AltitudeMode == AltitudeMode.Smooth &&
             Math.Abs((84 - drop.X - 4.2 - drop.Radius) / felis.UnitsPerMeter -
-                Math.Abs(FlightSpeed.Seconds(-30, AltitudeMode.Smooth)) * FlightSpeed.ForwardAtReference) < 1e-6,
+                Math.Abs(FlightSpeed.ReferenceSeconds(-30, AltitudeMode.Smooth)) * FlightSpeed.ForwardAtReference) < 1e-6,
             "Felis budgets in scene metres and stores XY and radii in map units");
         var legacy = Line(0, 100) with { FlightReference = null };
         legacy.Points[1] = legacy.Points[1] with { Vertical = new(4, Z: 150) };

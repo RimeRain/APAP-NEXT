@@ -320,8 +320,6 @@ internal sealed partial class Workbench : IAsyncDisposable
             RetentionRevision = _journal.RetentionRevision,
             LearnedTurn = _turn.Estimate.Learned,
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
-            FlightStopRate = _flightSpeed.MeasuredRate(AltitudeMode.Stop, Environment.TickCount64),
-            FlightMovingRate = _flightSpeed.MeasuredRate(AltitudeMode.Smooth, Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [], HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,

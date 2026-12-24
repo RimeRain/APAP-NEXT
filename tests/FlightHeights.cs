@@ -60,15 +60,15 @@ internal static partial class Program
         var valleyHeight = new FlightHeight(valleySpeed);
         valleyHeight.Restore(106.6, 0);
         var valleyLift = new VerticalMotion();
-        valleyLift.StartRoute(valleySpeed, 0, false, 4.3, AltitudeMode.Smooth, tracker: valleyHeight);
+        valleyLift.StartRoute(valleySpeed, 0, 4.3, AltitudeMode.Smooth, tracker: valleyHeight);
         for (int at = 0; at < 4206; at += 300) valleyLift.Pulse(at, 300);
         valleyLift.StopPulse(4206);
         double valleyTail = valleyLift.RemainingMeters;
         valleyLift.Cancel();
-        Check(Math.Abs(valleyTail - 1.01717) < .00001 && VerticalMotion.SmallTimedTail(
+        Check(Math.Abs(valleyTail - (4.373 - 4.206) * 8.84 / Math.Sqrt(2)) < .00001 && VerticalMotion.SmallTimedTail(
             new(0, 0, AltitudeSeconds: 4.3, AltitudeMode: AltitudeMode.Smooth), valleyHeight.ExecutedMeters, valleyTail) &&
-            Math.Abs(valleyHeight.Read(5600).Z!.Value - 130.54703) < .00001 && !valleyLift.Settling(4600),
-            "valley 007: skip 458ms tail without claiming unflown height or waiting for a stationary pulse");
+            Math.Abs(valleyHeight.Read(5600).Z!.Value - (106.6 + 4.266 * 8.84 / Math.Sqrt(2))) < .00001 && !valleyLift.Settling(4600),
+            "valley 007: skip small tail without claiming unflown height or waiting for a stationary pulse");
         PinSurfaces();
         var speed = new FlightSpeed();
         Check(Altitude.Resolve(153.3, .4, 39, .5, 153.3) == 192.3, "measured flag altitude");
@@ -96,7 +96,7 @@ internal static partial class Program
         var relativePoint = new Waypoint(10, 20, Vertical: new(2, AboveGround: 12));
         Check(relativePoint.Vertical!.Absolute(null) == null && relativePoint.Vertical!.Absolute(-20) == -8,
             "resolve clearance at the waypoint, never assume sea level for missing terrain");
-        Check(speed.DurationForDistance(260, AltitudeMode.Stop, 0) is > 30 &&
+        Check(speed.DurationForDistance(279, AltitudeMode.Stop, 0) is > 30 &&
             speed.DurationForDistance(-258, AltitudeMode.Stop, 0) is < 0, "preserve full PR44 duration above 30 seconds");
         Check(VerticalMotion.MovingLimit(100, 120, 98, 1) == 120 &&
             VerticalMotion.MovingLimit(120, 100, 98, 1) == 104, "climb above ridge before moving; finish descent after arrival");
@@ -105,11 +105,11 @@ internal static partial class Program
             "missing terrain, ridge or negligible change cannot start moving input");
         foreach (int sign in new[] { -1, 1 })
         {
-            var budget = new FlightDisplacement(sign * 12, AltitudeMode.Smooth, 2000, null);
-            double dead = sign > 0 ? .28 : .19;
+            var budget = new FlightDisplacement(sign * 12, AltitudeMode.Smooth, 2000);
+
             Check(budget.PlannedRemaining(0) == sign * 12 && budget.PlannedRemaining(3000) == 0 &&
-                Math.Abs(budget.PlannedRemaining(1000) - sign * 12 / (2 - dead)) < 1e-9,
-                "partial moving budget charges startup once in the commanded direction");
+                Math.Abs(budget.PlannedRemaining(1000) - sign * 12 / 2.06) < 1e-9,
+                "partial moving budget counts the bonus once in the commanded direction");
         }
         foreach (double delta in new[] { 16.89, -18.88 })
         {
@@ -144,24 +144,24 @@ internal static partial class Program
             for (int i = 0; i < parts; i++)
             {
                 var lift = new VerticalMotion();
-                double meters = direction * (mode == AltitudeMode.Stop ? 128 : 94.4) / parts;
-                var action = lift.StartRoute(fixedMount, 0, false, 0, mode, residual: meters);
+                double meters = direction * (mode == AltitudeMode.Stop ? 128 : (16 + .06 * parts) * 8 / Math.Sqrt(2)) / parts;
+                var action = lift.StartRoute(fixedMount, 0, 0, mode, residual: meters);
                 Check(Math.Abs(action.Hold - direction * 16d / parts) < 1e-8,
                     "fixed-speed displacement does not reapply reference startup loss");
                 int end = 16000 / parts;
                 for (int ms = 0; ms < end; ms += 100) lift.Pulse(ms);
                 Check(lift.Pulse(end) == 0 && !lift.Pending, "vertical hold completes within the segment");
-                total += lift.CountedSeconds * lift.Rate!.Value;
+                total += FlightSpeed.ReferenceMeters(lift.CountedSeconds, mode) * 8 / 9;
             }
-            Check(Math.Abs(total - direction * (mode == AltitudeMode.Stop ? 128 : 94.4)) < 1e-8,
+            Check(Math.Abs(total - direction * (mode == AltitudeMode.Stop ? 128 : (16 + .06 * parts) * 8 / Math.Sqrt(2))) < 1e-8,
                 "fixed-speed rise and descent give the same displacement across segment splits");
         }
-        Check(fixedMount.FitsHold(240, AltitudeMode.Stop, 0, false) &&
-            fixedMount.FitsHold(-240.01, AltitudeMode.Stop, 0, false) &&
-            speed.FitsHold(FlightSpeed.Meters(-30, AltitudeMode.Smooth), AltitudeMode.Smooth, 0, false) &&
-            speed.FitsHold(FlightSpeed.Meters(30.1, AltitudeMode.Smooth), AltitudeMode.Smooth, 0, false),
+        Check(fixedMount.FitsHold(240, AltitudeMode.Stop, 0) &&
+            fixedMount.FitsHold(-240.01, AltitudeMode.Stop, 0) &&
+            speed.FitsHold(FlightSpeed.ReferenceMeters(-30, AltitudeMode.Smooth), AltitudeMode.Smooth, 0) &&
+            speed.FitsHold(FlightSpeed.ReferenceMeters(30.1, AltitudeMode.Smooth), AltitudeMode.Smooth, 0),
             "measured and reference holds cross 30 seconds");
-        var lastLift = new VerticalMotion().StartRoute(fixedMount, 0, false, 0, AltitudeMode.Smooth,
+        var lastLift = new VerticalMotion().StartRoute(fixedMount, 0, 0, AltitudeMode.Smooth,
             residual: -8, final: true);
         Check(lastLift is { Mode: AltitudeMode.Stop, Hold: -1, Meters: -8 },
             "a final explicit displacement brakes even when the input is already meters");
@@ -169,14 +169,14 @@ internal static partial class Program
         foreach (int sign in new[] { -1, 1 })
         {
             var mount = new FlightSpeed(new(panel, panel, false, DateTimeOffset.UtcNow));
-            var final = new VerticalMotion().StartRoute(mount, 0, false, sign * 2, AltitudeMode.Smooth, final: true);
-            double expected = FlightSpeed.Meters(sign * 2, AltitudeMode.Smooth);
+            var final = new VerticalMotion().StartRoute(mount, 0, sign * 2, AltitudeMode.Smooth, final: true);
+            double expected = FlightSpeed.ReferenceMeters(sign * 2, AltitudeMode.Smooth);
             Check(final.Mode == AltitudeMode.Stop && Math.Abs(final.Meters - expected) < .01 &&
-                final.Hold == mount.ForMeters(expected, AltitudeMode.Stop, 0, mount.MeasuredRate(AltitudeMode.Stop, 0)),
+                final.Hold == mount.ForMeters(expected, AltitudeMode.Stop, 0),
                 "terminal moving command brakes without changing its signed displacement");
             var moving = new VerticalMotion();
-            var action = moving.StartRoute(mount, 0, false, sign * 2, AltitudeMode.Smooth);
-            Check(action.Hold == mount.SurveyDuration(sign * 2, AltitudeMode.Smooth, 0) &&
+            var action = moving.StartRoute(mount, 0, sign * 2, AltitudeMode.Smooth);
+            Check(action.Hold == mount.Duration(sign * 2, AltitudeMode.Smooth, 0) &&
                 action.Mode == AltitudeMode.Smooth && Math.Sign(action.Meters) == sign,
                 "shared moving hold uses the signed route duration and the current panel");
             Check(moving.Pulse(0, 0) == 0 && moving.Pulse(1000, 140) == 140 &&
@@ -187,15 +187,15 @@ internal static partial class Program
                 Math.Abs(moving.CountedSeconds - sign * .49) < 1e-9, "resume a partial moving command");
             double left = moving.RemainingMeters;
             moving.Cancel();
-            var tail = moving.StartRoute(mount, 7400, false, 0, AltitudeMode.Stop, residual: left);
+            var tail = moving.StartRoute(mount, 7400, 0, AltitudeMode.Stop, residual: left);
             Check(Math.Abs(left) < Math.Abs(action.Meters) && Math.Sign(left) == sign &&
-                tail.Hold == mount.ForMeters(left, AltitudeMode.Stop, 7400, mount.MeasuredRate(AltitudeMode.Stop, 7400)),
+                tail.Hold == mount.ForMeters(left, AltitudeMode.Stop, 7400),
                 "a short leg converts just the remaining height to a stationary hold");
         }
         var telemetry = new VerticalMotion();
         var shared = new FlightHeight(fixedMount);
         shared.Restore(null, 6);
-        telemetry.StartRoute(fixedMount, 100, false, 0, AltitudeMode.Stop, residual: -8, tracker: shared);
+        telemetry.StartRoute(fixedMount, 100, 0, AltitudeMode.Stop, residual: -8, tracker: shared);
         telemetry.Pulse(100, 200);
         var partial = shared.Preview(200, "timed");
         Check(partial.Z == null && Math.Abs(partial.DeltaZ!.Value - 5.2) < 1e-9 && Math.Abs(partial.VerticalSpeed!.Value + 8) < 1e-9 &&
@@ -237,20 +237,21 @@ internal static partial class Program
             var routeHeight = new FlightHeight(speed);
             routeHeight.Restore(100, FlightHeight.GroundRise - FlightHeight.HoverLift);
             var leg = new VerticalMotion();
-            leg.StartRoute(speed, 0, false, 0, AltitudeMode.Stop, extra: FlightHeight.HoverLift, tracker: routeHeight);
+            leg.StartRoute(speed, 0, 0, AltitudeMode.Stop, extra: FlightHeight.HoverLift, tracker: routeHeight);
             for (int t = 0; leg.Pending; t += 200) leg.Pulse(t);
             Check(Math.Abs(routeHeight.Z!.Value - 105.7) < .005, "hover compensation restores the launch rise exactly once");
-            var cruise = leg.StartRoute(speed, 2000, false, sign * 3, AltitudeMode.Smooth, tracker: routeHeight);
+            double afterLaunch = routeHeight.Z!.Value;
+            var cruise = leg.StartRoute(speed, 2000, sign * 3, AltitudeMode.Smooth, tracker: routeHeight);
             leg.Pulse(2000, 300);
             leg.Pulse(2200, 300);
             leg.StopPulse(2450);
             double rest = leg.RemainingMeters;
-            Check(Math.Abs(routeHeight.Z!.Value + rest - 105.7 - cruise.Meters) < .005,
+            Check(Math.Abs(routeHeight.Z!.Value + rest - afterLaunch - cruise.Meters) < .005,
                 "partial forward lease and remaining lift share one signed budget");
             leg.Cancel();
-            leg.StartRoute(speed, 3000, false, 0, AltitudeMode.Stop, residual: rest, tracker: routeHeight);
+            leg.StartRoute(speed, 3000, 0, AltitudeMode.Stop, residual: rest, tracker: routeHeight);
             for (int t = 3000; leg.Pending; t += 250) leg.Pulse(t);
-            Check(Math.Abs(routeHeight.Z!.Value - 105.7 - cruise.Meters) < .005, "braking consumes only the unflown tail");
+            Check(Math.Abs(routeHeight.Z!.Value - afterLaunch - cruise.Meters) < .005, "braking consumes only the unflown tail");
         }
         foreach (int sign in new[] { -1, 1 })
         foreach (int panel in new[] { 800, 900 })
@@ -259,7 +260,7 @@ internal static partial class Program
             var estimate = new FlightHeight(motor);
             estimate.Restore(100, 0);
             var timed = new VerticalMotion();
-            var command = timed.StartRoute(motor, 0, false, sign * 3, AltitudeMode.Stop, tracker: estimate);
+            var command = timed.StartRoute(motor, 0, sign * 3, AltitudeMode.Stop, tracker: estimate);
             timed.Pulse(0);
             timed.Pulse(300);
             timed.Advance(500);
@@ -267,15 +268,13 @@ internal static partial class Program
             timed.Pulse(600);
             timed.Pulse(900);
             timed.StopPulse(1000);
-            double rate = panel == 800 ? 8 : sign > 0 ? 8.74 : 8.72;
-            double startup = panel == 800 ? 0 : sign > 0 ? .34 : .36;
-            double flown = sign * rate * (.5 - startup + .5 * .8);
+            double flown = sign * panel / 100d * (.5 + .5 * .8);
             Check(Math.Abs(estimate.Z!.Value - 100 - flown) < 1e-8 &&
                 Math.Abs(timed.RemainingMeters + flown - command.Meters) < 1e-8,
                 "timed leases split a speed change inside a pulse and retain the actual residual");
             double tail = timed.RemainingMeters;
             timed.Cancel();
-            timed.StartRoute(motor, 4000, false, 0, AltitudeMode.Stop, residual: tail, tracker: estimate);
+            timed.StartRoute(motor, 4000, 0, AltitudeMode.Stop, residual: tail, tracker: estimate);
             for (int t = 4000; timed.Pending; t += 200) timed.Pulse(t);
             Check(Math.Abs(estimate.Z!.Value - 100 - command.Meters) < .005,
                 "rejoin consumes the residual at the new speed without charging the pause");
@@ -295,17 +294,17 @@ internal static partial class Program
             Math.Abs(fixedMount.Duration(3, AltitudeMode.Stop, 0, 3) -
                 fixedMount.Duration(3, AltitudeMode.Stop, 0) - .375) < .00001,
             "fixed 800 hover correction matches standalone and appended holds");
-        foreach (var (mode, rate) in new[] { (AltitudeMode.Stop, 8d), (AltitudeMode.Smooth, 5.9) })
+        foreach (var (mode, rate) in new[] { (AltitudeMode.Stop, 8d), (AltitudeMode.Smooth, 1.06 * 8 / Math.Sqrt(2)) })
         {
             Check(fixedMount.DurationForDistance(-rate, mode, 0) is double seconds && Math.Abs(seconds + 1) < 1e-12 &&
                 Math.Abs(fixedMount.VerticalDelta(0, 0, 1000, VerticalDirection.Down, mode) + rate) < .00001 &&
                 Math.Abs(fixedMount.VerticalDelta(0, 0, 100, VerticalDirection.Up, mode) - rate / 10) < .00001,
                 "fixed 800 integrates the entire hold and inverts signed displacement");
         }
-        Check(fixedMount.DurationForDistance(5.9 * 30, AltitudeMode.Smooth, 0) is > 29.999999 &&
-            fixedMount.DurationForDistance(5.9 * 30 + .01, AltitudeMode.Smooth, 0) is > 30,
+        Check(fixedMount.DurationForDistance(30.06 * 8 / Math.Sqrt(2), AltitudeMode.Smooth, 0) is > 29.999999 &&
+            fixedMount.DurationForDistance(30.06 * 8 / Math.Sqrt(2) + .01, AltitudeMode.Smooth, 0) is > 30,
             "fixed calibration keeps the excess beyond 30 seconds");
-        Check(new FlightDisplacement(5.9, AltitudeMode.Smooth, 1000, 5.9).PlannedRemaining(500) == 2.95, "measured partial flight budget");
+        Check(new FlightDisplacement(5.9, AltitudeMode.Smooth, 1000).PlannedRemaining(500) == 2.95, "measured partial flight budget");
         double maxFlagError = 0;
         foreach (var (ms, segments, observed) in new[] { (16004,1,91), (16037,2,92), (16050,4,93),
             (16055,8,94), (16014,1,91), (16073,8,94), (12014,1,69), (12150,12,72) })
@@ -314,10 +313,10 @@ internal static partial class Program
             for (int i = 0; i < segments; i++)
                 predicted += fixedMount.VerticalDelta(0, 0, ms / segments + (i < ms % segments ? 1 : 0),
                     VerticalDirection.Up, AltitudeMode.Smooth);
-            Check(Math.Abs(predicted - 5.9 * ms / 1000) < 1e-9, "fixed 800 matches timed flight across split holds");
+            Check(Math.Abs(predicted - (ms / 1000d + .06 * segments) * 8 / Math.Sqrt(2)) < 1e-9, "fixed 800 matches timed flight across split holds");
             maxFlagError = Math.Max(maxFlagError, Math.Abs(predicted - observed));
         }
-        Close(maxFlagError, 3.4826, "document the fixed 800 model's largest deviation from historical flags");
+        Check(maxFlagError < 1, "SW4, SW5 and SW7 stay within one metre of all eight measured flags");
         var limited = VerticalMotion.Adjustment(fixedMount, 0, 8, 500);
         var sprint = VerticalMotion.Adjustment(fixedMount, 0, 8, 500, sprinting: true);
         Check(limited == (500, 4d) && sprint.Milliseconds == 500 &&
@@ -326,7 +325,7 @@ internal static partial class Program
         fixedMount.Food(.8);
         fixedMount.Food(.8);
         fixedMount.Food(.8);
-        Check(Math.Abs(fixedMount.VerticalDelta(0, 0, 1000, VerticalDirection.Up, AltitudeMode.Stop) - .66 * 8.74 * 640 / 900) < 1e-9, "food excludes fixed calibration at launch");
+        Check(Math.Abs(fixedMount.VerticalDelta(0, 0, 1000, VerticalDirection.Up, AltitudeMode.Stop) - 6.4) < 1e-9, "food excludes fixed calibration at launch");
         Check(VerticalMotion.Plan(speed, 0, -12, 1, 0, true)?.Seconds == 0 &&
             VerticalMotion.Plan(speed, 0, -12, 1, 0, false)?.Seconds < 0, "defer descent until inside the measured circle");
         Check(VerticalMotion.Plan(speed, 0, 2, 2, 3, false)?.Seconds == 0 &&
@@ -339,20 +338,20 @@ internal static partial class Program
         foreach (int sign in new[] { -1, 1 })
         {
             Check(VerticalMotion.Plan(speed, 0, sign * 260, .1, 0, false) is { } plan &&
-                Math.Abs(FlightSpeed.Meters(plan.Seconds, AltitudeMode.Stop) - sign * 260) < 1e-9,
+                Math.Abs(FlightSpeed.ReferenceMeters(plan.Seconds, AltitudeMode.Stop) - sign * 260) < 1e-9,
                 "long XYZ corrections use the full signed curve");
             var longMotion = new VerticalMotion();
-            var lift = longMotion.StartRoute(speed, 0, false, sign * 45, AltitudeMode.Stop);
+            var lift = longMotion.StartRoute(speed, 0, sign * 45, AltitudeMode.Stop);
             Check(Enumerable.Range(0, 100).All(i => longMotion.Pulse(i * 300) == 300), "bounded long hold lease");
             longMotion.Interrupt(30500);
-            Check(Math.Abs(longMotion.RemainingMeters - (lift.Meters - FlightSpeed.Meters(sign * 30, AltitudeMode.Stop))) < 1e-8 && longMotion.Pulse(40000) == 300,
+            Check(Math.Abs(longMotion.RemainingMeters - (lift.Meters - FlightSpeed.ReferenceMeters(sign * 30, AltitudeMode.Stop))) < 1e-8 && longMotion.Pulse(40000) == 300,
                 "interruption excludes the gap after the last lease");
             for (int t = 40300; t < 55000; t += 300) longMotion.Pulse(t);
             Check(longMotion.Pulse(55000) == 0 && !longMotion.Pending && longMotion.RemainingMeters == 0,
                 "resumed hold spends exactly the remaining 15 seconds");
         }
-        Check(!speed.FitsHold(double.MaxValue, AltitudeMode.Stop, 0, false) &&
-            !fixedMount.FitsHold(double.NaN, AltitudeMode.Smooth, 0, false), "reject overflowing or invalid holds");
+        Check(!speed.FitsHold(double.MaxValue, AltitudeMode.Stop, 0) &&
+            !fixedMount.FitsHold(double.NaN, AltitudeMode.Smooth, 0), "reject overflowing or invalid holds");
         var height = new FlightHeight(new FlightSpeed());
         height.Launch(100, FlightHeight.GroundRise);
         height.Hold(0, 1000, VerticalDirection.Up, AltitudeMode.Stop);
@@ -372,21 +371,21 @@ internal static partial class Program
         height.Launch(100, 5);
         Check(height.Read(1000) is { Z: 105, DeltaZ: 5, Mode: "precise" }, "launch offset counted once");
         height.Hold(1000, 300, VerticalDirection.Up, AltitudeMode.Stop);
-        Check(Math.Abs(height.Read(1050).Z!.Value - 105) < 1e-8 && height.Read(1100).VerticalSpeed == 0, "no displacement during startup");
+        Check(Math.Abs(height.Read(1050).Z!.Value - 105.45) < 1e-8 && Math.Abs(height.Read(1100).VerticalSpeed!.Value - 9) < 1e-8, "short holds have no dead time");
         Check(height.Read(1099) == default, "older frames cannot publish future displacement");
         height.Hold(1200, 300, VerticalDirection.Up, AltitudeMode.Stop);
         var first = height.Read(1500);
-        Check(Math.Abs(first.Z!.Value - (105 + .16 * 8.74)) < 1e-8 && height.Read(10000) == first,
+        Check(Math.Abs(first.Z!.Value - (105 + .5 * 9)) < 1e-8 && height.Read(10000) == first,
             "overlapping renewals count only once; no drift after expiry");
         height.Hold(10000, 300, VerticalDirection.Down, AltitudeMode.Stop);
         height.Release(10130);
-        Check(Math.Abs(height.Read(10500).Z!.Value - (105 + .16 * 8.74)) < 1e-8, "early release clips descent");
+        Check(Math.Abs(height.Read(10500).Z!.Value - (105 + .37 * 9)) < 1e-8, "early release clips descent");
         height.Hold(10600, 300, VerticalDirection.Down, AltitudeMode.Stop);
         height.Reset();
         Check(height.Read(11000) is { Z: null, Mode: "fast", DeltaZ: 0 }, "interruption discards anchor and lease");
         height.Hold(12000, 300, VerticalDirection.Up, AltitudeMode.Smooth);
         var relative = height.Read(13000);
-        Check(relative.Z == null && Math.Abs(relative.DeltaZ!.Value - .02 * 6.21) < 1e-8,
+        Check(relative.Z == null && Math.Abs(relative.DeltaZ!.Value - .318 * 9 / Math.Sqrt(2)) < 1e-8,
             "a new relative interval cannot restore the absolute reference");
         height.Launch(-20, 0);
         Check(height.Read(14000) is { Z: -20, Mode: "precise" }, "fresh calibration replaces prior displacement");

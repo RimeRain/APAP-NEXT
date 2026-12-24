@@ -15,9 +15,9 @@ public sealed partial class GroundTravel
     private bool StartLeg(RunContext run, long now)
     {
         double seconds = _target!.AltitudeSeconds;
-        if (_target.HoldMeters is double meters && !_game.Speed.FitsHold(meters, AltitudeMode.Smooth, now, _game.Hud.Sprinting))
+        if (_target.HoldMeters is double meters && !_game.Speed.FitsHold(meters, AltitudeMode.Smooth, now))
             return false;
-        var action = _vertical.StartRoute(_game.Speed, now, _game.Hud.Sprinting, seconds, AltitudeMode.Smooth,
+        var action = _vertical.StartRoute(_game.Speed, now, seconds, AltitudeMode.Smooth,
             residual: _target.HoldMeters);
         _plannedZ += action.Meters;
         _legMeters = action.Meters;
@@ -58,7 +58,7 @@ public sealed partial class GroundTravel
             return false;
         if (hold == 0) return true;
         if (Mixed)
-            _plannedZ += _vertical.StartRoute(_game.Speed, at, _game.Hud.Sprinting, seconds, AltitudeMode.Stop, extra).Meters;
+            _plannedZ += _vertical.StartRoute(_game.Speed, at, seconds, AltitudeMode.Stop, extra).Meters;
         else _vertical.Start(hold);
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
         return true;
@@ -67,9 +67,9 @@ public sealed partial class GroundTravel
     private Arrival FinishDisplacement(RunContext run, double meters)
     {
         long now = run.NowMs;
-        if (!_game.Speed.FitsHold(meters, AltitudeMode.Stop, now, _game.Hud.Sprinting))
+        if (!_game.Speed.FitsHold(meters, AltitudeMode.Stop, now))
             return Skip(run, "nav.heightUnavailable");
-        var action = _vertical.StartRoute(_game.Speed, now, _game.Hud.Sprinting, 0, AltitudeMode.Stop, residual: meters);
+        var action = _vertical.StartRoute(_game.Speed, now, 0, AltitudeMode.Stop, residual: meters);
         _plannedZ += action.Meters;
         _finishAfterVertical = true;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop delta={meters:F3}m hold={action.Hold:F3}s");

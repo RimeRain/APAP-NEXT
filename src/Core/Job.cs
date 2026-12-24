@@ -16,8 +16,15 @@ public sealed record Job(string Plugin, string RouteId = "", int Rounds = 1, boo
     ProductionOrder[]? Orders = null, bool AutoVisit = false, string[]? Lines = null, bool MillUntilEmpty = false,
     PartySlots? Party = null, FarmOverrides? FarmSettings = null, string[]? Targets = null)
 {
+    // The playlist copied into this step, independent of the plugin and the current subscription.
+    public PackVersion? SourcePack { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public JobPlan? Plan { get; init; }
+
+    // Keep route failures on this step through workflow binding and retries, not on a shared route ID.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DataError? StartError { get; init; }
 
     // Some activities derive their targets from the preceding job's journal entries.
     [System.Text.Json.Serialization.JsonIgnore]

@@ -5,6 +5,24 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GroundTravel
 {
+    private bool _lowerForLanding;
+
+    private Waypoint PrepareTransfer(Waypoint target, WorldPoint here, RunContext run)
+    {
+        _checkedLeg = true;
+        if (_plannedZ is not double start || !MixedRoute.AutomaticTransfer(_route, _index) ||
+            !_planner.Clear(here, target.Position) ||
+            _movement.Terrain?.Uphill(here, target.Position, start) is not { } plan) return target;
+        _lowerForLanding = MixedRoute.Steps(_route, _index).Length > 1;
+        if (plan.Stop > 0)
+            _plannedZ += _vertical.StartRoute(_game.Speed, run.NowMs, 0, AltitudeMode.Stop, residual: plan.Stop).Meters;
+        if (plan.Moving > 0)
+            _target = target with { HoldMeters = plan.Moving, AltitudeMode = AltitudeMode.Smooth,
+                AltitudeSeconds = FlightSpeed.ReferenceSeconds(plan.Moving, AltitudeMode.Smooth) };
+        run.Log.Add("nav.flightHold", $"point={_index + 1} auto=uphill z={start:F1} stop={plan.Stop:F1}m moving={plan.Moving:F1}m");
+        return _target!;
+    }
+
     // Only a timed departure compiled onto the next air command can opt in.
     // Stationary command segments (chests) and XYZ use their own arrival semantics.
     private double? _legMeters;
@@ -85,6 +103,14 @@ public sealed partial class GroundTravel
     private Arrival FinishFlight(Waypoint point, RunContext run, double extra = 0)
     {
         if (Spatial) return AdjustSpatial(run, point) ?? Arrival.Confirmed;
+        // A ridge can be far above the camp. Use the actual stop, not the
+        // waypoint centre, and lower only above a clear single surface.
+        if (_lowerForLanding && !OwesMovingHold && _plannedZ is double z &&
+            _movement.Terrain?.LandingDelta(_position.Position, z) is double delta)
+        {
+            _legMeters = null;
+            return FinishDisplacement(run, delta);
+        }
         if (MovingAction) return FinishLeg(run);
         if (_commandLaunch == null || point.AltitudeSeconds == 0 && extra == 0) return Arrival.Confirmed;
         _movement.Halt(run, true);

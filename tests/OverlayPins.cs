@@ -28,6 +28,18 @@ internal static partial class Program
             OverlayRegion.Card(["worldTitle", "danger", "felisCard"], "felis") == null &&
             OverlayRegion.Card(["worldTitle", "mapName.felis"], "felis") == null,
             "a regional title, unrelated card or danger prompt cannot trigger selection");
+        PixelRect label = new(30, 10, 200, 60), box = new(76, 21, 73, 27);
+        string[] names = ["abcd"];
+        var pieces = InteractionRows.Lines([new("ab", new(76, 21, 32, 27)), new("cd", new(112, 21, 37, 27))], label);
+        Check(OverlayRegion.RetryLabel(pieces, label, names) == box &&
+            OverlayRegion.RetryLabel([new("abxd", box)], label, names) == box,
+            "a split or one-character OCR error retains the actual bounds");
+        Check(OverlayRegion.RetryLabel([new("axyd", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abc", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abcd", box), new("abxd", box)], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abcd", box with { Y = 300 })], label, names) == null &&
+            OverlayRegion.RetryLabel([new("abxd", box, .3)], label, names) == null,
+            "never guess from short, ambiguous, outside or weak region text");
         Check(OverlayRegion.WrongRegion(["mapSwitch", "mapName.felis"], "sprout-valley") &&
             !OverlayRegion.WrongRegion(["mapSwitch", "mapName.felis", "mapName.sprout-valley"], "felis") &&
             !OverlayRegion.WrongRegion(["mapSwitch"], "felis"), "only an unambiguous wrong region forces the selector");

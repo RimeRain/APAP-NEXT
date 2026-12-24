@@ -114,6 +114,7 @@ public sealed partial class GroundTravel : IRouteTravel
         if (route.Flight && (Spatial || Mixed) && game.FlightTerrainFor(atlas) is { } terrain)
         {
             _movement.Terrain = terrain;
+            _movement.MixedFlight = Mixed;
             _return = new(game, _movement.Terrain, _movement, _planner, _position);
         }
         _anchors = Mixed ? [] : route.Points.Where(p => p.Teleport.HasValue).DistinctBy(p => p.Teleport).ToArray();
@@ -130,6 +131,7 @@ public sealed partial class GroundTravel : IRouteTravel
         var point = localStop ?? _route.Points[index];
         if (point.Teleport != null) _rotation.ResetGround();
         _target = point;
+        _lowerForLanding = false;
         _legMeters = null;
         _planner.Layers?.Target(point.Teleport != null, point.Teleport != null ? point.Height : null);
         _descentStop = null;
@@ -392,6 +394,9 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         _missingFlightAt = 0;
         if (RecoverEscape(here, target, scene, run) is { } escape) return escape;
+        if (Mixed && !Spatial && !_checkedLeg && scene.Flying && !scene.InCombat && !inRadius &&
+            target is { Travel: Travel.Air, AltitudeSeconds: 0 } && !_vertical.Pending)
+            target = PrepareTransfer(target, here, run);
         if (Spatial && _vertical.Pending && _goalZ is double goal &&
             _height?.Read(run.NowMs).Z is double z && _vertical.Reached(goal - z))
         {

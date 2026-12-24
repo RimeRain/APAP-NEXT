@@ -157,6 +157,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         {
             if (!hits.ContainsKey("sproutCard")) await RecognizeText("sproutLabel", token).ConfigureAwait(false);
             if (!hits.ContainsKey("felisCard")) await RecognizeText("felisLabel", token).ConfigureAwait(false);
+            if (OverlayRegion.Overview(hits.Keys) && hits.ContainsKey("sproutCard") != hits.ContainsKey("felisCard"))
+                await RetryRegionLabel(hits.ContainsKey("sproutCard") ? "felisCard" : "sproutCard", token).ConfigureAwait(false);
             if (hits.TryGetValue("sproutCard", out var first)) hits["mapName.sprout-valley"] = first;
             if (hits.TryGetValue("felisCard", out var second)) hits["mapName.felis"] = second;
         }
@@ -306,6 +308,28 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         return words;
     }
 
+    private async ValueTask RetryRegionLabel(string card, CancellationToken token)
+    {
+        if (!rules.Words.TryGetValue(card, out var rule) || rule.Exact || rule.Negative is { Length: > 0 }) return;
+        var area = Area(rule.Area);
+        if (area.Width < 2 || area.Height < 2) return;
+        // Changing the crop changes line segmentation in Windows OCR. Only the
+        // other card and the world header together authorize a tolerant retry.
+        int pad = area.Height / 4;
+        var crop = new PixelRect(area.X - pad, area.Y - pad, area.Width + 2 * pad, area.Height + 2 * pad).Intersect(content);
+        PixelRect? Match(IReadOnlyList<TextHit> words)
+        {
+            var lines = InteractionRows.Lines(words, crop).Select(line => line with { Text = MatchText(line.Text) });
+            return OverlayRegion.RetryLabel(lines, area, rule.Positive);
+        }
+        var bounds = Match(await ReadArea(frame, pixels, crop, true, token).ConfigureAwait(false));
+        // Only a missing world card gets a second engine. Other Windows OCR
+        // requests keep their usual reader and never load the optional model.
+        if (bounds == null && ocrEngine == "windows" && model?.Invoke()?.Read(pixels, crop, token) is { } local)
+            bounds = Match(local);
+        if (bounds.HasValue) hits[card] = bounds.Value;
+    }
+
     private async ValueTask RecognizeText(string scope, CancellationToken token, string[]? extraAreas = null, bool marker = false)
     {
         var area = Area(scope);
@@ -316,6 +340,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             : scope is not ("rideArea" or "interactArea");
         var words = await ReadArea(frame, pixels, area, allowFallback, token).ConfigureAwait(false);
 
+        if (scope is "sproutLabel" or "felisLabel" && words.Count > 1)
+            words = [.. words, .. InteractionRows.Lines(words, area)];
         if (scope is "interactArea" or "mapOptions")
         {
             words = InteractionRows.Lines(words, area);

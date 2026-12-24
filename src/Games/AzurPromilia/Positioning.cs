@@ -227,7 +227,11 @@ public sealed class Positioning(GameSession game)
                     {
                         if (_overviewSince == 0) _overviewSince = run.NowMs;
                         if (_selectorAttempts >= 2 || run.NowMs - _overviewSince >= 4500)
+                        {
+                            run.Log.Add("nav.regionMiss", $"target={game.TargetMap} clicks={_selectorAttempts} " +
+                                $"valley={scene.Hits.ContainsKey("sproutCard")} city={scene.Hits.ContainsKey("felisCard")} current={game.IsCurrent(frame)}");
                             return LocationState.Unavailable;
+                        }
                         if (OverlayRegion.Card(scene.Hits.Keys, game.TargetMap) is not { } card || !game.IsCurrent(frame))
                             return LocationState.Observing;
                         var region = scene.Hits[card];

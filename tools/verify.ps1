@@ -65,6 +65,8 @@ $required = $flightRoutes + $terrain + @($profiles.Keys) + @(
     'content/games/azur-promilia/daily-chests/sprout-valley.chests.json',
     'content/games/azur-promilia/daily-chests/sprout-valley.baked.json',
     'content/games/azur-promilia/daily-chests/best.onnx',
+    'web/brand/star.ico', 'web/brand/sakura.ico', 'web/brand/classic.ico', 'web/brand/chick.ico',
+    'web/brand/star.webp', 'web/brand/sakura.webp',
     'web/index.html', 'web/third-party.txt', 'web/mark.svg', 'README.md', 'release-tag.txt', 'SHA256SUMS.txt'
 )
 $source = @{}

@@ -445,6 +445,7 @@ export interface Commands {
   cancelUpdate: [void, boolean]
   applyUpdate: [void, boolean]
   confirmUpdate: [void, boolean]
+  desktopShortcut: [void, boolean]
   openReleases: [void, boolean]
   eggPlan: [{ mapId: string; targets?: string[] }, EggPreview]
   eggSkip: [{ runId: number; id: string }, boolean]

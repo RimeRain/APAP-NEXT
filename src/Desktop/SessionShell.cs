@@ -164,9 +164,15 @@ internal sealed partial class Shell
             case "sessionView":
                 int width = body.GetProperty("width").GetInt32(), height = body.GetProperty("height").GetInt32();
                 if (width <= 0 || height <= 0) await HideView();
-                else await _controller.ViewAsync(this, new WindowInteropHelper(this).Handle,
-                    body.GetProperty("x").GetInt32(), body.GetProperty("y").GetInt32(), width, height,
-                    body.GetProperty("interactive").GetBoolean());
+                else
+                {
+                    // The native viewer is a sibling of the browser, in client pixels.
+                    var origin = _web!.PointToScreen(default) - PointToScreen(default);
+                    await _controller.ViewAsync(this, new WindowInteropHelper(this).Handle,
+                        body.GetProperty("x").GetInt32() + (int)Math.Round(origin.X),
+                        body.GetProperty("y").GetInt32() + (int)Math.Round(origin.Y), width, height,
+                        body.GetProperty("interactive").GetBoolean());
+                }
                 return true;
             default: throw new DataError("error.command");
         }

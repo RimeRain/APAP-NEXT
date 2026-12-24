@@ -5,6 +5,7 @@
     <AssemblyName>APAP-NEXT</AssemblyName>
     <RootNamespace>Apap.Desktop</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../web/public/brand/star.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj"/>

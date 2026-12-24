@@ -115,6 +115,8 @@ internal sealed partial class Workbench
         lock (_control)
         {
             _intent++;
+            _sample = null;
+            LoadWikiMarks();
             _hatchAlarm.Cancel();
             _cleared.Clear();
             _chosenExe = null;

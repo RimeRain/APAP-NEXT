@@ -339,7 +339,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             FlightSpeed = _flightSpeed.Estimate == null ? (double?)null : _flightSpeed.Effective(Environment.TickCount64),
             Nests = _homeSchedule.Index.Nests ?? [], HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
-            Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
+            Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = Collected.Count } : null,
             state.RunId, state.State, state.Workflow, StoppedFlow = withPreview && !fullLogs ? null : state.StoppedFlow,
             state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
@@ -684,7 +684,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                     var plan = PrepareChests(job, target, cycle);
                     var activity = DailyChestsFactory.Create(session, target.Atlas, _content, _root, _chestLedger, combatBridge!,
                         calibration, now, job.RouteId, plan,
-                        IsJapanese && !OcrResources.Available(settings.GameLocale) ? session.ReadHudText : GameDevice.ReadTextAsync,
+                        session.ReadHudText,
                         settings.GameLocale,
                         IsJapanese ? JapaneseClient.ChestRules(_content) : null);
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)

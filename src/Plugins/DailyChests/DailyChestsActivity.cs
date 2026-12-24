@@ -199,7 +199,8 @@ public sealed class DailyChestsActivity : IActivity
         double groundLaunchAdjust = segment.DepartureLaunchLiftMeters is { } clearLaunch
             ? ChestFlightMath.DepartureClearGroundLaunchAdjustSeconds(clearLaunch, _flightOptions)
             : 0;
-        _travel ??= GroundTravel.ForStationaryCommands(_game, _atlas, segment.Route, teleportLift, groundLaunchAdjust);
+        _travel ??= GroundTravel.ForStationaryCommands(_game, _atlas, segment.Route, teleportLift, groundLaunchAdjust,
+            (sec, extra, speed) => ChestFlightMath.StationaryHoldSeconds(sec, extra, _flightOptions, speed));
 
         if (_mode == Mode.Handoff)
         {

@@ -59,7 +59,8 @@ public sealed partial class ChestHandoffController
         if (ResolveTouchdownFloorZ() is not { } floorZ) return null;
 
         long now = run.NowMs;
-        int holdMs = _game.StationaryAdjustment(now, -_options.EmptyTouchdownDepthMeters, _options.EmptyTouchdownMaxHoldMs).Milliseconds;
+        double? speed = EffectiveFlightSpeed(now);
+        int holdMs = ChestFlightMath.TouchdownHoldMs(_options.EmptyTouchdownDepthMeters, speed, _options);
         if (holdMs <= 0) return null;
 
         _touchdownCalibrated = true;
@@ -72,7 +73,6 @@ public sealed partial class ChestHandoffController
         _ascendWindow.Reset();
         ClearWait();
 
-        double? speed = EffectiveFlightSpeed(now);
         string spd = speed is { } s ? $"{s:F0}" : "900";
         run.Log.Add("dailyChests.touchdown",
             $"{_spec.ChestId} start floorZ={floorZ:F2} targetZ={TargetZ:F2} depth={_options.EmptyTouchdownDepthMeters:F1}m speed={spd} hold={holdMs}ms");
@@ -174,7 +174,8 @@ public sealed partial class ChestHandoffController
                 return FinishTouchdownToResweep(now, run);
 
             double commandDelta = Math.Max(riseDelta, 0.5);
-            var (ascendMs, riseMeters) = _game.StationaryAdjustment(now, commandDelta, _options.MaxVerticalHoldMs);
+            var (ascendMs, riseMeters) = ChestFlightMath.StationaryAdjustment(
+                commandDelta, _options.MaxVerticalHoldMs, _options.Flight, EffectiveFlightSpeed(now));
             _touchdownPhase = TouchdownPhase.Ascending;
             _touchdownWasGrounded = grounded;
             _touchdownRelaunchRetried = false;
@@ -201,7 +202,8 @@ public sealed partial class ChestHandoffController
         {
             run.Release();
             int held = (int)Math.Clamp(now - _touchdownAscendStartMs, 0, _touchdownAscendEndMs - _touchdownAscendStartMs);
-            _z = _touchdownAscendBaseZ + _game.StationaryRise(_touchdownAscendStartMs, held);
+            _z = _touchdownAscendBaseZ + ChestFlightMath.MetersForHold(
+                held / 1000.0, _options.Flight, EffectiveFlightSpeed(_touchdownAscendStartMs));
             _returnZ = TargetZ;
             if (_touchdownWasGrounded) _game.ConfirmLaunch(_touchdownAscendStartMs);
             if (_ascendWindow.Best is { } hit)
@@ -237,7 +239,8 @@ public sealed partial class ChestHandoffController
                 int retryMs = _options.JumpHoldMs;
                 _touchdownAscendStartMs = now;
                 _touchdownAscendEndMs = now + retryMs;
-                _touchdownAscendTotalMeters = _game.StationaryRise(now, retryMs);
+                _touchdownAscendTotalMeters = ChestFlightMath.MetersForHold(
+                    retryMs / 1000.0, _options.Flight, EffectiveFlightSpeed(now));
                 run.Log.Add("dailyChests.touchdown", $"{_spec.ChestId} relaunch_retry ms={retryMs}");
                 run.Send(new(InputKind.Hold, _game.Settings.Bindings["jump"], retryMs));
                 _ready = now + Math.Min(120, retryMs);
@@ -305,7 +308,8 @@ public sealed partial class ChestHandoffController
         if (climb > 0)
         {
             long now = run.NowMs;
-            var (ms, meters) = _game.StationaryAdjustment(now, climb, _options.MaxVerticalHoldMs);
+            var (ms, meters) = ChestFlightMath.StationaryAdjustment(
+                climb, _options.MaxVerticalHoldMs, _options.Flight, EffectiveFlightSpeed(now));
             if (ms > 0)
             {
                 double before = _z;

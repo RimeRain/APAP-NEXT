@@ -95,7 +95,8 @@ public sealed partial class ChestHandoffController
         double delta = targetDropZ - _z;
         if (!double.IsFinite(delta) || delta >= -_options.AltitudeToleranceMeters) return null;
         long now = run.NowMs;
-        var (ms, meters) = _game.StationaryAdjustment(now, delta, _options.MaxVerticalHoldMs);
+        var (ms, meters) = ChestFlightMath.StationaryAdjustment(
+            delta, _options.MaxVerticalHoldMs, _options.Flight, EffectiveFlightSpeed(now));
         if (ms <= 0) return null;
         double before = _z;
         _z = Math.Max(Chest.Z, _z + meters);

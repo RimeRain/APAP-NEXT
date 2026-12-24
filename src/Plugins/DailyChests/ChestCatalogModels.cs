@@ -140,22 +140,17 @@ public sealed record ChestMapPlanConfig(
     }
 }
 
-/// <summary>Vertical calibration is owned by FlightSpeed. Legacy catalog values are read for compatibility only.</summary>
-/// <param name="AscendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="DescendMetersPerSecond">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="AscendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
-/// <param name="DescendDeadSeconds">Legacy only; ignored by flight planning and execution.</param>
+/// <summary>Planner and Stop-mode vertical calibration options owned by DailyChests (scaled dynamically by FlightSpeed.Scale).</summary>
 public sealed record ChestPlannerOptions(
     double ViewpointLeadMeters = 6.0,
     double DefaultViewpointAltitudeAboveChestMeters = 4.0,
     double SafeObstacleClearanceMeters = 3.0,
     double TakeoffInitialLiftMeters = 8.0,
     double HorizontalCruiseMetersPerSecond = 12.5,
-    // Retained for existing catalog files. FlightSpeed owns the motion calibration.
-    double AscendMetersPerSecond = 8.57,
-    double DescendMetersPerSecond = 8.57,
-    double AscendDeadSeconds = 0.0,
-    double DescendDeadSeconds = 0.0,
+    double AscendMetersPerSecond = 9.0,
+    double DescendMetersPerSecond = 9.0,
+    double AscendDeadSeconds = 0.06,
+    double DescendDeadSeconds = 0.03,
     double TeleportOverheadSeconds = 10.5,
     double ClimbTimePenaltyMultiplier = 1.25,
     double DescendTimePenaltyMultiplier = 1.15,

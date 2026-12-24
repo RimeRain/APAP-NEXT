@@ -441,8 +441,8 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
         double descend = Math.Max(0.0, cruiseAlt - toTargetAlt);
         double timeSec =
             hDist / _options.HorizontalCruiseMetersPerSecond +
-            FlightSpeed.Seconds(climb) * _options.ClimbTimePenaltyMultiplier +
-            Math.Abs(FlightSpeed.Seconds(-descend)) * _options.DescendTimePenaltyMultiplier;
+            ChestFlightMath.SecondsForDelta(climb, _options) * _options.ClimbTimePenaltyMultiplier +
+            Math.Abs(ChestFlightMath.SecondsForDelta(-descend, _options)) * _options.DescendTimePenaltyMultiplier;
         return new LegCost(timeSec, hDist, climb, descend);
     }
 
@@ -677,9 +677,9 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                         bool canMergeIntoDeparture = !checkpoints.ContainsKey(departureWaypointIdx) && dep.AltitudeSeconds >= 0;
                         if (canMergeIntoDeparture)
                         {
-                            double combined = FlightSpeed.Meters(dep.AltitudeSeconds, AltitudeMode.Stop) +
-                                FlightSpeed.Meters(climbSec, AltitudeMode.Stop);
-                            double mergedSec = Math.Min(FlightSpeed.Seconds(combined), _options.MaxAltitudeCommandSeconds);
+                            double combined = ChestFlightMath.MetersForHold(dep.AltitudeSeconds, _options) +
+                                ChestFlightMath.MetersForHold(climbSec, _options);
+                            double mergedSec = Math.Min(ChestFlightMath.SecondsForDelta(combined, _options), _options.MaxAltitudeCommandSeconds);
                             waypoints[departureWaypointIdx] = dep with { AltitudeSeconds = Math.Round(mergedSec, 2), AltitudeMode = AltitudeMode.Stop };
                         }
                         else

@@ -55,6 +55,7 @@ public sealed partial class GroundTravel : IRouteTravel
     private bool _localStop, _optional;
 
     private readonly (double TeleportLiftMeters, double GroundAdjustSeconds)? _commandLaunch;
+    private readonly Func<double, double, double, double?>? _stationaryHold;
     private bool Mixed => _route.Purpose == RoutePurpose.Mixed;
 
     public GroundTravel(GameSession game, AtlasInfo atlas, Route route) : this(game, atlas, route, null) { }
@@ -69,12 +70,14 @@ public sealed partial class GroundTravel : IRouteTravel
 
     // Only generated segments carry signed, stationary hold commands.
     public static GroundTravel ForStationaryCommands(GameSession game, AtlasInfo atlas, Route segment,
-        double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds)
+        double mountedTeleportLiftMeters, double groundLaunchAdjustSeconds,
+        Func<double, double, double, double?>? stationaryHold = null)
     {
         if (segment.SpatialVersion != null || segment.Points.Any(p => p.AltitudeMode != AltitudeMode.Stop))
             throw new DataError("route.flight");
         return new(game, atlas, segment, (Math.Clamp(mountedTeleportLiftMeters, 0, 12),
-            double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0));
+            double.IsFinite(groundLaunchAdjustSeconds) ? Math.Clamp(groundLaunchAdjustSeconds, -10, 10) : 0),
+            stationaryHold: stationaryHold);
     }
 
     // Two movement profiles share the same measured position throughout the line. Only
@@ -83,11 +86,13 @@ public sealed partial class GroundTravel : IRouteTravel
         new(game, atlas, route with { Flight = air, SpatialVersion = air && MixedRoute.SpatialFlight(route) ? 1 : null }, air ? (FlightHeight.HoverLift, 0) : null, position);
 
     private GroundTravel(GameSession game, AtlasInfo atlas, Route route,
-        (double TeleportLiftMeters, double GroundAdjustSeconds)? commandLaunch, Positioning? position = null)
+        (double TeleportLiftMeters, double GroundAdjustSeconds)? commandLaunch, Positioning? position = null,
+        Func<double, double, double, double?>? stationaryHold = null)
     {
         if (commandLaunch == null && route.Flight && route.SpatialVersion != 1)
             throw new DataError("route.spatialVersion");
         _commandLaunch = commandLaunch;
+        _stationaryHold = stationaryHold;
         _game = game;
         _groundRefresh = game.Fights && !route.Flight ? BattlePlan.GroundRefreshMs(route) : null;
         _rotation = _groundRefresh.HasValue ? new(true, 1.8, "1,2,3") :

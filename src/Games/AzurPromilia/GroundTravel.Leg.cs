@@ -52,7 +52,10 @@ public sealed partial class GroundTravel
     {
         long at = run.NowMs;
         // Generated chest commands encode distances as reference seconds. Mixed input is authored time.
-        if (VerticalMotion.StationaryHold(_game.Speed, at, seconds, extra, _game.Hud.Sprinting, Mixed) is not double hold)
+        double? planned = _stationaryHold != null
+            ? _stationaryHold(seconds, extra, _game.Speed.Effective(at))
+            : VerticalMotion.StationaryHold(_game.Speed, at, seconds, extra, _game.Hud.Sprinting, Mixed);
+        if (planned is not double hold || !double.IsFinite(hold) || Math.Abs(hold) > FlightSpeed.MaxHoldSeconds)
             return false;
         if (hold == 0) return true;
         _vertical.Start(hold);

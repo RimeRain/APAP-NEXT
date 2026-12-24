@@ -2,8 +2,8 @@ import { useRelief } from './map/TerrainMap'
 import { Activity, ChevronRight, FileInput, Scan } from 'lucide-react'
 import { desktop, request, useSnapshot } from './bridge'
 import type { Snapshot } from './model'
-import { elapsed, pointLabel, t, time } from './text'
-import { Caption, Fact, IconButton, Loading, notify, useAction } from './ui'
+import { elapsed, pointLabel, t } from './text'
+import { Caption, Fact, IconButton, notify, useAction } from './ui'
 import { useWorkspace } from './workspace'
 import './jobs.css'
 
@@ -88,8 +88,8 @@ export function RuntimePanel() {
     {data && data.plugin && <Progress data={data} />}
     <div className="stat-grid">
       <Fact label={t('task.status')}>{data && t(data.status)}</Fact>
-      <Fact label={t('task.screen')}>{data && t(data.page)}</Fact>
-      {data?.overlay && <Fact label={t('task.overlay')}>{t(data.overlay)}</Fact>}
+      <Fact label={t('task.screen')}>{data && t(data.pageCurrent ? data.page : 'vision.pending')}</Fact>
+      {data?.pageCurrent && data.overlay && <Fact label={t('task.overlay')}>{t(data.overlay)}</Fact>}
       <Fact label={t('task.pose')}>{pointLabel(data?.pose, relief)}</Fact>
     </div>
     <div className="stack compact-stack">
@@ -100,21 +100,4 @@ export function RuntimePanel() {
       <Activity size={15} />{t('nav.diagnostics')}<ChevronRight size={14} />
     </button>
   </section>
-}
-export function Logs() {
-  const data = useSnapshot()
-  const logs = data?.logs ?? []
-  if (desktop && !data) return <Loading />
-  return <div className="panel log-panel stack">
-    <div className="panel-header"><Caption side={<small>{t('unit.count', { n: logs.length })}</small>}>
-      {t('task.events')}</Caption></div>
-    <div className="panel-scroll">
-      {logs.length ? <ol className="log-list copy">
-        {logs.slice().reverse().map((line, index) =>
-          <li key={line.time + (logs.length - index)}><time>{time(line.time)}</time>
-            <div>{t(line.key)}{line.detail && <small>{line.detail}</small>}</div>
-          </li>)}
-      </ol> : <div className="muted-row">{t('task.noEvents')}</div>}
-    </div>
-  </div>
 }

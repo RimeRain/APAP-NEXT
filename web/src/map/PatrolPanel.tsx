@@ -25,15 +25,18 @@ function LiveProgress({ observe }: { observe: boolean }) {
   const { go } = useWorkspace()
   if (!data) return null
   const fix = data.spatial
+  const review = data.state === 'paused' && data.status !== 'task.paused'
   const measure = (value?: number | null, unit = 'unit.m') =>
     value == null ? t('common.empty') : t(unit, { n: value.toFixed(1) })
   return <div className="patrol-live">
     <div className="caption"><StateTag snapshot={data} />
-      <span className="line fill">{data.status !== 'task.' + data.state && t(data.status)}</span>
+      <span className="line fill">{!review && data.status !== 'task.' + data.state && t(data.status)}</span>
       <button className="link" onClick={() => go('diagnostics')}>{t('nav.logs')}<ChevronRight size={14}/></button>
     </div>
+    {review && <div role="status">{t(data.status)}</div>}
+    {review && data.status === 'nav.returnManual' && data.rejoinHeight != null &&
+      <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
     <Progress data={data} />
-    {data.rejoinHeight != null && <strong>Z ≈ {measure(data.rejoinHeight)}</strong>}
     {observe && <div className="two height-observation">
         <small>{t('kibo.altitude')} {measure(fix?.groundZ)}</small>
         <small>{t('patrol.estimatedZ')} {measure(fix?.z)}</small>

@@ -258,7 +258,13 @@ public sealed class DailyChestsActivity : IActivity
             if (step.Outcome is { } outcome)
             {
                 outcome.Validate();
-                run.Log.Add("dailyChests.result", $"{_activeCheckpoint!.ChestId} {outcome.Status} {outcome.Reason} {outcome.ElapsedSeconds:F1}s");
+                string resultKey = outcome.Status switch
+                {
+                    ChestOutcomeStatus.Empty => "dailyChests.sweepEmpty",
+                    ChestOutcomeStatus.Review => "dailyChests.review",
+                    _ => "dailyChests.result"
+                };
+                run.Log.Add(resultKey, $"{_activeCheckpoint!.ChestId} {outcome.Status} {outcome.Reason} {outcome.ElapsedSeconds:F1}s");
                 if (outcome.Status is ChestOutcomeStatus.Empty or ChestOutcomeStatus.CollectedNormal or ChestOutcomeStatus.CollectedMimic)
                 {
                     _ledger.RecordOutcome(_activeCheckpoint!.ChestId, _cycleDate, outcome, DateTimeOffset.UtcNow);

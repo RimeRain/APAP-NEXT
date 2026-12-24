@@ -89,6 +89,8 @@ public sealed partial class GameSession : IDisposable
     public int Discontinuity { get; private set; }
     internal bool CombatViewMissing { get; private set; }
     public string? BlockedReason { get; private set; }
+    // The observation owns the frame; asynchronous consumers must retain it.
+    public Action<RunContext, Frame>? OnBlockedFrame { get; init; }
     internal bool Foreground => _device().Foreground;
     /// <summary>The owner clears battles itself: positions stay valid and controls are kept while fighting.</summary>
     internal bool Fights => _fight;
@@ -302,6 +304,7 @@ public sealed partial class GameSession : IDisposable
         _previousPage = scene.Page;
         if (_block != (scene.Overlay ?? scene.Page) || scene.InCombat) _block = null;
         run.Update(run.Live with { Page = scene.Page, Overlay = scene.Overlay ?? "",
+            PageCapture = frame.CaptureId, PageMs = frame.CapturedMs, PageSource = frame.Source,
             HeadingDeg = scene.HeadingDeg, CameraDeg = scene.CameraDeg,
             Steering = scene.Page == "ap.world" && scene.Overlay == null ? run.Live.Steering : null,
             Mounted = scene.Mounted, Flying = scene.Flying });
@@ -445,7 +448,7 @@ public sealed partial class GameSession : IDisposable
                 _waitUntil = now + 280;
                 return null;
             }
-            Obstruction(scene, run);
+            Obstruction(scene, run, frame);
             return null;
         }
         _block = null;
@@ -455,7 +458,7 @@ public sealed partial class GameSession : IDisposable
         return scene;
     }
 
-    private void Obstruction(Scene scene, RunContext run)
+    private void Obstruction(Scene scene, RunContext run, Frame frame)
     {
         string top = scene.Overlay ?? scene.Page;
         Interrupt(run, "session.obscured");
@@ -504,6 +507,7 @@ public sealed partial class GameSession : IDisposable
         }
         // Still on the same obstruction after the last action and its observation window.
         BlockedReason = "session.blocked";
+        OnBlockedFrame?.Invoke(run, frame);
     }
 
     public void Dispose()

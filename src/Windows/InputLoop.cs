@@ -32,7 +32,7 @@ internal sealed class InputLoop : IDisposable
     private volatile bool _shotRegistered;
     public bool ScreenshotKeyReady => _shotRegistered;
     private readonly NativeInput _native = new();
-    private bool _closing;
+    private bool _closing, _finished;
     private long _owner, _revision, _captureId;
     private long _releasedRevision = -1;
     private Client _target;
@@ -274,7 +274,11 @@ internal sealed class InputLoop : IDisposable
             if (_shotRegistered) UnregisterHotKey(0, ShotKeyId);
             foreach (int id in _exportKeys) UnregisterHotKey(0, id);
             _shotRegistered = _registered = false;
-            _signal.Dispose();
+            lock (_gate)
+            {
+                _finished = true;
+                _signal.Dispose();
+            }
         }
     }
 
@@ -499,14 +503,20 @@ internal sealed class InputLoop : IDisposable
         _heldCount = 0;
     }
 
-    public void Dispose()
+    internal void BeginStop()
     {
         lock (_gate)
         {
-            if (_closing) return;
+            if (_finished) return;
             _closing = true;
+            _owner = 0;
             Invalidate();
         }
+    }
+
+    public void Dispose()
+    {
+        BeginStop();
         if (Thread.CurrentThread != _thread) _thread.Join();
     }
 

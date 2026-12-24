@@ -54,12 +54,13 @@ internal sealed partial class Workbench : IAsyncDisposable
     private volatile GameLibrary _library;
     private int _intent;
     private bool _deviceBound;
-    private bool _closed;
+    private bool _previewRequested;
+    private volatile bool _closed;
     private bool _maintaining;
 
-    internal void SessionEmergency() => Emergency();
+    internal void SessionEmergency(bool feedback, string source) => Emergency(feedback, source);
 
-    internal void LaunchSessionGame()
+    internal void LaunchSessionGame(Action admitLaunch)
     {
         if (!_child) throw new DataError("error.command");
         if (!_changes.Wait(0)) throw new DataError("session.guard.busy");
@@ -68,26 +69,13 @@ internal sealed partial class Workbench : IAsyncDisposable
             lock (_control)
                 if (!SessionIdle) throw new DataError("session.guard.busy");
             var settings = _settings;
-            if (string.IsNullOrWhiteSpace(settings.GameExe)) throw new DataError("settings.exe");
-            GameDevice.StartClient(settings.GameExe, settings.Device.ProcessName);
+            GameDevice.StartLauncher(settings.GameExe, settings.LauncherExe, admitLaunch);
         }
         catch (InvalidOperationException ex) when (ex.Message == "device.clientRunning")
         {
             throw new DataError("device.clientRunning", ex);
         }
         finally { _changes.Release(); }
-    }
-
-    private bool SessionIdle => !_closed && !_updating && !_installingOcr && _hatchAlarm.Due == null &&
-        !_engine.Active && _engine.WhenStopped().IsCompleted;
-
-    internal bool CanSwitch
-    {
-        get
-        {
-            lock (_control)
-                return !_maintaining && _commands == 0 && _changes.CurrentCount != 0 && SessionIdle;
-        }
     }
 
     public string? AtlasPath(string? id) => AtlasAsset(id)?.Path;
@@ -126,15 +114,19 @@ internal sealed partial class Workbench : IAsyncDisposable
         return File.Exists(bundled) ? bundled : null;
     }
 
-    public Workbench(string root, string content, Func<string, string> text, bool child = false)
+    public Workbench(string root, string content, Func<string, string> text, bool child = false, string? logSession = null)
     {
         _child = child;
         _root = Directory.CreateDirectory(root).FullName;
         _update = child ? new AppUpdate() : new AppUpdate(_root);
         if (child) _update.SetAutoCheck(false);
         _shots = new(root);
-        _log = new RecentLog(Path.Combine(_root, "records", "logs"));
-        _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId}");
+        _log = new RecentLog(Path.Combine(_root, "records", "logs"), logSession) {
+            Classify = Diagnostics.Classify,
+            SessionFilter = key => key is "session.event" or "session.stop.disconnect" or "session.blocked" || key.StartsWith("device.capture", StringComparison.Ordinal)
+                || key.StartsWith("diagnostics.blocked", StringComparison.Ordinal)
+        };
+        _log.Add("diagnostics.started", $"{VersionText} session={_log.SessionId} child={child} backend={_log.BackendId}");
         if (!child && !UpdateInstaller.SyncInstalledVersion(VersionText)) _log.Add("update.registryFailed");
         LogRetention.Clean(_root, DateTimeOffset.UtcNow, _log.SessionId);
         bool japanese = JapaneseEnabled(root);
@@ -156,7 +148,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             }
             catch (Exception ex) when (ex is JsonException or DataError or IOException or ArgumentException)
             {
-                _log.Add("storage.settings");
+                _log.Add("storage.settings", $"settings.json {RecentLog.ExceptionDetail(ex)}");
                 _settings = _settings with { PatrolRetentionDays = 0 };
                 _log.Add("storage.retentionPaused");
             }
@@ -190,6 +182,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
         _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: AnomalyMarkShortcut);
+        _device.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
         _processTuning.Configure(_settings.Device, _settings.ExcludeFirstCore, _settings.GamePriority);
@@ -219,7 +212,7 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     private void Emergency() => Emergency(false);
 
-    private void Emergency(bool export)
+    private void Emergency(bool export, string? source = null)
     {
         var now = DateTimeOffset.Now;
         if (_device == null || _engine == null) return;
@@ -230,12 +223,12 @@ internal sealed partial class Workbench : IAsyncDisposable
         {
             if (_closed) return;
             state = _engine.View();
-            liveFrame = _device.Acquire();
-            _intent++;
+            liveFrame = export || _settings.Developer ? _device.Acquire() : null;
+            InvalidateControl();
             _hatchAlarm.Cancel();
             _engine.Stop();
             UnbindIdle();
-            _log.Add("task.emergency", export ? "F11" : "");
+            _log.Add("task.emergency", source ?? (export ? "F11" : _settings.Device.StopKey.ToString()));
             if (export)
             {
                 TriggerFeedbackCapture(now, state, liveFrame, device);
@@ -245,52 +238,16 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (liveFrame != null)
         {
             double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-            _diagnostics.QueueIncidentSnapshot("emergency_stop", "f10", liveFrame, state,
-                ResolveDiagnosticAtlas(state), speed, isSweepEmpty: false, bypassThrottle: true);
+            _diagnostics.QueueIncidentSnapshot("emergency_stop", source ?? _settings.Device.StopKey.ToString(), liveFrame, state,
+                ResolveDiagnosticAtlas(state), speed, bypassThrottle: true);
         }
     }
 
-    public void Stop()
+    private void CaptureBlockedFrame(RunContext run, Frame frame, AtlasInfo atlas)
     {
-        lock (_control)
-        {
-            _intent++;
-            _hatchAlarm.Cancel();
-            _engine.Stop();
-            UnbindIdle();
-        }
-    }
-
-    public void Pause()
-    {
-        lock (_control)
-        {
-            _intent++;
-            _engine.Pause();
-        }
-    }
-
-    // Capture manual ordering at receipt, before any native dialog or thread-pool scheduling.
-    public int ReceiveControl(string command)
-    {
-        bool shouldFocus = false;
-        int current;
-        lock (_control)
-        {
-            if (command == "stop") Stop();
-            else if (command == "feedbackMark") Emergency(true);
-            else if (command == "pause") Pause();
-            else if (command == "resume")
-            {
-                if (_interactive) throw new DataError("session.hideFirst");
-                _engine.Resume();
-                shouldFocus = _engine.View().Plugin != Exploration.Spec.Id;
-            }
-            else if (command is "start" or "explore") _intent++;
-            current = _intent;
-        }
-        if (shouldFocus && _device.FocusWindow()) _log.Add("device.focused");
-        return current;
+        var state = _engine.View(false, false);
+        if (state.RunId == run.Id)
+            _diagnostics.QueueBlockedFrame(frame, state with { Live = run.Live with { Status = "session.blocked" } }, atlas, ShotFolder);
     }
 
     private void UnbindIdle()
@@ -303,10 +260,11 @@ internal sealed partial class Workbench : IAsyncDisposable
 
     public object Snapshot(bool withPreview) => Snapshot(withPreview, null, out _);
 
-    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage)
+    public object Snapshot(bool withPreview, WorldPoint[]? priorCoverage, out WorldPoint[]? coverage, bool fullLogs = false)
     {
         DateTimeOffset? hatchVisit;
         lock (_control) hatchVisit = _hatchAlarm.Due;
+        var logs = _log.Live(withPreview && !fullLogs);
         var state = _engine.View();
         var chest = state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display &&
             display.Id == state.RouteId ? display : null;
@@ -319,7 +277,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         using var frame = _device.Acquire();
         bool include = withPreview && settings.ShowPreview;
         var device = _device.Status;
-        string? preview = withPreview ? _diagnostics.Preview(frame, state.RunId, include, device.Fps) : null;
+        string? preview = withPreview ? _diagnostics.Preview(frame, state.StartId, include, device.Fps) : null;
         var steering = state.State == RunState.Running && live.Steering is { } view &&
             view.CaptureId == device.CaptureId && Environment.TickCount64 - view.CapturedMs is >= 0 and <= 1000
             ? view : null;
@@ -347,6 +305,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
+            PageCurrent = state.State == RunState.Running && live.PageCurrent(device, Environment.TickCount64, state.PageAfterMs),
             RemainingSeconds = Math.Max(0, live.WaitUntilMs - Environment.TickCount64 + 999) / 1000,
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
             Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
@@ -356,14 +315,16 @@ internal sealed partial class Workbench : IAsyncDisposable
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
             live.Confidence, state.Measured, state.MeasuredCount, Prediction = live.Prediction ?? [], Rejoin = live.Rejoin ?? [], live.RejoinHeight,
             Device = device, FrameAgeMs = frame == null ? -1 : Math.Max(0, Environment.TickCount64 - frame.CapturedMs),
-            Logs = _log.Lines(), Preview = settings.ShowPreview && frame != null ? preview : ""
+            Logs = logs?.Lines, LogIssues = logs?.Issues, LogSession = logs?.Session, LogFocus = logs?.Focus, Preview = settings.ShowPreview && frame != null ? preview : ""
         };
     }
 
-    public string NoteFault(Exception error)
+    public string NoteFault(Exception error, string command = "")
     {
         string key = error switch
         {
+            IOException when command is "openExports" or "F11" && File.Exists(ExportFolder) => "storage.exportConflict",
+            _ when command == "F11" => "diagnostics.exportFailed",
             DataError issue => issue.Key,
             InvalidDataException when error.Message.StartsWith("vision.", StringComparison.Ordinal) => error.Message,
             InvalidDataException => "pack.manifest",
@@ -375,7 +336,8 @@ internal sealed partial class Workbench : IAsyncDisposable
             ArgumentException when error.Message.StartsWith("device.", StringComparison.Ordinal) => error.Message,
             _ => "app.error"
         };
-        if (error is not OperationCanceledException) _log.Add(key, error.GetType().Name);
+        if (error is not OperationCanceledException && key is not ("error.cancelled" or "ocr.cancelled"))
+            _log.Add(key, $"{command} {RecentLog.ExceptionDetail(error)}".TrimStart(), failure: error is not DataError);
         return key;
     }
 
@@ -384,7 +346,8 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (_closed || _maintaining) return;
-            if (preview && _settings.ShowPreview && !_engine.Active)
+            _previewRequested = preview && _settings.ShowPreview;
+            if (_previewRequested && !_engine.Active)
             {
                 _device.Configure(_settings.Device, previewOnly: !OverlayCapture);
                 _deviceBound = true;
@@ -445,13 +408,13 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (_flightSpeed.Estimate is { } flight && flight != _savedFlight)
             {
                 try { JsonFile.Save(FlightFile, flight); _savedFlight = flight; }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("flight", ex); }
             }
             var current = _turn.Estimate;
             if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
             _nextTurnSave = Environment.TickCount64 + 10_000;
             try { JsonFile.Save(TurnFile, current); _savedTurn = current; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("turn", ex); }
         }
     }
 
@@ -466,7 +429,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var current = _homeSchedule.Index;
         if (ReferenceEquals(current, _savedIndex)) return;
         try { JsonFile.Save(IndexFile, current); _savedIndex = current; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("home", ex); }
     }
 
     private void LoadChestLedger(DateOnly cycle)
@@ -492,7 +455,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 File.WriteAllText(path, _chestLedger.ExportJson(cycle));
                 _chestLedger.MarkSaved(cycle, revision);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("chests", ex); }
         }
     }
 
@@ -639,7 +602,8 @@ internal sealed partial class Workbench : IAsyncDisposable
                     farmCooldowns[job.Lines!] = cooldowns = new(job.IntervalSec, bosses);
                 return new FarmBatch(lines, () => new GameSession(settings, byMap[map], GameDevice.ReadTextAsync,
                     () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), true,
-                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation),
+                    calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown, fight: true, navigation: navigation)
+                    { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, byMap[map].Atlas) },
                     _journal, _shots, byMap[map].Atlas,
                     (game, route, index, travel, circuit) => Farm.AtStation(game, byMap[map].Atlas, route, index, travel, bosses, circuit, job.Party),
                     cooldowns, (at, until) => SpotCleared(at, map, until));
@@ -653,7 +617,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
                 fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests,
-                navigation: navigation);
+                navigation: navigation) { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
                 if (job.Plugin == "hatch")
@@ -740,9 +704,11 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         if (_engine.Active) throw new DataError("settings.running");
         var next = ReadSettings(candidate);
+        if (next.GameExe.Length > 0 && next.GameExe.Equals(next.LauncherExe, StringComparison.OrdinalIgnoreCase))
+            throw new DataError("settings.sameExe");
         if ((next.GameLocale == JapaneseClient.Locale) != IsJapanese) throw new DataError("settings.locale");
         if (_overlayOptions.Enabled) GameDevice.CheckShortcuts([_overlayOptions.CaptureKey, _overlayOptions.CycleTargetKey], next.Device.StopKey);
-        if (next.AutoRestart && (string.IsNullOrEmpty(next.GameExe) || !File.Exists(next.GameExe)))
+        if (next.AutoRestart && !GameDevice.IsClientPath(next.GameExe))
             throw new DataError("settings.exe");
         var library = _library;
         if (next.GameLocale != _settings.GameLocale)
@@ -762,39 +728,5 @@ internal sealed partial class Workbench : IAsyncDisposable
         BindIdle();
         _log.Add("settings.saved");
         return next;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        // Join any physical stop callback before closing its export queue. Never join under _control.
-        _device.StopInput();
-        lock (_control)
-        {
-            if (_closed) return;
-            _closed = true;
-            _hatchAlarm.Cancel();
-            _shotStop.Cancel();
-            _intent++;
-            _engine.Stop();
-        }
-        _overlayStop.Cancel();
-        await Task.WhenAll(_recordCleanup, _overlayTask, _combatTask).ConfigureAwait(false);
-        _overlayStop.Dispose();
-        try { await _engine.DisposeAsync().ConfigureAwait(false); }
-        finally
-        {
-            StopQuickCaptureWriter();
-            await Task.WhenAll(_quickCaptureWriter, _anomalyMarkWriter).ConfigureAwait(false);
-            _tiles.Dispose();
-            _device.Dispose();
-            _processTuning.Dispose();
-            SaveHomeIndex();
-            SaveChestLedger();
-            SaveTurn(flush: true);
-            _shots.Dispose();
-            await _journal.DisposeAsync().ConfigureAwait(false);
-            _log.Add("diagnostics.closed");
-            _log.Dispose();
-        }
     }
 }

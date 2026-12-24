@@ -11,7 +11,7 @@ public sealed record Settings(
     bool AutoElevate = true, int RouteRetries = 2, int ReviewMeters = 40,
     string OcrEngine = "windows", bool ExcludeFirstCore = false, string GamePriority = "original",
     int PatrolRetentionDays = 7,
-    bool CalibrateFlight = false, bool RejoinFlight = false)
+    bool CalibrateFlight = false, bool RejoinFlight = false, string LauncherExe = "")
 {
     public TurnProfile TurnProfile() => new(Device.ProcessName.Trim().ToUpperInvariant(),
         Device.Input?.Turn ?? InputChannel.SendInput, TurnPixelsPerDegree);
@@ -50,6 +50,7 @@ public sealed record Settings(
                 StopKey = stop
             },
             Bindings = bindings, CatalogUrl = CatalogUrl?.Trim() ?? "", GameExe = GameExe?.Trim() ?? "",
+            LauncherExe = LauncherExe?.Trim() ?? "",
             GameLocale = GameLocale is "zh-CN" or "zh-TW" or "ja-JP" ? GameLocale : throw new DataError("settings.locale"),
             UiLocale = "zh-CN", TurnPixelsPerDegree = Math.Clamp(TurnPixelsPerDegree, .1, 100),
             MiniPixelsPerMeter = Math.Clamp(MiniPixelsPerMeter, .01, 100),

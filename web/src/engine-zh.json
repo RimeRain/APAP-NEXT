@@ -322,6 +322,7 @@
   "nav.regionCheck": "重新确认地图区域",
   "nav.regionPause": "跨区定位失败，已暂停。请手动切至目标地区后继续。",
   "nav.openRegions": "打开世界地图",
+  "nav.regionMiss": "未能确认世界地图上的目标区域",
   "nav.pickRegion": "选择路线所在区域",
   "nav.originFar": "未到起飞点附近，请核对所在地图与传送落点",
   "farmShiny.hit.minimap": "发现特殊奇波（小地图）",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { Egg, History, ListChecks, Play, SkipForward, Square } from 'lucide-react'
@@ -16,8 +16,8 @@ import './workspace.css'
 import './patrol.css'
 import './eggs.css'
 
-function EggMap({ atlas, data, current, focus, toggle }: {
-  atlas?: Atlas; data?: EggPreview; current?: string; focus: string; toggle: (id: string) => void
+function EggMap({ atlas, data, current, focus, toggle, showRecord }: {
+  atlas?: Atlas; data?: EggPreview; current?: string; focus: string; toggle: (id: string) => void; showRecord: (id: string) => void
 }) {
   const { map, box, coords } = useAtlasMap(atlas, true)
   const state = useSnapshot()
@@ -38,6 +38,13 @@ function EggMap({ atlas, data, current, focus, toggle }: {
       L.circleMarker(latLng(stop.path[0]), { pane: mapPanes.route, color: '#fff', weight: 1.4,
         radius: 3.5, fillOpacity: 1, fillColor: plannedColor, interactive: false }).addTo(group)
     }
+    for (const site of data.taken) {
+      const icon = L.divIcon({ className: 'taken-egg' + (site.id === focus ? ' focused' : ''),
+        iconSize: [20, 24], iconAnchor: [10, 12] })
+      const title = t('find.eggThief') + ' · ' + site.id.split(':').at(-1)
+      L.marker(latLng(site.at), { icon, title })
+        .on('click', () => showRecord(site.id)).addTo(group)
+    }
     for (const site of data.sites) {
       const n = data.stops.findIndex(s => s.id === site.id)
       const hot = site.id === current || site.id === focus
@@ -51,7 +58,7 @@ function EggMap({ atlas, data, current, focus, toggle }: {
         .on('click', () => toggle(site.id)).addTo(group)
     }
     return () => { group.remove() }
-  }, [map, data, focus, current, toggle])
+  }, [map, data, focus, current, toggle, showRecord])
   return <div className="canvas">
     <div ref={box} className="map-surface" aria-label={t('map.title')} />
     <div className="map-info"><span className="map-coords" ref={coords}>{t('common.empty')}</span></div>
@@ -117,6 +124,12 @@ function EggView() {
   const [data, setData] = useState<EggPreview>()
   const [history, setHistory] = useState(false)
   const [focus, setFocus] = useState('')
+  const highlighted = useRef<HTMLDivElement>(null)
+  const showRecord = useCallback((key: string) => {
+    setHistory(true)
+    setFocus(key)
+    requestAnimationFrame(() => highlighted.current?.scrollIntoView({ block: 'center' }))
+  }, [])
   const [image, setImage] = useState('')
   const id = atlas?.id
   const visible = data?.mapId === id ? data : undefined
@@ -181,7 +194,7 @@ function EggView() {
         if (match && match[1] < day) localStorage.removeItem(old)
       }
     } catch { /* Storage is optional. */ }
-    const timer = window.setTimeout(() => { setDraft(undefined); refresh() },
+    const timer = window.setTimeout(() => { setDraft(undefined); setFocus(''); refresh() },
       Math.max(1000, Date.parse(day + 'T04:00:00+08:00') + 86400250 - Date.now()))
     return () => clearTimeout(timer)
   }, [day, refresh])
@@ -192,6 +205,8 @@ function EggView() {
   }, [locked, loading, selected, select])
   const sites = visible?.sites ?? []
   const records = visible?.history ?? []
+  const focusedRecord = history && focus ? records.find(({ result, today }) =>
+    today && result.id === focus && result.reason === 'egg.taken')?.result : undefined
   const photos = useEggPhotos(records, history, refresh)
   const retry = visible?.retryIds ?? []
   const failed = new Set(retry)
@@ -201,7 +216,7 @@ function EggView() {
     rescan: sites.some(s => s.suspect && selected.includes(s.id)), routeId: '', rounds: 1, resume: false }]
   const disabled = locked || loading || !selected.length
   return <TerrainMap atlas={atlas}><div className="map-workspace patrol-view egg-workspace">
-    <EggMap key={id} atlas={atlas} data={visible} current={current} focus={focus} toggle={toggle}/>
+    <EggMap key={id} atlas={atlas} data={visible} current={current} focus={focus} toggle={toggle} showRecord={showRecord}/>
     <aside className="inspector patrol-panel">
       <div className="patrol-top">
         <div className="caption"><h2>{t('task.egg')}</h2>
@@ -213,7 +228,7 @@ function EggView() {
             onClick={() => changeMap(a.id)}>{mapName(a.id)}</button>)}
         </div>
         <div className="segments">
-          <button aria-pressed={!history} onClick={() => setHistory(false)}><ListChecks size={15}/>{t('egg.plan')}</button>
+          <button aria-pressed={!history} onClick={() => { setHistory(false); setFocus('') }}><ListChecks size={15}/>{t('egg.plan')}</button>
           <button aria-pressed={history} onClick={() => setHistory(true)}><History size={15}/>{t('egg.history')}</button>
         </div>
         {!history && <div className="patrol-selection">
@@ -234,7 +249,9 @@ function EggView() {
           const photo = r.evidence ? photos[r.evidence] : undefined
           const name = r.eggName || photo?.eggName || (r.reason === 'egg.taken' ? t('egg.unnamed') : r.name)
           const stamp = new Date(r.time)
-          return <div key={r.time + r.id} className="egg-row egg-record">
+          const matched = r === focusedRecord
+          return <div key={r.time + r.id} ref={matched ? highlighted : undefined}
+            className={'egg-row egg-record' + (matched ? ' live' : '')}>
             {r.evidence && photo ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}
               onClick={() => void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>
               {photo.image ? <img src={photo.image} alt={name} loading="lazy"/> : <Egg size={20}/>}

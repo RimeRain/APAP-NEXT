@@ -58,6 +58,48 @@ public static class EggTargets
     public static Nest[] Sites(KiboMap map) => [.. map.Sites.Where(s => s.Kind == "egg" && s.Altitude != null)
         .Select(s => new Nest(s.Id, s.Label, new(s.X, s.Y), s.Altitude!.Value))];
 
+    // The ledger is newest first and already restricted to one map. Keep the
+    // most recent success of every visible egg reachable beyond the first page.
+    public static IEnumerable<EggResult> PreviewHistory(IEnumerable<EggResult> history, DateTime day)
+    {
+        HashSet<string> shown = [];
+        int count = 0;
+        foreach (var row in history)
+        {
+            bool firstSuccess = row.Reason == "egg.taken" && DiscoverySnapshot.ScanDay(row.Time) == day && shown.Add(row.Id);
+            if (count++ < 100 || firstSuccess) yield return row;
+        }
+    }
+
+    // A saved empty review is an explicit undo and takes precedence over the ledger.
+    public static bool CanAssociate(MappedDiscovery item) => item.Review == null && !item.Unlocated &&
+        item.Kind is "discovery.egg" or "discovery.suspectEgg";
+
+    public static IEnumerable<long> Captured(IEnumerable<MappedDiscovery> items, IEnumerable<EggResult> history,
+        KiboMap map, AtlasInfo atlas)
+    {
+        var taken = history.Where(r => r.Reason == "egg.taken" && r.Map == map.MapId)
+            .ToLookup(r => DiscoverySnapshot.ScanDay(r.Time), r => r.Id);
+        if (taken.Count == 0) yield break;
+        var sites = Sites(map);
+        foreach (var item in items)
+        {
+            if (!CanAssociate(item) || item.MapId != map.MapId) continue;
+            var day = DiscoverySnapshot.ScanDay(item.Time);
+            if (taken.Contains(day) && Match(sites, atlas, item.Position) is { } nest && taken[day].Contains(nest.Id))
+                yield return item.Id;
+        }
+    }
+
+    public static Nest? Match(Nest[] sites, AtlasInfo atlas, WorldPoint position)
+    {
+        var nearest = sites.Select(n => (Site: n, D: atlas.DistanceMeters(n.At, position)))
+            .OrderBy(p => p.D).Take(2).ToArray();
+        if (nearest.Length == 0 || nearest[0].D > 10 ||
+            nearest.Length > 1 && nearest[1].D - nearest[0].D < Math.Min(5, .8 + nearest[0].D)) return null;
+        return nearest[0].Site;
+    }
+
     public static Nest[] Today(KiboMap map, AtlasInfo atlas, DiscoverySnapshot discoveries, DateTime day)
     {
         var sites = Sites(map);
@@ -67,11 +109,7 @@ public static class EggTargets
             if (row.MapId != map.MapId || row.Kind is not ("discovery.egg" or "discovery.suspectEgg") ||
                 !string.IsNullOrEmpty(row.Review) || DiscoverySnapshot.ScanDay(row.Time) != day ||
                 discoveries.Unlocated(row)) continue;
-            var nearest = sites.Select(n => (Site: n, D: atlas.DistanceMeters(n.At, row.Position)))
-                .OrderBy(p => p.D).Take(2).ToArray();
-            if (nearest.Length == 0 || nearest[0].D > 10 ||
-                nearest.Length > 1 && nearest[1].D - nearest[0].D < Math.Min(5, .8 + nearest[0].D)) continue;
-            var site = nearest[0].Site;
+            if (Match(sites, atlas, row.Position) is not { } site) continue;
             if (!result.TryGetValue(site.Id, out var prior) || prior.Suspect)
                 result[site.Id] = site with { Suspect = row.Kind == "discovery.suspectEgg" };
         }

@@ -9,6 +9,11 @@ internal static partial class Program
 {
     private static void EggChecks()
     {
+        var nestMap = new AtlasInfo(Width: 100);
+        Nest[] nests = [new("a", "", new(10, 5), 1), new("b", "", new(18, 5), 1)];
+        Check(EggTargets.Match(nests, nestMap, new(11, 5))?.Id == "a", "egg.receiptNearest");
+        Check(EggTargets.Match(nests, nestMap, new(14, 5)) == null &&
+            EggTargets.Match(nests, nestMap, new(30, 5)) == null, "egg.receiptNoGuess");
         var vocabulary = new EggWords(["Egg"], ["Found", "x1"], ["Sell"]);
         Check(vocabulary.Name("Found: [Blue Egg] x1") == "BlueEgg", "egg.lootName");
         Check(vocabulary.Name("Egg") == null && vocabulary.Name("Sell Blue Egg") == null &&
@@ -73,6 +78,17 @@ internal static partial class Program
             Check(Eligible(Row(5, 1.5), Row(6, 25) with { Review = "caught" }, Row(7, 40),
                 Row(8, 0) with { MapId = "other" }).Length == 0, "egg.exclusions");
             Check(Eligible(Row(9, 3.1, "discovery.suspectEgg")) is [{ Id: "b", Suspect: true }], "egg.suspect");
+            var found = new MappedDiscovery(10, reset, "discovery.egg", At(0), id, "patrol", "", null, null, null, null);
+            var receipt = new EggResult(reset, id, "a", "", "egg.taken", null, null, 1);
+            var results = new[] { receipt, receipt with { Id = "c", Map = "other" },
+                receipt with { Id = "c", Reason = "egg.skipped" } };
+            Check(EggTargets.Captured([found, found with { Id = 11, Kind = "discovery.suspectEgg" },
+                found with { Id = 12, Position = At(1.5) }, found with { Id = 13, Position = At(25) },
+                found with { Id = 14, Time = reset.AddTicks(-1) }, found with { Id = 15, MapId = "other" }],
+                results, catalog, atlas).SequenceEqual([10L, 11L]), "egg.receiptScope");
+            Check(!EggTargets.Captured([found with { Review = "" }, found with { Review = "falsePositive" },
+                found with { Review = "caught" }, found with { Unlocated = true }, found with { Kind = "discovery.special" }],
+                results, catalog, atlas).Any(), "egg.receiptManualOverride");
             var fine = new FineApproach(atlas, true);
             Check(fine.AlignedLanding(.74, 168, 163, 160, true) &&
                 fine.AlignedLanding(.77, 3, 355, 358, true), "egg.forwardShift");
@@ -133,6 +149,8 @@ internal static partial class Program
         var felis = EggTargets.Daily(kept.Where(r => r.Map == other.Map), day);
         Check(valley.Taken.SetEquals(["a"]) && valley.Failed.SetEquals(["b"]) &&
             felis.Taken.Count == 0 && felis.Failed.SetEquals(["a"]), "egg.dailyBeyondFirstPage");
+        var preview = EggTargets.PreviewHistory(kept.Where(r => r.Map == taken.Map).Append(taken).Append(before), day).ToArray();
+        Check(preview.Length == 101 && preview[^1] == success, "egg.todaysMarkerBeyondFirstPage");
         Check(EggTargets.Retain([taken, retry, next], day).SequenceEqual([next, retry, taken]), "egg.newestFirst");
         var crowded = EggTargets.Retain([taken, .. repeated.Select(r => r with { Id = $"b{r.AttemptId}" })], day);
         Check(crowded.Length == 1000 && crowded[^1] == taken, "egg.successBeforeRetryOverflow");

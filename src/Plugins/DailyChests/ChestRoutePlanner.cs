@@ -664,7 +664,7 @@ public sealed partial class ChestRoutePlanner : IChestRoutePlanner
                     double safeCruiseAlt;
                     if (chest.CapCruiseToViewpoint)
                     {
-                        safeCruiseAlt = Math.Max(currentAlt, chest.ViewpointAltitude);
+                        safeCruiseAlt = Math.Max(currentAlt, chest.ViewpointAltitude + _options.SafeObstacleClearanceMeters);
                     }
                     else
                     {

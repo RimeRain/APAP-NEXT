@@ -93,8 +93,8 @@ internal static partial class Program
         Array.Fill(aOq, (ushort)4750); // 475m overhead airship
         var airMesh = NavMeshPack.Parse("felis", BuildSyntheticApnv(101, (ushort)agw, 2f, -40f, -40f, 0f, 0.1f, 0f, 0.1f, aTags, aGq, aOq, []), 1.0, 0, 0);
         var airSeg = new ChestRoutePlanner([airCfg], airOpt).BuildSegments("felis", airAtlas, airMesh, []).Single();
-        Check(airSeg.Route.Points[0].AltitudeSeconds is > 1.8 and < 2.6 &&
-              airSeg.Route.Points[1].AltitudeSeconds == 0,
-            "cap_cruise_to_viewpoint climbs only to plaza viewpoint height instead of 475m overhead airship");
+        Check(airSeg.Route.Points[0].AltitudeSeconds is > 2.2 and < 2.8 &&
+              airSeg.Route.Points[1].AltitudeSeconds is < -0.25 and > -0.50,
+            "cap_cruise_to_viewpoint climbs to viewpoint + clearance to clear railings without climbing to 475m airship");
     }
 }

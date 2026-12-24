@@ -1,14 +1,15 @@
 import { utilityKinds } from './workflowPlan'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Activity, Archive, BookMarked, Boxes, ChevronRight, CircleAlert, CirclePause, Compass, Download, Ellipsis, House, ListOrdered, MapPin,
-  Egg, LayoutGrid, Monitor, Moon, Package, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
+  Egg, LayoutGrid, Monitor, Moon, Package, Palette, PanelLeftClose, PanelLeftOpen, Play, Puzzle, Settings2, Square, Sun, Swords, Waypoints,
 } from 'lucide-react'
 import { desktop, receive, request, syncDialogTheme, useActive, useRunningPlugin, useRunningMap, useSnapshot } from './bridge'
 import { mapName, t } from './text'
 import { emergencyStop, useWorkspace, useWorkspaceState, Workspace, type Page } from './workspace'
 import { IconButton, Loading, Notices, notify, report, ViewBoundary, type Icon } from './ui'
 import Dashboard from './Dashboard'
+import { appearanceKey, currentIcon, iconUrl, readAppearance } from './appearance'
 import { OcrDialog } from './Readiness'
 import { SessionSwitch, SessionWindow } from './Session'
 
@@ -24,7 +25,7 @@ const Workshop = lazy(() => import('./Workshop'))
 const Diagnostics = lazy(() => import('./Diagnostics'))
 const AtlasDialog = lazy(() => import('./map/AtlasDialog'))
 
-function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
+function Rail({ folded, toggle, logo }: { folded: boolean; toggle: () => void; logo: string }) {
   const { page, go, draftChanged, settingsEdits, home, historyTab, setHistory, configure } = useWorkspace()
   const { disabledPlugins: hidden, starting, updateStatus } = useWorkspace()
   const active = useActive() || starting
@@ -44,7 +45,7 @@ function Rail({ folded, toggle }: { folded: boolean; toggle: () => void }) {
         title={folded ? t('nav.expand') : 'APAP NEXT'}
         aria-label={folded ? t('nav.expand') : 'APAP NEXT'}>
         <span className="brand-icon" aria-hidden="true">
-          <img className="brand-logo" src="./mark.svg" width="34" height="34" alt="" />
+          <img className="brand-logo" src={logo} width="46" height="46" alt="" />
           <span className="brand-expand"><PanelLeftOpen size={18} /></span>
         </span>
         <span className="brand-text">AzurPromilia<b>AutoPilot <em>NEXT</em></b></span>
@@ -162,7 +163,7 @@ function Header({ dark, toggle }: { dark: boolean; toggle: () => void }) {
     {data?.hatchVisit && <small className="line" title={t('home.autoVisitHint')}>{t('home.visitAt', {
       time: new Date(data.hatchVisit).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     })}</small>}
-    {page === 'home' && <><SessionSwitch /><PaletteChoice /></>}
+    {page === 'home' && <><SessionSwitch /><IconButton icon={Palette} label={t('settings.appearance')} onClick={() => configure('appearance')} /></>}
     {page === 'home' ? <MapPicker /> : <button className="device-link" onClick={() => configure('device')} title={`${t(status)} · ${t('settings.device')}`}>
       <Monitor size={16} /><i className={'dot ' + indicator} />
       <span>{t(status)}</span><ChevronRight size={14} />
@@ -198,16 +199,23 @@ function rememberAppearance(key: string, value: string) {
 
 function Shell() {
   const { page, mapDialog, home, failure, retry, historyTab } = useWorkspace()
+  const [appearance, setAppearance] = useState(() => readAppearance(appearancePreference(appearanceKey)))
+  const icon = currentIcon(appearance)
   const [dark, setDark] = useState(() => appearancePreference('appearance') === 'dark')
   const [folded, setFolded] = useState(() => {
     const setting = appearancePreference('rail')
     return setting ? setting === 'small' : window.innerWidth < 1160
   })
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    syncDialogTheme()
-    rememberAppearance('appearance', dark ? 'dark' : 'light')
-  }, [dark])
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement
+    dataset.theme = dark ? 'dark' : 'light'
+    dataset.palette = appearance.palette
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+    if (favicon) favicon.href = './brand/' + icon + '.ico'
+    syncDialogTheme(icon)
+    rememberAppearance('appearance', dataset.theme)
+    rememberAppearance(appearanceKey, JSON.stringify(appearance))
+  }, [dark, appearance, icon])
   function fold() {
     rememberAppearance('rail', !folded ? 'small' : 'wide')
     setFolded(!folded)
@@ -215,7 +223,7 @@ function Shell() {
   const isMap = (page === 'history' && historyTab === 'history') || page === 'farm' || page === 'farm_shiny' ||
     page === 'map' || page === 'editor'
   return <div className={'shell' + (folded ? ' folded' : '')}>
-    <Rail folded={folded} toggle={fold} />
+    <Rail folded={folded} toggle={fold} logo={iconUrl(icon)} />
     <main className={'screen-' + page}>
       <Header dark={dark} toggle={() => setDark(value => !value)} />
       <div className="page-body">
@@ -236,7 +244,7 @@ function Shell() {
             {page === 'tools' && <Tools />}
             {page === 'plugins' && <Plugins />}
             {page === 'workshop' && <Workshop />}
-            {page === 'settings' && <Preferences />}
+            {page === 'settings' && <Preferences appearance={{ value: appearance, change: setAppearance, dark, setDark }} />}
             {page === 'diagnostics' && <Diagnostics />}
           </Suspense></ViewBoundary>}
           {mapDialog && <ViewBoundary><Suspense fallback={<Ellipsis className="spin" />}>
@@ -260,24 +268,3 @@ export function App() {
   const workspace = useWorkspaceState()
   return <Workspace.Provider value={workspace}><Shell /></Workspace.Provider>
 }
-
-function PaletteChoice() {
-  const [palette, setPalette] = useState(() => document.documentElement.dataset.palette ?? 'classic')
-  return <select className="palette-choice" aria-label={t('palette.title')} value={palette}
-    onChange={event => {
-      const value = event.currentTarget.value
-      setPalette(value)
-      applyPalette(value)
-      syncDialogTheme()
-      try { localStorage.setItem('apap.palette', value) } catch { /* Session only. */ }
-    }}>
-    <option value="classic">{t('palette.classic')}</option>
-    <option value="chick">{t('palette.chick')}</option>
-  </select>
-}
-
-function applyPalette(value: string) {
-  document.documentElement.dataset.palette = value === 'chick' ? 'chick' : 'classic'
-}
-
-try { applyPalette(localStorage.getItem('apap.palette') ?? 'classic') } catch { applyPalette('classic') }

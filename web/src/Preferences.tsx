@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AppWindow, Check, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
+import { AppWindow, Check, FolderOpen, HardDrive, Keyboard, Languages, Map, Monitor, Palette, RefreshCw, RotateCcw, Settings2 } from 'lucide-react'
 import { receive, request, useActive, useSnapshot } from './bridge'
 import { ThirdParty } from './Diagnostics'
 import { UpdatePanel } from './UpdatePanel'
@@ -9,6 +9,7 @@ import { Blank, Caption, Dialog, Fact, Field, IconButton, notify, Numeric, repor
 import { useWorkspace } from './workspace'
 import { OcrLine } from './Readiness'
 import { SessionRestore } from './Session'
+import AppearancePanel, { type AppearanceProps } from './AppearancePanel'
 import './preferences.css'
 
 const tabs = [
@@ -16,6 +17,7 @@ const tabs = [
   { key: 'keys', title: t('settings.keys'), icon: Keyboard },
   { key: 'map', title: t('settings.map'), icon: Map },
   { key: 'storage', title: t('storage.title'), icon: HardDrive },
+  { key: 'appearance', title: t('settings.appearance'), icon: Palette },
   { key: 'general', title: t('settings.general'), icon: Settings2 },
 ] as const
 type SectionProps = { settings: Settings; update: (fields: Partial<Settings>) => void }
@@ -663,7 +665,7 @@ function Storage({ settings, update }: SectionProps) {
   </>
 }
 
-export default function Preferences() {
+export default function Preferences({ appearance }: { appearance: AppearanceProps }) {
   const { home, saveSettings, savingSettings, tab, setTab, settingsEdits, setSettingsEdits } = useWorkspace()
   const draft = home && { ...home.settings, ...settingsEdits }
   const { run } = useAction()
@@ -682,12 +684,12 @@ export default function Preferences() {
     })
   }
   const invalid = draft && (!!partyIssue(draft) || scales.some(key => !validNumber(draft[key], limits[key])))
-  const Section = { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
+  const Section = tab === 'appearance' ? null : { device: Device, keys: Keys, map: Calibration, storage: Storage, general: General }[tab]
   return <div className="page preferences">
     <div className="toolbar">
       <Segments label={t('settings.tabs')} items={tabs} value={tab} onChange={setTab} />
     </div>
-    {home && draft ? <>
+    {!Section ? <AppearancePanel {...appearance} /> : home && draft ? <>
       <div className="page-scroll fill stack" key={tab}>
         {active && <div className="warning">{t(tab === 'device' ? 'boxes.running' : 'settings.running')}</div>}
         <Section settings={draft} update={changed => setSettingsEdits(current => ({ ...current, ...changed }))} />

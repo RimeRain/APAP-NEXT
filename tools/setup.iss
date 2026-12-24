@@ -1,6 +1,7 @@
 ﻿[Setup]
 AppId=APAP-NEXT
 AppName=APAP NEXT
+SetupIconFile={#Payload}\web\brand\star.ico
 AppVerName=APAP NEXT
 AppVersion={#AppVersion}
 AppPublisher=APAP NEXT

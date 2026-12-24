@@ -80,12 +80,11 @@ internal static partial class Program
                 !fine.AlignedLanding(.74, 90, 180, 90, true) &&
                 !fine.AlignedLanding(.9, 90, 90, 90, true), "egg.noBlindDismount");
             Close(EggOrder.TransferCost(atlas, At(0), At(95), At(180)), 2, "egg.transferUnits");
-            Check(fine.AlignedLanding(.74, 168, 163, 160, true) &&
-                fine.AlignedLanding(.77, 3, 355, 358, true), "egg.forwardShift");
-            Check(!fine.AlignedLanding(.75, 100, 100, 10, true) &&
-                !fine.AlignedLanding(.74, 90, 90, null, true) &&
-                !fine.AlignedLanding(.74, 90, 180, 90, true) &&
-                !fine.AlignedLanding(.9, 90, 90, 90, true), "egg.noBlindDismount");
+            // 0.46 m at 20 degrees would cross the centre by 8.8 cm, at 25 by 10.3 cm.
+            Check(fine.AlignedLanding(.46, 0, 0, 20, true) &&
+                !fine.AlignedLanding(.46, 0, 0, 25, true), "egg.landingOvershoot");
+            Check(!fine.AlignedLanding(.74, 0, 0, 30, true) &&
+                fine.AlignedLanding(.74, 0, 0, 30, false), "egg.narrowLateralDrift");
             Close(EggOrder.TransferCost(atlas, At(0), null, At(180)), 0, "egg.continuation");
             Close(atlas.DistanceMeters(fine.Approach(At(-.9), At(0), true), At(0)), .18, "egg.narrowGap");
             Close(atlas.DistanceMeters(fine.Approach(At(.9), At(0), false), At(0)), .34, "egg.openGap");

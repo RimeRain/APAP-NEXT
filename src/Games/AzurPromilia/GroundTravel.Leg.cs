@@ -5,6 +5,35 @@ namespace Apap.Games.AzurPromilia;
 
 public sealed partial class GroundTravel
 {
+    private double? ReferenceZ(long now) => _height?.Read(now).Z ?? _plannedZ;
+
+    private void CheckLeg(Waypoint target, WorldPoint here, long now)
+    {
+        _checkedLeg = true;
+        if (_index == 0 || _localStop || target.StationaryAltitude || target.Vertical is not { } vertical ||
+            _goalZ is not double goal || ReferenceZ(now) is not double start || Math.Abs(goal - start) <= vertical.Tolerance) return;
+        double distance = here.DistanceTo(target.Position);
+        if (distance < target.Radius + 5 || distance > 1280) return;
+        if (_game.Spatial.Peak(here, target.Position) is not double peak) return;
+        _legStart = here;
+        _ridge = peak + 6;
+        _movingLimit = VerticalMotion.MovingLimit(start, goal, peak, vertical.Tolerance);
+        // Keep the measured arrival gate until the moving action has fully covered the leg.
+        if (_movingLimit != null)
+        {
+            _descentStop = target with { Kind = WaypointKind.Stop };
+            _canContinue = false;
+        }
+    }
+
+    private bool OnLeg(WorldPoint here, WorldPoint end)
+    {
+        double dx = end.X - _legStart.X, dy = end.Y - _legStart.Y;
+        double x = here.X - _legStart.X, y = here.Y - _legStart.Y;
+        double t = Math.Clamp((x * dx + y * dy) / (dx * dx + dy * dy), 0, 1);
+        return Math.Pow(x - dx * t, 2) + Math.Pow(y - dy * t, 2) <= 25;
+    }
+
     private bool _lowerForLanding;
 
     private Waypoint PrepareTransfer(Waypoint target, WorldPoint here, RunContext run)

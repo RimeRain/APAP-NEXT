@@ -313,8 +313,8 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
         if (!rules.Words.TryGetValue(card, out var rule) || rule.Exact || rule.Negative is { Length: > 0 }) return;
         var area = Area(rule.Area);
         if (area.Width < 2 || area.Height < 2) return;
-        // Changing the crop changes line segmentation in Windows OCR. Only the
-        // other card and the world header together authorize a tolerant retry.
+        // Only the other card and the world header together authorize this retry.
+        // Change the crop to recover a clipped or incorrectly segmented label.
         int pad = area.Height / 4;
         var crop = new PixelRect(area.X - pad, area.Y - pad, area.Width + 2 * pad, area.Height + 2 * pad).Intersect(content);
         PixelRect? Match(IReadOnlyList<TextHit> words)
@@ -322,11 +322,14 @@ internal sealed partial class ScreenAnalysis(Frame frame, ScreenRules rules, Rea
             var lines = InteractionRows.Lines(words, crop).Select(line => line with { Text = MatchText(line.Text) });
             return OverlayRegion.RetryLabel(lines, area, rule.Positive);
         }
-        var bounds = Match(await ReadArea(frame, pixels, crop, true, token).ConfigureAwait(false));
-        // Only a missing world card gets a second engine. Other Windows OCR
-        // requests keep their usual reader and never load the optional model.
-        if (bounds == null && ocrEngine == "windows" && model?.Invoke()?.Read(pixels, crop, token) is { } local)
-            bounds = Match(local);
+        // A nonempty but unrelated line is also a miss. Try each reader at
+        // most once on this crop, in the order selected for this profile.
+        PixelRect? Local() => model?.Invoke()?.Read(pixels, crop, token) is { } words ? Match(words) : null;
+        async ValueTask<PixelRect?> SystemLabel() =>
+            Match(await readText(frame, crop, rules.Locale, token).ConfigureAwait(false));
+        var bounds = ocrEngine == "onnx"
+            ? Local() ?? await SystemLabel().ConfigureAwait(false)
+            : await SystemLabel().ConfigureAwait(false) ?? Local();
         if (bounds.HasValue) hits[card] = bounds.Value;
     }
 

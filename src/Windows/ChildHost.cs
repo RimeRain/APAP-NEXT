@@ -77,7 +77,7 @@ public sealed class ChildHost : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (current != null) throw new InvalidOperationException("session.busy");
+            if (current != null || !HostExited.IsCompleted) throw new InvalidOperationException("session.busy");
             var system = SessionEnvironment.CheckSystem();
             startup.Experimental = system.Experimental;
             if (!system.Ok) throw new InvalidOperationException(system.Reason);
@@ -162,14 +162,13 @@ public sealed class ChildHost : IAsyncDisposable
                 try
                 {
                     await host.CloseAsync().ConfigureAwait(false);
-                    current = null;
                 }
                 catch (Exception error)
                 {
                     startup.Cleanup = CleanupCode(error);
-                    current = null; // ShutdownAsync has already disposed the process.
                     Trace.TraceError("Host cleanup: {0}", error);
                 }
+                finally { retiring = host; current = null; }
                 throw;
             }
         }
@@ -285,8 +284,16 @@ public sealed class ChildHost : IAsyncDisposable
         finally { gate.Release(); }
     }
 
+    // After DisconnectAsync (including timeout), verify WTS before awaiting this task.
+    Connection? retiring;
+    public Task HostExited => retiring?.Exited ?? Task.CompletedTask;
+    public void EndRetiredHost() => retiring?.EndIfRunning();
     public Task DisconnectAsync() => CloseAsync(false);
-    public ValueTask DisposeAsync() => new(CloseAsync(true));
+    public async ValueTask DisposeAsync()
+    {
+        try { await CloseAsync(true).ConfigureAwait(false); }
+        finally { await HostExited.ConfigureAwait(false); }
+    }
 
     async Task CloseAsync(bool dispose)
     {
@@ -298,8 +305,11 @@ public sealed class ChildHost : IAsyncDisposable
             try { DetachView(); }
             finally
             {
-                if (host != null) await host.CloseAsync().ConfigureAwait(false);
-                current = null;
+                if (host != null)
+                {
+                    try { await host.CloseAsync().ConfigureAwait(false); }
+                    finally { retiring = host; current = null; }
+                }
                 view = null;
             }
         }
@@ -470,38 +480,53 @@ public sealed class ChildHost : IAsyncDisposable
         // A failed cleanup stays failed for subsequent Disconnect/Dispose calls. An exited
         // process alone cannot establish that the session and its worker were logged off.
         public Task CloseAsync() => closing ??= ShutdownAsync();
+        public Task Exited { get; private set; } = Task.CompletedTask;
+
+        // Only the process object returned by Start, never a PID lookup or process tree.
+        public void EndIfRunning()
+        {
+            if (Exited.IsCompleted) return;
+            if (!process.HasExited) process.Kill();
+        }
+
+        async Task FinishAsync()
+        {
+            using (process)
+            {
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                await reader.ConfigureAwait(false);
+                if (process.ExitCode != 0) throw new HostExit(process.ExitCode);
+            }
+        }
 
         async Task ShutdownAsync()
         {
-            CaptureLogon();
-            Interlocked.Exchange(ref ended, 1);
-            using (process)
+            try
             {
-                try
+                CaptureLogon();
+                Interlocked.Exchange(ref ended, 1);
+                if (process.HasExited)
                 {
-                    if (process.HasExited)
-                    {
-                        if (ConnectSent) throw new IOException("session.disconnected");
-                        return;
-                    }
-                    if (ConnectSent)
-                    {
-                        await SendAsync(new { cmd = "disconnect", logoff = true }, CancellationToken.None, 20)
-                            .ConfigureAwait(false);
-                        if (!SessionExit.ChildSlotEmpty()) throw new IOException("session.busy");
-                    }
-                    await SendAsync(new { cmd = "shutdown", logoff = ConnectSent }, CancellationToken.None, 10)
-                        .ConfigureAwait(false);
+                    if (ConnectSent) throw new IOException("session.disconnected");
+                    return;
                 }
+                if (ConnectSent)
+                {
+                    await SendAsync(new { cmd = "disconnect", logoff = true }, CancellationToken.None, 20)
+                        .ConfigureAwait(false);
+                    if (!SessionExit.ChildSlotEmpty()) throw new IOException("session.busy");
+                }
+                await SendAsync(new { cmd = "shutdown", logoff = ConnectSent }, CancellationToken.None, 10)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                try { process.StandardInput.Close(); }
                 finally
                 {
-                    try { process.StandardInput.Close(); }
-                    finally
-                    {
-                        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                        await reader.ConfigureAwait(false);
-                        if (process.ExitCode != 0) throw new HostExit(process.ExitCode);
-                    }
+                    // Bound only the caller's wait. FinishAsync owns the original handle until exit.
+                    Exited = FinishAsync();
+                    await Exited.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 }
             }
         }

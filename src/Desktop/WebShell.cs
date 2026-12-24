@@ -14,7 +14,7 @@ internal sealed partial class Shell
     private WebView2? _web;
     private bool _ready;
     private bool _visible = true;
-    private bool _publisher;
+    private Task? _publisher;
     private bool _previewPage;
     private int _pageGeneration;
     private int _pauseSequence;
@@ -40,10 +40,38 @@ internal sealed partial class Shell
 
     private static bool Trusted(string? uri) => uri is Origin or Origin + "index.html";
 
-    private async Task OpenWeb()
+    private void StopWeb()
     {
         _ready = _previewPage = false;
-        _web?.Dispose();
+        if (_publisher != null)
+        {
+            if (_remote != null) _remote.EpochChanged -= EpochChanged;
+            else _workspace!.EpochChanged -= EpochChanged;
+        }
+        try
+        {
+            if (_web?.CoreWebView2 is not { } core) return;
+            core.WebMessageReceived -= Receive;
+            core.WebResourceRequested -= Serve;
+            core.Stop();
+        }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError("Stop browser: {0}", error); }
+    }
+
+    private void DisposeWeb()
+    {
+        var browser = _web;
+        if (browser == null) return;
+        _web = null;
+        try { browser.Dispose(); }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError("Dispose browser: {0}", error); }
+    }
+
+    private async Task OpenWeb()
+    {
+        if (_closing.IsCancellationRequested) return;
+        _ready = _previewPage = false;
+        DisposeWeb();
         try
         {
             string root = Path.Combine(AppContext.BaseDirectory, "web");
@@ -68,7 +96,7 @@ internal sealed partial class Shell
             core.WebResourceRequested += Serve;
             core.NavigationStarting += (_, e) =>
             {
-                e.Cancel = !Trusted(e.Uri);
+                e.Cancel = _closing.IsCancellationRequested || !Trusted(e.Uri);
                 if (!e.Cancel && _ready) ResetView();
             };
             core.FrameNavigationStarting += (_, e) => e.Cancel = true;
@@ -83,25 +111,20 @@ internal sealed partial class Shell
             core.WebMessageReceived += Receive;
             core.NavigationCompleted += (_, e) =>
             {
+                if (_closing.IsCancellationRequested || browser != _web) return;
                 _ready = e.IsSuccess;
                 _pageGeneration++;
                 if (!_ready) ShowProblem(T("app.webview"));
                 else SendEpoch();
             };
             core.Navigate(Origin + "index.html");
-            if (!_publisher)
+            if (_publisher == null)
             {
-                _publisher = true;
                 if (_remote != null) _remote.EpochChanged += EpochChanged;
                 else _workspace!.EpochChanged += EpochChanged;
-                Closed += (_, _) =>
-                {
-                    if (_remote != null) _remote.EpochChanged -= EpochChanged;
-                    else _workspace!.EpochChanged -= EpochChanged;
-                };
                 StateChanged += (_, _) => _visible = WindowState != WindowState.Minimized && IsVisible;
                 IsVisibleChanged += (_, _) => _visible = IsVisible && WindowState != WindowState.Minimized;
-                _ = Publish();
+                _publisher = Publish();
             }
         }
         catch (WebView2RuntimeNotFoundException)
@@ -116,6 +139,7 @@ internal sealed partial class Shell
 
     private void Serve(object? sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
+        if (_closing.IsCancellationRequested) return;
         var core = (CoreWebView2)sender!;
         var uri = new Uri(args.Request.Uri);
         if (uri.Scheme is "blob" or "data") return;
@@ -164,7 +188,7 @@ internal sealed partial class Shell
         _pending++;
         try
         {
-            var result = await Task.Run(render);
+            var result = await Task.Run(render, _closing.Token);
             if (_closing.IsCancellationRequested) return;
             args.Response = result == null
                 ? core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
@@ -182,9 +206,9 @@ internal sealed partial class Shell
         }
         finally
         {
-            Finished();
             try { deferral.Complete(); }
             catch (Exception) { }
+            Finished();
         }
     }
 
@@ -207,19 +231,13 @@ internal sealed partial class Shell
                     sentCoverage = null;
                 }
                 WorldPoint[]? coverage = null;
-                string? payload;
-                _pending++;
-                try
+                string? payload = _remote != null ? await _remote.Ask("tick", new { preview, paint, fullLogs = prior == null }) : await Task.Run(() =>
                 {
-                    payload = _remote != null ? await _remote.Ask("tick", new { preview, paint, fullLogs = prior == null }) : await Task.Run(() =>
-                    {
-                        _workspace!.PreviewRequested = preview;
-                        if (!paint) return null;
-                        var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
-                        return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
-                    }, cancel);
-                }
-                finally { Finished(); }
+                    _workspace!.PreviewRequested = preview;
+                    if (!paint) return null;
+                    var snapshot = _workspace.Snapshot(true, sentCoverage, out coverage, prior == null);
+                    return JsonSerializer.Serialize(new { @event = "tick", data = snapshot }, JsonFile.Options);
+                }, cancel);
                 if (!string.IsNullOrEmpty(payload) && payload != prior && !cancel.IsCancellationRequested && _ready && generation == _pageGeneration)
                 {
                     _web?.CoreWebView2?.PostWebMessageAsJson(payload);
@@ -235,7 +253,8 @@ internal sealed partial class Shell
                 {
                     prior = null;
                     _workspace?.NoteFault(error);
-                    await Task.Delay(850);
+                    try { await Task.Delay(850, cancel); }
+                    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { return; }
                 }
             }
         }
@@ -389,10 +408,11 @@ internal sealed partial class Shell
                 object? data = await _workspace!.InvokeAsync(command, body, file, intent, cancel);
                 return JsonSerializer.Serialize(new { id, ok = true, data }, JsonFile.Options);
             }, cancel);
-            if (_remote == null && command == "applyUpdate") { Close(); return; }
+            if (!_closing.IsCancellationRequested && _remote == null && command == "applyUpdate") { Close(); return; }
         }
         catch (Exception error)
         {
+            if (_closing.IsCancellationRequested) return;
             string key = _workspace?.NoteFault(error, command) ?? (error is DataError problem ? problem.Key :
                 error.Message.StartsWith("session.", StringComparison.Ordinal) ? error.Message : "session.failed");
             reply = JsonSerializer.Serialize(new { id, ok = false, error = key });

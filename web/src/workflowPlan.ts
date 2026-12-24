@@ -1,14 +1,15 @@
 import type { FarmOverrides, Job, PartySlots, Snapshot, Summary } from './model'
 
-export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'shutdown'] as const
+export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait', 'daily', 'mail', 'harvest', 'smelt', 'mill', 'hatch', 'dailyChests', 'egg', 'shutdown'] as const
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
-export const utilityKinds = ['dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
+export const utilityKinds = ['egg', 'dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
+  targets?: string[]
   orders?: Job['orders']
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
   binding?: Rule; target?: string; when?: Rule
@@ -229,6 +230,9 @@ export function valid(data: Library): boolean {
       [r.enabled, r.skip, r.confirm, r.resume, r.high, r.rescan].every(v => typeof v === 'boolean') &&
       (r.sharedFarm === undefined || r.kind === 'farm' && typeof r.sharedFarm === 'boolean') &&
       (r.loopSource === undefined || r.loopSource === 'task' || r.loopSource === 'workflow') &&
+      (r.kind !== 'egg' || r.rounds === 1 && !r.route && (!r.map || ['sprout-valley', 'felis'].includes(r.map))) &&
+      (r.targets === undefined || r.kind === 'egg' && Array.isArray(r.targets) && r.targets.length > 0 &&
+        r.targets.length <= 128 && new Set(r.targets).size === r.targets.length && r.targets.every(v => typeof v === 'string' && v.length > 0 && v.length <= 100)) &&
       (r.map === undefined || typeof r.map === 'string') && typeof r.route === 'string' && range(r.repeats, 1, r.kind === 'loop' ? 999 : 99) &&
       range(r.gap, 0, 3600) && range(r.rounds, 0, 999) && range(r.quantity, 0, 99) &&
       Array.isArray(r.recipes) && r.recipes.length > 0 && r.recipes.every(n => range(n, 0, 6)) &&
@@ -316,6 +320,8 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         quantity: r.quantity, preferHighQuality: r.high, ...(r.millUntilEmpty && { millUntilEmpty: true, rounds: 1 }) }); break
       case 'smelt': jobs.push({ ...base, plugin: 'smelt', orders: r.orders }); break
       case 'harvest': jobs.push({ ...base, plugin: 'harvest' }); break
+      case 'egg': jobs.push({ ...base, plugin: 'egg', rounds: 1, category: r.map || 'sprout-valley',
+        targets: r.targets, rescan: r.rescan }); break
       case 'dailyChests': jobs.push({ ...base, plugin: 'daily-chests', routeId: r.route, category: r.map ?? '', resume: r.resume }); break
       case 'hatch': jobs.push({ ...base, plugin: 'hatch', rescan: r.rescan, ...(r.autoVisit && { autoVisit: true }) }); break
       case 'wait': break
@@ -371,6 +377,7 @@ export function fromJob(job: Job): Row {
   const item = row(kind)
   return { ...item, ...(job.plugin === 'farm_shiny' && { map: job.farmMap, loopSource: 'task' as const }), enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
+    ...(kind === 'egg' && { map: job.category, targets: job.targets }),
     ...(kind === 'dailyChests' && job.category && { map: job.category }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
@@ -403,7 +410,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

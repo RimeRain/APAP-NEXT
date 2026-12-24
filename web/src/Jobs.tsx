@@ -100,6 +100,7 @@ export function Progress({ data, preview = false }: { data: Snapshot; preview?: 
       {data.status === 'farm.respawn' && !!data.remainingSeconds && t('farm.remaining', {sec:data.remainingSeconds})}
     </small>}
     {data.plugin === 'farm_shiny' && !data.status.startsWith('nav.returnManual') && <small>{t(data.status)}</small>}
+    {data.plugin === 'egg' && <small>{t('egg.collected', { n: data.completedActions ?? 0 })} · {t(data.status)}</small>}
     {data.plugin === 'hatch' && <div className="stack"><small>{t(data.status)}</small><NestTimes data={data} /></div>}
     {data.goalCount > 0 && <div className="h-stack">
       <progress aria-label={t('task.progress')} className="fill" value={current} max={data.goalCount} />

@@ -249,6 +249,10 @@ internal sealed partial class Workbench
                 await _journal.FlushAsync(cancel).ConfigureAwait(false);
                 break;
             case "lastPatrol": return _journal.LastFinished(Patrol.Spec.Id);
+            case "eggPlan": return EggPreview(body);
+            case "eggPhotos": return await EggGallery(body, cancel).ConfigureAwait(false);
+            case "eggEvidence": return EggEvidence(body);
+            case "eggSkip": return SkipEgg(body);
             case "dailyChestsPlan": return DailyChestsPlan(body);
             case "flowLogs": return _journal.FlowLogs(body.GetProperty("id").GetGuid(), body.GetProperty("page").GetInt32());
             case "batches":

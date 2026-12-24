@@ -11,7 +11,7 @@ import { useWorkspace } from './workspace'
 import { routesFor } from './routes'
 import { copy, insert, patrolSelection, utilityKinds, type Row } from './workflowPlan'
 
-export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, dailyChests: Package, shutdown: Power }
+export const icons = { condition: GitBranch, farm: Swords, farm_shiny: Sparkles, patrol: Compass, loop: Repeat2, wait: Hourglass, daily: Gift, mail: Mail, harvest: Sprout, smelt: Factory, mill: Factory, hatch: Egg, egg: Egg, dailyChests: Package, shutdown: Power }
 type Props = {
   list: Row[]; set: (list: Row[]) => void; open: string[]; toggle: (id: string) => void
   locked: boolean; current?: string; pick: (id: string) => void; out?: (item: Row, position?: number, nest?: number) => void
@@ -123,8 +123,17 @@ export function Settings({ r, patch, direct, compact }: { direct?: boolean; comp
       {r.millUntilEmpty && <small className="wf-hint">{t('home.millUntilEmptyHint')}</small>}
       {(r.bindings?.rounds || (r.binding && r.target === 'rounds')) && <small>{t('home.millBound')}</small>}
     </>}
+    {r.kind === 'egg' && <>
+      <label>{t('atlas.title')}<select value={r.map || 'sprout-valley'}
+        onChange={e => patch({ map: e.target.value, targets: undefined })}>
+        {home?.atlases.map(a => <option key={a.id} value={a.id}>{mapName(a.id)}</option>)}
+      </select></label>
+      {check('rescan', 'egg.suspect')}
+      {r.targets ? <button className="link" onClick={() => patch({ targets: undefined })}>
+        {t('egg.dynamic', { n: r.targets.length })}</button> : <small>{t('egg.auto')}</small>}
+    </>}
     {r.kind === 'dailyChests' && check('resume', 'dailyChests.resume')}
-    {!r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
+    {r.kind !== 'egg' && !r.millUntilEmpty && utilityKinds.some(kind => kind === r.kind) && number('rounds', 1, 999, 'task.rounds')}
     {r.kind === 'wait' && number('seconds', 1, 86400)}
     {direct ? null : compact ? <details>
       <summary>{r.repeats === 1 && !r.gap && !r.skip ? t('tools.advanced') :
@@ -162,6 +171,7 @@ export function WorkflowRows(props: Props) {
       : r.kind === 'patrol' ? [r.route ? route?.name || t('queue.missing') : t('wf.fromMap'), r.route ? mapName(route?.mapId) : maps,
         !r.route && t('wf.routes', { n: routes.length }), t('task.roundCount', { n: r.rounds || (r.route ? 1 : patrol.rounds) }),
         r.confirm && t('wf.confirmPatrol')].filter(Boolean).join(' · ')
+      : r.kind === 'egg' ? mapName(r.map || 'sprout-valley') + ' · ' + (r.targets ? t('egg.fixed', { n: r.targets.length }) : t('egg.auto'))
       : r.kind === 'dailyChests' && (r.route || r.map) ? [mapName(chestMap),
         chests.find(p => p.mapId === chestMap)?.segments.find(s => s.id === r.route)?.title || r.route || t('dailyChests.all')].join(' · ')
       : r.kind === 'farm_shiny' ? [r.map ? mapName(r.map) : t('wf.anyFarmShinyMap'),

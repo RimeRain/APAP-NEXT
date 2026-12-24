@@ -7,6 +7,7 @@ using Apap.Plugins.Farm;
 using Apap.Plugins.Rewards;
 using Apap.Plugins.Home;
 using Apap.Plugins.DailyChests;
+using Apap.Plugins.EggThief;
 using Apap.Plugins.ShinyFarm;
 using Apap.Windows;
 
@@ -326,7 +327,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             Nests = _homeSchedule.Index.Nests ?? [], HatchVisit = hatchVisit,
             OverlayOptions = _overlayOptions, OverlayStatus = _overlayStatus,
             Wiki = _wiki is { } wiki ? new { wiki.Version, wiki.Updated, Count = wiki.Points.Length, Done = _collected.Count } : null,
-            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
+            state.RunId, state.State, state.Workflow, state.Plugin, state.RouteId, MapId = state.Plugin == EggActivity.Spec.Id ? CurrentEggs?.MapId ?? "" : chest?.Map ?? _runMaps.GetValueOrDefault(state.RouteId, ""),
             Explore = options, Coverage = coverage == priorCoverage ? null : coverage,
             RouteName = chest?.Title ?? (state.Plugin is "rewards" or "mill" or "hatch" or "harvest" or "smelt" or "daily-chests" or "explore" ? _text(state.RouteName) : state.RouteName),
             state.GoalCount, state.Round, state.Rounds, state.Queue, live.Status, live.Page, live.CompletedActions, live.MillProgress,
@@ -486,12 +487,13 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
     }
 
-    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec];
+    private static readonly PluginSpec[] Plugins = [FarmBatch.Spec, Patrol.Spec, Farm.Spec, Rewards.Spec, Harvest.Spec, Smelt.Spec, HomeTask.Mill, HomeTask.Hatch, DailyChestsActivity.Spec, EggActivity.Spec];
 
     private static void ValidateJob(Job job)
     {
         if (job == null || job.Rounds is < 0 or > 999 || job.IntervalSec is < 0 or > 86400 ||
             job.Rounds == 0 && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
+        if (job.Targets != null && job.Plugin != EggActivity.Spec.Id) throw new DataError("error.job");
         if (job.Lines != null && job.Plugin != FarmBatch.Spec.Id) throw new DataError("error.job");
         if (job.FarmSettings != null && job.Plugin != Farm.Spec.Id && job.Plugin != FarmBatch.Spec.Id)
             throw new DataError("error.job");
@@ -504,6 +506,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             job.Plugin == Rewards.Spec.Id ? Rewards.Accepts(job) :
             job.Plugin == Harvest.Spec.Id ? Harvest.Accepts(job) :
             job.Plugin == Smelt.Spec.Id ? Smelt.Accepts(job) :
+            job.Plugin == EggActivity.Spec.Id ? EggActivity.Accepts(job) :
             job.Plugin == DailyChestsActivity.Spec.Id ? DailyChestsActivity.Accepts(job) :
             job.Plugin is "mill" or "hatch" ? HomeTask.Accepts(job) : throw new DataError("error.plugin");
         if (!valid) throw new DataError("error.job");
@@ -617,6 +620,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         IActivity Create(Job job)
         {
             bool patrol = job.Plugin == Patrol.Spec.Id || job.Plugin == Farm.Spec.Id;
+            bool egg = job.Plugin == EggActivity.Spec.Id;
             bool dailyChests = job.Plugin == DailyChestsActivity.Spec.Id;
             if (blocked.TryGetValue((job.Plugin, job.RouteId, job.Lines), out var error)) throw error;
             if (job.Plugin == FarmBatch.Spec.Id)
@@ -637,19 +641,21 @@ internal sealed partial class Workbench : IAsyncDisposable
                     cooldowns, (at, until) => SpotCleared(at, map, until));
             }
             var target = patrol ? byMap[routes[job.RouteId].MapId] :
-                dailyChests && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
-            if (dailyChests && target.MapPath == null) throw new DataError("atlas.required");
+                (dailyChests || egg) && GameLibrary.Supported(job.Category) ? _library.AssetsFor(job.Category) : assets;
+            if ((dailyChests || egg) && target.MapPath == null) throw new DataError("atlas.required");
             var combatBridge = dailyChests ? new DailyChestsCombatBridge() : null;
-            var session = new GameSession(settings, target, GameDevice.ReadTextAsync,
-                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests,
+            var session = new GameSession(egg ? settings with { SwitchParty = false, TravelSprint = false,
+                RejoinFlight = false, CalibrateFlight = false } : settings, target, GameDevice.ReadTextAsync,
+                () => _device.Status, path => GameDevice.StartClient(path, settings.Device.ProcessName), patrol || dailyChests || egg,
                 combat: combatBridge != null ? combatBridge.OnGameSessionCombat : null,
                 calibration: calibration, speed: _flightSpeed, sprint: GameDevice.ShiftDown,
-                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests,
+                fight: job.Plugin == Farm.Spec.Id, enableScanner: !dailyChests && !egg,
                 navigation: navigation) { OnBlockedFrame = (run, frame) => CaptureBlockedFrame(run, frame, target.Atlas) };
             try
             {
                 if (job.Plugin == "hatch")
                     lock (_control) _hatchAlarm.Set(generation, null);
+                if (egg) return StartEggs(job, session, target);
                 if (dailyChests)
                 {
                     var now = DateTimeOffset.UtcNow;
@@ -685,6 +691,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         }
         var queue = jobs.Select(job =>
         {
+            if (job.Plugin == EggActivity.Spec.Id) return job with { ReadsJournal = true };
             bool patrol = job.Plugin == Patrol.Spec.Id;
             if ((!patrol && job.Plugin != Farm.Spec.Id) || !routes.TryGetValue(job.RouteId, out var route)) return job;
             var plan = new JobPlan(route.Name, route.MapId, () => JsonSerializer.Serialize(route, JsonFile.Options),

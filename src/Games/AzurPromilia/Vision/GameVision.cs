@@ -43,15 +43,26 @@ public sealed partial class GameVision : IDisposable
         };
     }
 
-    private LineReader? Model()
+    private LineReader? Model() => ocrEngine == "windows" ? null : LocalReader();
+
+    private LineReader? LocalReader()
     {
-        if (ocrEngine == "windows") return null;
         if (!modelLoaded)
         {
             modelLoaded = true;
             model = LineReader.Open(modelRoot, rules);
         }
         return model;
+    }
+
+    // A targeted second read may use the bundled model when system OCR missed a short label.
+    // Keep the normal page reader and client-wide OCR selection unchanged.
+    internal IReadOnlyList<TextHit> RecheckText(Frame frame, PixelRect area, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ocrEngine == "onnx" || LocalReader() is not { } reader) return [];
+        using var image = frame.View();
+        return reader.Read(image, area, token) ?? [];
     }
 
     internal ValueTask<IReadOnlyList<TextHit>> ReadHudText(Frame frame, PixelRect area, string locale, CancellationToken token)

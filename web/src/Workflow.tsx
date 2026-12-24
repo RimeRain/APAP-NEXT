@@ -3,6 +3,7 @@ import { ChevronsUpDown, Clock, Copy, FileArchive, FileDown, FileUp, ListOrdered
 import { desktop, receive, request, useTaskActive, useSnapshot } from './bridge'
 import { emergencyStop, useWorkspace } from './workspace'
 import { RoutePreview } from './RoutePreview'
+import { HeightReadout } from './Jobs'
 import { Dialog, notify, report, useAction } from './ui'
 import { mapName, t, time } from './text'
 import { branchDepth, compile, copyRows, flatten, insert, maxWorkflowBytes, playlistForExport, readWorkflow, row, runnable, workflowFile, type ModuleLog, type Kind, type Plan, type Row } from './workflowPlan'
@@ -216,6 +217,7 @@ export default function Workflow() {
             <dt>{t('wf.map')}</dt><dd>{flow && active && data?.mapId ? mapName(data.mapId) : maps}</dd>
             <dt>{t('wf.lines')}</dt><dd>{(flow && active && data?.plugin === 'patrol' && data.routeName) || idleRoutes.map(r => r.name).join('、') || t('wf.none')}</dd>
           </dl>
+          {active && flow && data && <HeightReadout data={data}/>}
         </div>
         <div className="wf-log">
           <div>{['wf.logs','wf.history'].map((k, i) => <button key={k} aria-pressed={past === !!i} onClick={() => showHistory(!!i)}>{t(k)}</button>)}</div>

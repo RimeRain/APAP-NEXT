@@ -258,6 +258,14 @@ export type Snapshot = {
     heldCount: number
   }
   spatial?: SpatialFix | null
+  heightObservation?: {
+    model: 'chest' | 'timed' | 'fast' | 'precise' | 'flight'; atMs: number; stage?: string | null
+    z?: number | null; targetZ?: number | null; groundZ?: number | null; deltaZ?: number | null
+    verticalSpeed?: number | null; effectivePanel?: number | null; measuredZ?: number | null
+    agl?: number | null; remaining?: number | null
+    actionStartZ?: number | null; actionEndZ?: number | null; actionMs: number
+    speedSource?: 'reference' | 'estimate' | 'fixedLift' | null
+  } | null
   pose?: Point | null
   poseMs: number
   mounted: boolean
@@ -472,9 +480,12 @@ export interface Commands {
   patrolResults: [void, Record<string, boolean>]
   logHistory: [{ session: string; before: number }, { sessions: string[]; session: string; before: number; lines: string[] }]
   storageUsage: [void, { partial: boolean; groups: Record<string, { count: number; bytes: number }> }]
-  previewStorage: [{ scope: string; days: number }, {
+  previewStorage: [{ scope: 'history' | 'images' | 'legacy' | 'logs' | 'exports' | 'shots' | 'cache'; days: number }, {
     id: string; cutoff: string; count: number; bytes: number
-    history?: { batches: number; runs: number; defaultRuns: number; japaneseRuns: number; samples: number; discoveries: number; reviewed: number }
+    history?: {
+      batches: number; runs: number; defaultRuns: number; japaneseRuns: number
+      samples: number; moduleLogs: number; discoveries: number; reviewed: number
+    } | null
   }]
   cleanStorage: [{ id: string }, { count: number; bytes: number; skipped: number }]
   patrolEstimates: [{ ids: string[] }, Record<string, PatrolDuration>]

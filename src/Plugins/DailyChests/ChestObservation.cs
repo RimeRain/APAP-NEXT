@@ -139,15 +139,19 @@ public sealed partial class ChestHandoffController
         double delta = targetDropZ - _z;
         if (!double.IsFinite(delta) || delta >= -_options.AltitudeToleranceMeters) return null;
         long now = run.NowMs;
+        var panel = EffectiveFlightSpeed(now);
         var (ms, meters) = ChestFlightMath.StationaryAdjustment(
-            delta, _options.MaxVerticalHoldMs, _options.Flight, EffectiveFlightSpeed(now));
+            delta, _options.MaxVerticalHoldMs, _options.Flight, panel);
         if (ms <= 0) return null;
         double before = _z;
         _z = Math.Max(Chest.Z, _z + meters);
         ClearWait();
         run.Log.Add("dailyChests.dash",
-            $"{_spec.ChestId} pre_drop z={before:F2}->{_z:F2} returnZ={_returnZ:F2} ms={ms}");
-        return Key(run, "descend", ms, _options.PreDashSettleMs);
+            $"{_spec.ChestId} pre_drop z={before:F2}->{_z:F2} targetZ={targetDropZ:F2} returnZ={_returnZ:F2} ms={ms}");
+        long issued = run.NowMs;
+        var step = Key(run, "descend", ms, _options.PreDashSettleMs);
+        ObserveAction(run, "preDrop", issued, ms, targetDropZ, before, _z - before, panel, "descend");
+        return step;
     }
 
     private HandoffStepResult? TryAlignMountBody(Scene scene, double? camOpt, double distance, RunContext run)

@@ -26,7 +26,8 @@ public sealed partial class GroundTravel
     {
         if (_height == null) return;
         var h = _height.Read(run.NowMs);
-        run.Log.Add("nav.flightHeight", $"point={_index + 1} event={reason} mode={h.Mode} z={h.Z:F2} delta={h.DeltaZ:F2} speed={_game.Speed.Effective(run.NowMs):F0}");
+        string source = _game.Speed.Estimate == null ? "reference" : "estimate";
+        run.Log.Add("nav.flightHeight", $"line={_route.Id} point={_index + 1} event={reason} mode={h.Mode} z={h.Z:F2} targetZ={_goalZ:F2} delta={h.DeltaZ:F2} speed={_game.Speed.Effective(run.NowMs):F0} speedSource={source} referenceSpeed={FlightSpeed.ReferencePanel}");
     }
 
     private void CancelPin()
@@ -96,7 +97,7 @@ public sealed partial class GroundTravel
         if (recovery.Point == null)
         {
             if (scene.Flying) _lastFlightFix = here;
-            if (recovery.TakeSample(here, scene) is not double z) return null;
+            if (recovery.TakeSample(here, scene, run) is not double z) return null;
             _height?.Launch(z, 0);
             _plannedZ = z;
             _checkedLeg = false;

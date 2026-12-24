@@ -195,7 +195,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             IsNewDiscovery = IsNewDiscovery,
             HoldSinceMs = scope => scope == FarmBatch.Id ? DiscoverySnapshot.ScanStartMs(DateTimeOffset.Now) : 0
         };
-        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: AnomalyMarkShortcut);
+        _device = new GameDevice(Emergency, ScreenshotShortcut, QuickCaptureShortcut, globalHotkeys: !child, onAnomalyMark: MarkAnomaly);
         _device.CaptureLog += (key, detail) => _log.Add(key, detail);
         _processTuning = new(_log);
         _engine = new(_journal, _log, _device.Acquire, _device.Claim, _device.Revoke, _device.Send);
@@ -236,7 +236,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control)
         {
             if (_closed) return;
-            state = _engine.View();
+            state = _engine.View(false, export);
             liveFrame = export || _settings.Developer ? _device.Acquire() : null;
             InvalidateControl();
             _hatchAlarm.Cancel();
@@ -252,8 +252,9 @@ internal sealed partial class Workbench : IAsyncDisposable
         if (liveFrame != null)
         {
             double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
-            _diagnostics.QueueIncidentSnapshot("emergency_stop", source ?? _settings.Device.StopKey.ToString(), liveFrame, state,
-                ResolveDiagnosticAtlas(state), speed, bypassThrottle: true);
+            var actual = ResolveMark(state);
+            _diagnostics.QueueIncidentSnapshot("emergency_stop", source ?? _settings.Device.StopKey.ToString(), liveFrame, actual.State,
+                ResolveDiagnosticAtlas(actual.MapId), speed, bypassThrottle: true);
         }
     }
 
@@ -261,7 +262,8 @@ internal sealed partial class Workbench : IAsyncDisposable
     {
         var state = _engine.View(false, false);
         if (state.RunId == run.Id)
-            _diagnostics.QueueBlockedFrame(frame, state with { Live = run.Live with { Status = "session.blocked" } }, atlas, ShotFolder);
+            _diagnostics.QueueBlockedFrame(frame, ResolveMark(state with { Live = run.Live with { Status = "session.blocked" } }).State,
+                atlas, ShotFolder);
     }
 
     private void UnbindIdle()
@@ -280,6 +282,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         lock (_control) hatchVisit = _hatchAlarm.Due;
         var logs = _log.Live(withPreview && !fullLogs);
         var state = _engine.View();
+        ReadMarkContext(state);
         var chest = state.Plugin == DailyChestsActivity.Spec.Id && _chestDisplay is { } display &&
             display.Id == state.RouteId ? display : null;
         var exploration = state.Plugin == Exploration.Spec.Id && state.State is RunState.Running or RunState.Paused
@@ -332,6 +335,7 @@ internal sealed partial class Workbench : IAsyncDisposable
             live.Overlay, live.GoalIndex, live.Target, live.Pose, live.PoseMs,
             Spatial = state.State == RunState.Running && live.PoseCapture == device.CaptureId &&
                 live.Spatial is { } fix && Environment.TickCount64 - fix.CapturedMs is >= 0 and <= 1000 ? fix : null,
+            HeightObservation = state.State == RunState.Running ? live.Height?.At(device.CaptureId, Environment.TickCount64, state.PageAfterMs) : null,
             live.Mounted, live.Flying, live.HeadingDeg,
             CameraDeg = steering == null ? live.CameraDeg : steering.Degrees,
             CameraSource = steering?.Source ?? (live.CameraDeg.HasValue ? "raw" : null),
@@ -657,8 +661,15 @@ internal sealed partial class Workbench : IAsyncDisposable
                         settings.GameLocale,
                         IsJapanese ? JapaneseClient.ChestRules(_content) : null);
                     if (activity is DailyChestsActivity chests && _chestDisplay is { } display)
-                        chests.SegmentStarted += (run, segment) => _chestDisplay = display with
-                        { Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount };
+                        chests.SegmentStarted += (run, segment) =>
+                        {
+                            var index = plan.Segments.TakeWhile(s => s.SegmentId != segment.Id).Count();
+                            _chestDisplay = display with
+                            {
+                                Segment = segment, RunId = run.Id, TrailStart = run.MeasuredCount,
+                                SegmentTitle = index < plan.Segments.Count ? ChestTitle(plan, plan.Segments[index], index) : segment.Name
+                            };
+                        };
                     return activity;
                 }
                 if (job.Plugin == Farm.Spec.Id) return new Farm(session, target.Atlas, routes[job.RouteId], job,

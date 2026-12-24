@@ -7,23 +7,24 @@ namespace Apap.Windows;
 // held must not turn a key press in another application into a stop request.
 public static class WorkbenchStop
 {
-    public static Task WatchAsync(nint window, Action<bool> stop, CancellationToken cancel) =>
-        Task.Factory.StartNew(() => Watch(window, stop, cancel), CancellationToken.None,
+    public static Task WatchAsync(nint window, Action<bool> stop, Action markAnomaly, CancellationToken cancel) =>
+        Task.Factory.StartNew(() => Watch(window, stop, markAnomaly, cancel), CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    private static void Watch(nint window, Action<bool> stop, CancellationToken cancel)
+    private static void Watch(nint window, Action<bool> stop, Action markAnomaly, CancellationToken cancel)
     {
         Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
         const int f10 = 0x79, keyboardLL = 13;
-        bool[] held = [GetAsyncKeyState(f10) < 0, GetAsyncKeyState(f10 + 1) < 0];
-        var presses = new Queue<bool>();
+        int[] keys = [f10, InputLoop.QuickCaptureKey, InputLoop.AnomalyMarkKey];
+        bool[] held = Array.ConvertAll(keys, key => GetAsyncKeyState(key) < 0);
+        var presses = new Queue<int>();
         nint Observe(int code, nuint message, nint data)
         {
-            if (code == 0 && Marshal.ReadInt32(data) is 0x79 or 0x7a)
+            int index = code == 0 ? Array.IndexOf(keys, Marshal.ReadInt32(data)) : -1;
+            if (index >= 0)
             {
-                int index = Marshal.ReadInt32(data) - f10;
                 bool down = message is 0x100 or 0x104; // WM_KEYDOWN / WM_SYSKEYDOWN
-                if (down && !held[index] && window != 0 && WindowTarget.GetForegroundWindow() == window) presses.Enqueue(index == 1);
+                if (down && !held[index] && window != 0 && WindowTarget.GetForegroundWindow() == window) presses.Enqueue(keys[index]);
                 held[index] = down;
             }
             return CallNextHookEx(0, code, message, data);
@@ -43,7 +44,11 @@ public static class WorkbenchStop
                 if (wake == 0) break;
                 if (wake == uint.MaxValue) throw new Win32Exception();
                 PeekMessageW(out _, 0, 0, 0, 1);
-                while (!cancel.IsCancellationRequested && presses.TryDequeue(out var feedback)) stop(feedback);
+                while (!cancel.IsCancellationRequested && presses.TryDequeue(out var key))
+                {
+                    if (key == InputLoop.AnomalyMarkKey) markAnomaly();
+                    else stop(key == InputLoop.QuickCaptureKey);
+                }
             }
         }
         finally

@@ -162,8 +162,6 @@ internal sealed class FarmLine : IActivity
                 return StepResult.Done;
             default:
                 run.Release();
-                // The engine gave the line up and has recorded the reason. The line is named next to it.
-                run.Log.Add("farmShiny.lineFailed", _route.Name);
                 run.Warn("farmShiny.lineFailed");
                 return StepResult.Unavailable;
         }

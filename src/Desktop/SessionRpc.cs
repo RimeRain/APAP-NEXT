@@ -9,7 +9,8 @@ namespace Apap.Desktop;
 internal sealed partial class SessionRpc : IAsyncDisposable
 {
     private const PipeOptions Options = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
-    private const byte StopSignal = 1, PulseSignal = 2, ButtonSignal = 3, FeedbackSignal = 4, F11Signal = 5, DisconnectSignal = 6, ExitSignal = 7;
+    private const byte StopSignal = 1, PulseSignal = 2, ButtonSignal = 3, FeedbackSignal = 4, F11Signal = 5,
+        DisconnectSignal = 6, ExitSignal = 7, MarkSignal = 8;
     private readonly NamedPipeServerStream _pipe;
     private readonly NamedPipeServerStream _urgent;
     private readonly SessionPeer _worker;
@@ -203,6 +204,9 @@ internal sealed partial class SessionRpc : IAsyncDisposable
     public void InterruptSession(bool exiting) => Interrupt(exiting ? ExitSignal : DisconnectSignal);
 
     public void Emergency(bool feedback) => Interrupt(feedback ? F11Signal : StopSignal);
+
+    // Preserve ordering with a following F11 without advancing the stop epoch.
+    public void MarkAnomaly() => _ = Signal(MarkSignal);
 
     public void StopButton() => Interrupt(ButtonSignal);
 

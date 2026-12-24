@@ -29,7 +29,7 @@ public sealed class GameLibrary
     private readonly Dictionary<string, (Route Route, RouteSource Source, string Path, string Hash)> _library = [];
     private readonly Dictionary<string, NavMeshPack?> _navMeshes = [];
     private string AtlasConfig => Path.Combine(_atlasDirectory, "active.json");
-    private sealed record LocalAtlas(AtlasInfo Data, string Image, string? PreferredRoute = null);
+    internal sealed record LocalAtlas(AtlasInfo Data, string Image, string? PreferredRoute = null);
 
     public Workshop Workshop { get; }
     public AtlasInfo Atlas { get; private set; } = new();

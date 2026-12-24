@@ -54,8 +54,9 @@ public sealed partial class GroundTravel
     {
         long at = run.NowMs;
         // Generated chest commands encode distances as reference seconds. Mixed input is authored time.
+        double speed = _game.Speed.Effective(at);
         double? planned = _stationaryHold != null
-            ? _stationaryHold(seconds, extra, _game.Speed.Effective(at))
+            ? _stationaryHold(seconds, extra, speed)
             : VerticalMotion.StationaryHold(_game.Speed, at, seconds, extra, _game.Hud.Sprinting, Mixed);
         if (planned is not double hold || !double.IsFinite(hold) || Math.Abs(hold) > FlightSpeed.MaxHoldSeconds)
             return false;
@@ -63,7 +64,9 @@ public sealed partial class GroundTravel
         if (Mixed)
             _plannedZ += _vertical.StartRoute(_game.Speed, at, seconds, AltitudeMode.Stop, extra).Meters;
         else _vertical.Start(hold);
-        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
+        string source = _game.Speed.Estimate == null || _stationaryHold != null && speed is not (>= 300 and <= 2500)
+            ? "reference" : "estimate";
+        run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Stop speed={speed:F2} speedSource={source} referenceSpeed={FlightSpeed.ReferencePanel} ref={seconds:F3}s hold={hold:F3}s extra={extra:F1}m");
         return true;
     }
 

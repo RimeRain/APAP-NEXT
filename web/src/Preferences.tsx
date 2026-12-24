@@ -441,7 +441,9 @@ function General({ settings, update }: SectionProps) {
   </>
 }
 
-const storageGroups = ['maps', 'review', 'shots', 'logs', 'exports', 'database', 'cache', 'other']
+const storageGroups = ['maps', 'review', 'legacy', 'shots', 'logs', 'exports', 'database', 'cache', 'webview', 'calibration', 'backups', 'other']
+type StorageScope = Commands['previewStorage'][0]['scope']
+const storageScopes: StorageScope[] = ['history', 'images', 'legacy', 'logs', 'exports', 'shots', 'cache']
 
 function fileSize(bytes: number) {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
@@ -476,8 +478,9 @@ function StorageUsage({ revision }: { revision: number }) {
         <FolderOpen size={15} />{t('diagnostics.openData')}
       </button>
       <IconButton icon={RefreshCw} label={t('storage.refresh')} disabled={loading} onClick={() => setRefresh(n => n + 1)} />
-    </div>}>{t('storage.usage')} {usage && <strong>{fileSize(total)}</strong>}</Caption>
+    </div>}>{t(usage?.partial ? 'storage.partialUsage' : 'storage.usage')} {usage && <strong>{loading ? t('common.loading') : fileSize(total)}</strong>}</Caption>
     {usage ? <>
+      <small>{t('storage.usageHelp')}</small>
       <div className="storage-bar" aria-hidden="true">
         {rows.map(row => <i key={row.key} className={row.key} style={{ flexGrow: row.bytes ?? 0 }} />)}
       </div>
@@ -486,6 +489,7 @@ function StorageUsage({ revision }: { revision: number }) {
           <i className={row.key} /><span>{t('storage.group.' + row.key)}</span>
           <small>{t('storage.fileCount', { count: (row.count ?? 0).toLocaleString('zh-CN') })}</small>
           <strong>{fileSize(row.bytes ?? 0)}</strong>
+          <small className="storage-rule">{t('storage.rule.' + row.key)}</small>
         </div>)}
       </div>
       <small className="copy">{t(usage.partial ? 'storage.partial' : 'storage.current')} {home?.dataRoot}</small>
@@ -496,7 +500,7 @@ function StorageUsage({ revision }: { revision: number }) {
 function Storage({ settings, update }: SectionProps) {
   const active = useActive()
   const { busy, run } = useAction()
-  const [scope, setScope] = useState('history')
+  const [scope, setScope] = useState<StorageScope>('history')
   const [days, setDays] = useState(7)
   const [preview, setPreview] = useState<Commands['previewStorage'][1]>()
   const [confirmed, setConfirmed] = useState(false)
@@ -505,13 +509,16 @@ function Storage({ settings, update }: SectionProps) {
   const history = preview?.history
   const hasItems = history ? history.runs + history.batches + history.discoveries > 0 : !!preview?.count
   const close = () => { setPreview(undefined); setConfirmed(false) }
-  const size = (bytes: number) => (bytes / 1048576).toFixed(2)
+  const scopeName = t('storage.' + scope)
+  const scopeHelp = t(`storage.${scope}Help`)
+  const reviewImages = scope === 'images' || scope === 'legacy'
+  const age = days === 0 ? t('storage.allClosed') : t('storage.olderThan', { days })
   async function clean() {
     if (!preview || !confirmed || active) return
     try {
       const done = await request('cleanStorage', { id: preview.id })
       setResult(history ? t('storage.done', { runs: history.runs, discoveries: history.discoveries })
-        : t('storage.imageDone', { count: done.count, size: size(done.bytes), skipped: done.skipped }))
+        : t('storage.filesDone', { scope: scopeName, count: done.count, size: fileSize(done.bytes), skipped: done.skipped }))
     } finally {
       setRevision(n => n + 1)
       close()
@@ -521,26 +528,26 @@ function Storage({ settings, update }: SectionProps) {
     <StorageUsage revision={revision} />
     <section className="panel panel-section stack">
       <Caption>{t('storage.manual')}</Caption>
-      <p className="warning">{t('storage.shared')}</p>
       <div className="two">
         <Field label={t('storage.scope')}>
           <select disabled={busy} value={scope} onChange={e => {
-            setScope(e.target.value)
-            setDays(e.target.value === 'images' ? 1 : 7)
+            const next = e.target.value as StorageScope
+            setScope(next)
+            setDays(next === 'images' ? 1 : 7)
             setResult('')
           }}>
-            <option value="history">{t('storage.history')}</option>
-            <option value="images">{t('storage.images')}</option>
+            {storageScopes.map(key => <option key={key} value={key}>{t('storage.' + key)}</option>)}
           </select>
         </Field>
         <Field label={t('storage.age')}>
           <select disabled={busy} value={days} onChange={e => { setDays(Number(e.target.value)); setResult('') }}>
-            {scope === 'images' && <option value={0}>{t('storage.allClosed')}</option>}
+            {reviewImages && <option value={0}>{t('storage.allClosed')}</option>}
             {[1, 3, 7, 15, 30].map(n => <option key={n} value={n}>{t('storage.olderThan', { days: n })}</option>)}
           </select>
         </Field>
       </div>
-      <p>{t(scope === 'images' ? 'storage.imagesHelp' : 'storage.historyHelp')}</p>
+      <p>{scopeHelp}</p>
+      <small className={scope === 'history' ? 'warning' : undefined}>{t(scope === 'history' ? 'storage.shared' : 'storage.manualFiles')}</small>
       <div className="h-stack">
         <button className="button primary" disabled={active || busy} onClick={() => run(async () => {
           setResult('')
@@ -558,30 +565,32 @@ function Storage({ settings, update }: SectionProps) {
           <option value={0}>{t('settings.retentionNever')}</option>
         </select>
       </Field>
-      <small>{t('storage.imageRetention')}</small>
-      <small>{t('diagnostics.retention')}</small>
+      <div className="storage-retention">
+        <b>{t('storage.group.review')}</b><small>{t('storage.imageRetention')}</small>
+        <b>{t('storage.group.logs')}</b><small>{t('storage.logRetention')}</small>
+        <b>{t('storage.group.exports')}</b><small>{t('storage.exportRetention')}</small>
+      </div>
     </section>
-    {preview && <Dialog title={t('storage.preview')} close={close} busy={busy} footer={<>
+    {preview && <Dialog className="storage-preview" title={t('storage.preview')} close={close} busy={busy} focusBody footer={<>
       <button className="button" disabled={busy} onClick={close}>{t('common.cancel')}</button>
       {hasItems && <button className="button danger" disabled={active || busy || !confirmed} onClick={() => run(clean)}>{t('storage.confirm')}</button>}
     </>}>
-      <strong>{t(history ? 'storage.history' : 'storage.images')}</strong>
-      <p className="warning">{t('storage.shared')}</p>
-      <p>{t('storage.before', { time: time(preview.cutoff, true) })}</p>
-      {history ? <div className="stat-grid">
-        <Fact label={t('storage.batches')}>{history.batches}</Fact>
-        <Fact label={t('storage.runs')}>{history.runs}</Fact>
-        <Fact label={t('storage.defaultRuns')}>{history.defaultRuns}</Fact>
-        <Fact label={t('storage.japaneseRuns')}>{history.japaneseRuns}</Fact>
-        <Fact label={t('storage.samples')}>{history.samples}</Fact>
-        <Fact label={t('storage.discoveries')}>{history.discoveries}</Fact>
-        <Fact label={t('storage.reviewed')}>{history.reviewed}</Fact>
-      </div> : <Fact label={t('storage.images')}>{t('storage.files', { count: preview.count, size: size(preview.bytes) })}</Fact>}
+      <strong>{scopeName} · {age}</strong>
+      <p>{scopeHelp}</p>
+      {history && <small>{t('storage.shared')}</small>}
+      {days > 0 && <p>{t(history || reviewImages ? 'storage.before' : 'storage.modifiedBefore', { time: time(preview.cutoff, true) })}</p>}
+      <div className="stat-grid">
+        {history ? (['batches', 'runs', 'defaultRuns', 'japaneseRuns', 'samples', 'moduleLogs', 'discoveries', 'reviewed'] as const)
+          .map(key => <Fact key={key} label={t('storage.' + key)}>{history[key].toLocaleString('zh-CN')}</Fact>) : <>
+          <Fact label={t('storage.eligible')}>{t('storage.fileCount', { count: preview.count.toLocaleString('zh-CN') })}</Fact>
+          <Fact label={t('storage.reclaimable')}>{fileSize(preview.bytes)}</Fact>
+        </>}
+      </div>
       {hasItems ? <>
-        <p className="warning">{t(history ? 'storage.historyWarning' : 'storage.imagesWarning')}</p>
+        <p className="warning">{t(`storage.${scope}Warning`)}</p>
         <label className="storage-consent">
           <input type="checkbox" checked={confirmed} disabled={busy || active} onChange={e => setConfirmed(e.target.checked)} />
-          {t('storage.consent')}
+          {history ? t('storage.consent') : t('storage.fileConsent', { scope: scopeName })}
         </label>
       </> : <p>{t('storage.empty')}</p>}
     </Dialog>}

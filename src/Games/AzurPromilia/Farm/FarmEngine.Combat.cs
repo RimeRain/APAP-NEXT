@@ -510,7 +510,8 @@ public sealed partial class FarmEngine
     {
         if (_bossPoint && BossFinish == null && (_bossEngaged || exit == FightExit.TimedOut))
         {
-            run.Log.Add(exit == FightExit.TimedOut ? "farm.timeout" : "farm.bossLost");
+            run.Log.Add(exit == FightExit.TimedOut ? "farm.timeout" : "farm.bossLost",
+                $"line={_route.Id} point={_index + 1} id={_route.Points[_index].PointId} exit={exit} engaged={_bossEngaged} pending={_bossEvidence.Pending} dots={_bossBar?.Dots} hp={_bossBar?.Ratio:F3}");
             return EndStation(run, FarmStep.Failed);
         }
         if (_clearedRounds > 0)

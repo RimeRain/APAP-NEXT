@@ -63,7 +63,7 @@ internal sealed partial class Workbench
         Step("overlay.dispose", _overlayStop.Dispose);
         await Drain("engine", () => _engine.DisposeAsync().AsTask()).ConfigureAwait(false);
         // A failure in StopLocked can precede the engine's own worker wait.
-        if (!_engine.WhenStopped().IsCompleted) await Drain("engine.worker", _engine.WhenStopped).ConfigureAwait(false);
+        if (!_engine.WhenStopped().IsCompleted) await Drain("engine.worker", () => _engine.WhenStopped()).ConfigureAwait(false);
         Step("exports.complete", StopQuickCaptureWriter);
         await Drain("exports", () => _quickCaptureWriter).ConfigureAwait(false);
         await Drain("anomalyMarks", () => _anomalyMarkWriter).ConfigureAwait(false);
@@ -73,7 +73,7 @@ internal sealed partial class Workbench
         await Drain("capture", _device.WaitForCaptureAsync).ConfigureAwait(false);
         Step("processTuning", _processTuning.Dispose);
         Step("home", SaveHomeIndex);
-        Step("chests", SaveChestLedger);
+        Step("chests", () => SaveChestLedger());
         Step("calibration", () => SaveTurn(flush: true));
         await Drain("eggs", () => _eggWriter).ConfigureAwait(false);
         Step("farmShots", _shots.Dispose);

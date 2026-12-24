@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { desktop, receive, request } from './bridge'
-import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan, UpdateStatus } from './model'
+import type { Atlas, Discovery, HistoryGroup, HistoryRow, Home, Job, ReviewState, Settings, Summary, TrackPage, SavedPlan, UpdateStatus, WorkflowResult } from './model'
 import { message, t } from './text'
 import { notify, report } from './ui'
 import { usePatrol, useToday } from './map/usePatrol'
@@ -16,6 +16,11 @@ export type Preferences = 'device' | 'keys' | 'map' | 'general' | 'storage'
 export type HistoryTab = 'history' | 'discoveries'
 export type Highlight = { row: Pick<HistoryRow, "mapId" | "routeId"> & { emptyMap?: boolean }; track: TrackPage[]; plans: SavedPlan[]; loaded: boolean }
 type DiscoveryTarget = { group?: 'patrol' | 'farm'; mapId?: string; mark?: Discovery }
+
+export function workflowResult(started: number, result: WorkflowResult, count: number, source?: Job['sourcePack'] | 'exportWorkflow' | 'exportPlaylist') {
+  if (desktop) void request('workflowResult', { result, count, durationMs: Math.round(performance.now() - started),
+    ...(typeof source === 'string' ? { action: source } : { sourcePack: source }) }).catch(report)
+}
 
 function preferred(routes: Home['routes'], mapId: string, ...ids: (string | undefined)[]) {
   const local = routesFor(routes, 'patrol', mapId)
@@ -225,8 +230,8 @@ export function useWorkspaceState() {
     if (!jobs.length) return false
     const next = appendJobs(latestLibrary.current.data, jobs)
     const issue = storePlans(next)
-    if (issue) report(new Error(issue))
-    else notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: jobs.length }))
+    if (issue) { report(new Error('wf.memoryOnly')); return false }
+    notify(t(jobs.some(j => j.loop) ? 'wf.singleOnly' : 'wf.appended', { n: jobs.length }))
     return true
   }
   async function start(jobs: Job[], workflow?: import('./workflowPlan').Schedule) {

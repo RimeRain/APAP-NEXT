@@ -5,9 +5,6 @@ using Apap.Games.AzurPromilia.Base;
 
 namespace Apap.Plugins.EggThief;
 
-public sealed record EggResult(DateTimeOffset Time, string Map, string Id, string Name, string Reason,
-    WorldPoint? Measured, double? Error, int Attempts, string? Evidence = null, string? EggName = null);
-
 public sealed class EggActivity : IActivity
 {
     public static readonly PluginSpec Spec = new("egg", "task.egg", "1.0.0",
@@ -28,7 +25,7 @@ public sealed class EggActivity : IActivity
     private readonly Action<EggResult, byte[]?> _record;
     private readonly DateTime _day;
     private readonly string _label;
-    private int _index, _waypoint, _completed, _retries, _steps, _landings, _interactions;
+    private int _index, _waypoint, _retries, _steps, _landings, _interactions;
     private bool _connect, _assigned, _jumped, _alternate, _closing;
     private long _until, _deadline, _lastFrame = -1, _nextRead;
     private int _discontinuity, _turns;
@@ -40,7 +37,7 @@ public sealed class EggActivity : IActivity
     private WorldPoint? _hint, _measured;
     private EggReceipt? _before;
     private long _interactedAt;
-    private sealed record PendingCard(long SeenMs, string? Name);
+    private sealed record PendingCard(long SeenMs, EggResult Result);
     private PendingCard? _card;
     private sealed record Skip(long Run, string Id);
     private Skip? _skip;
@@ -88,52 +85,65 @@ public sealed class EggActivity : IActivity
         _measured = null;
         _deadline = run.NowMs + (long)(_leg.Seconds * 2400) + 55000;
         _stage = Stage.Travel;
-        run.Log.Add("egg.depart", $"{Current.Id} attempt={_retries + 1} via={_leg.Route.Points.Length - 3} " +
+        run.Stage(run.Live with { ActiveLine = Current.Id, GoalIndex = _index, Status = "egg.depart",
+            Pose = _hint, Target = Current.At, Prediction = null, Rejoin = null },
+            $"{Current.Id} attempt={_retries + 1} via={_leg.Route.Points.Length - 3} " +
             $"from={_hint} narrow={_leg.Narrow} z={_leg.OriginZ:F2}->{Current.Z:F2} " +
             $"cruise={_leg.Route.Points[0].HoldTarget?.Z:F1} pass={_leg.Route.Points[1].Kind == WaypointKind.Pass}");
-        run.Update(run.Live with { ActiveLine = Current.Id, GoalIndex = _index, Status = "egg.depart",
-            Pose = _hint, Target = Current.At, Prediction = null, Rejoin = null });
     }
 
     private StepResult Finish(RunContext run)
     {
-        run.Submit(Spec, OutputField.Actions, _completed);
-        run.Submit(Spec, OutputField.Skipped, Count - _completed);
-        if (_completed == Count)
+        int completed = run.Live.CompletedActions;
+        run.Submit(Spec, OutputField.Actions, completed);
+        run.Submit(Spec, OutputField.Skipped, Count - completed);
+        if (completed == Count)
         {
             if (Count == 0) run.Describe("egg.empty");
             return StepResult.Done;
         }
         run.Warn("egg.incomplete");
         if (run.FailureReason.Length == 0) run.Fail("egg.incomplete");
-        return _completed == 0 ? StepResult.Unavailable : StepResult.Partial;
+        return completed == 0 ? StepResult.Unavailable : StepResult.Partial;
     }
 
-    private StepResult Next(RunContext run, string reason, byte[]? jpeg = null, string? eggName = null)
+    private StepResult Miss(RunContext run, string reason)
     {
         run.Release();
-        bool success = reason == "egg.taken";
-        if (success) _completed++;
+        return AdvanceTarget(run, Record(run, reason, DateTimeOffset.UtcNow));
+    }
+
+    private EggResult Record(RunContext run, string reason, DateTimeOffset time, string? eggName = null)
+    {
         double? error = _measured is { } point ? _atlas.DistanceMeters(point, Current.At) : null;
-        _record(new(DateTimeOffset.UtcNow, MapId, Current.Id, Current.Name, reason,
-            _measured, error, _retries + 1, EggName: eggName), jpeg);
-        run.Log.Add(reason, $"{Current.Id} d={error:F2}m tries={_retries + 1} egg={eggName}");
+        var result = new EggResult(time, MapId, Current.Id, Current.Name, reason,
+            _measured, error, _retries + 1, EggName: eggName, AttemptId: run.Id, Interactions: _interactions);
+        // Commit before the optional re-read. Pause and day rollover must preserve this receipt.
+        if (reason == "egg.taken") run.Update(run.Live with { CompletedActions = run.Live.CompletedActions + 1 });
+        _record(result, null);
+        run.Stage(reason, $"{Current.Id} d={error:F2}m tries={result.Attempts} egg={eggName} interactions={_interactions}");
+        return result;
+    }
+
+    private StepResult AdvanceTarget(RunContext run, EggResult result)
+    {
+        bool success = result.Reason == "egg.taken";
         _index++;
         _retries = _interactions = 0;
         _alternate = false;
         Reset(run.NowMs);
-        _connect = success && error <= 1.5;
+        _connect = success && result.Error <= 1.5;
         _until = run.NowMs + (success ? 900 : 350);
-        run.Update(run.Live with { Status = reason, CompletedActions = _completed, GoalIndex = _index,
+        run.Update(run.Live with { Status = success ? "egg.advance" : result.Reason, GoalIndex = _index,
             Target = null, ActiveLine = null, Prediction = null });
         return !_closing && _index >= Count ? Finish(run) : StepResult.Continue;
     }
 
     private StepResult Retry(RunContext run, string reason)
     {
-        if (_retries >= 1 || _interactions >= 3) return Next(run, reason);
+        if (_retries >= 1 || _interactions >= 3) return Miss(run, reason);
         run.Release();
-        run.Log.Add("egg.retry", $"{Current.Id} {reason}");
+        run.Stage("egg.retry", $"{Current.Id} {reason}");
         _alternate = _leg.Route.Points[0].Teleport.HasValue && _stage == Stage.Travel;
         _retries++;
         Reset(run.NowMs);
@@ -158,7 +168,7 @@ public sealed class EggActivity : IActivity
             if (!_walking.ConfirmCurrent(visible, frame.CapturedMs, 140)) return StepResult.Continue;
             _walking.Reset();
             _closing = false;
-            run.Log.Add("egg.taken", "world=ready");
+            run.Stage("egg.worldReady");
         }
         if (_index >= Count) return Finish(run);
         // A confirmed pickup survives a pause and can no longer time out into another interaction.
@@ -170,7 +180,7 @@ public sealed class EggActivity : IActivity
             return Finish(run);
         }
         if (Interlocked.Exchange(ref _skip, null) is { } skip && skip.Run == run.Id && skip.Id == Current.Id)
-            return Next(run, "egg.skipped");
+            return Miss(run, "egg.skipped");
         if (run.NowMs < _until) return StepResult.Continue;
         if (_stage == Stage.Depart)
         {
@@ -180,7 +190,7 @@ public sealed class EggActivity : IActivity
                     { Ambiguous: false, Score: >= .60, Position: { } start } && Usable(frame, run))
             {
                 _plan = rank(start);
-                run.Log.Add("egg.depart", $"origin={start} first={Current.Id}");
+                run.Stage("egg.depart", $"origin={start} first={Current.Id}");
             }
             _rank = null;
             Begin(run);
@@ -188,8 +198,8 @@ public sealed class EggActivity : IActivity
         if (_stage == Stage.Travel) return await Travel(frame, run, cancel).ConfigureAwait(false);
         if (_stage == Stage.Reward && run.NowMs > _deadline)
         {
-            run.Log.Add("egg.check", $"{Current.Id} attempt={_interactions} noRewardMs={run.NowMs - _interactedAt}");
-            if (_interactions >= 3) return Next(run, "egg.unverified");
+            run.Stage("egg.check", $"{Current.Id} attempt={_interactions} noRewardMs={run.NowMs - _interactedAt}");
+            if (_interactions >= 3) return Miss(run, "egg.unverified");
             Settle(Stage.Ground, run, 12000);
         }
         if (run.NowMs > _deadline) return Retry(run, _stage == Stage.Ground ? "egg.noPrompt" : "egg.unstable");
@@ -285,7 +295,7 @@ public sealed class EggActivity : IActivity
         if (stable is not { } here) return StepResult.Continue;
         _measured = here;
         double distance = _atlas.DistanceMeters(here, Aim);
-        if (ground && _interactions >= 3) return Next(run, "egg.unverified");
+        if (ground && _interactions >= 3) return Miss(run, "egg.unverified");
         bool prompt = ground && distance <= 6 && await _reader.Prompt(frame, token).ConfigureAwait(false);
         var cone = _game.Locator.ReadCamera(frame, scene, p, fix.Score);
         double? camera = cone is { Reliable: true } seen ? seen.Angle : scene.CameraDeg ?? cone?.Angle;
@@ -294,7 +304,7 @@ public sealed class EggActivity : IActivity
         if (ground && !_groundChecked)
         {
             _groundChecked = true;
-            run.Log.Add("egg.search", $"{Current.Id} d={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
+            run.Stage("egg.search", $"{Current.Id} d={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
                 $"heading={scene.HeadingDeg:F0} yaw={yaw:F0} prompt={prompt}");
             // The prompt can appear a few frames after the mount icon disappears.
             if (!prompt && distance <= 1.5)
@@ -334,7 +344,7 @@ public sealed class EggActivity : IActivity
             _game.TurnToward(run, scene, angle, 180);
             _until = run.NowMs + 180;
             _fine.AfterTurn();
-            run.Log.Add("egg.align", $"{Current.Id} {_stage} d={distance:F2} yaw={angle:F0} turn={_turns}");
+            run.Stage("egg.align", $"{Current.Id} {_stage} d={distance:F2} yaw={angle:F0} turn={_turns}");
             return StepResult.Continue;
         }
         bool aligned = _stage == Stage.Hover &&
@@ -342,7 +352,7 @@ public sealed class EggActivity : IActivity
         if (_stage == Stage.Hover && (aligned || distance <= (_leg.Narrow ? .32 : .62) ||
             !_leg.Narrow && _steps >= 9 && distance <= 1.4))
         {
-            run.Log.Add("egg.land", $"{Current.Id} d={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
+            run.Stage("egg.land", $"{Current.Id} d={distance:F2} bearing={bearing:F0} camera={camera:F0} " +
                 $"heading={scene.HeadingDeg:F0} yaw={yaw:F0} aligned={aligned}");
             Dismount(scene, run);
             return StepResult.Continue;
@@ -367,7 +377,7 @@ public sealed class EggActivity : IActivity
         foreach (var key in step.Keys)
             run.Send(new(InputKind.Tap, _game.Settings.Bindings[key], step.Ms));
         _until = run.NowMs + step.Ms + (ground ? 295 : 410);
-        run.Log.Add("egg.adjust", $"{Current.Id} {_stage} d={distance:F2} score={fix.Score:F2} " +
+        run.Stage("egg.adjust", $"{Current.Id} {_stage} d={distance:F2} score={fix.Score:F2} " +
             $"camera={camera:F0} heading={scene.HeadingDeg:F0} yaw={yaw:F0} {string.Join('+', step.Keys)} {step.Ms}ms");
         return StepResult.Continue;
     }
@@ -388,14 +398,19 @@ public sealed class EggActivity : IActivity
         var receipt = await _reader.Reward(frame, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!Usable(frame, run) || receipt.ChangedFrom(_before!) is not { } area) return StepResult.Continue;
-        run.Log.Add("egg.check", $"{Current.Id} attempt={_interactions} rewardMs={frame.CapturedMs - _interactedAt} " +
+        var confirmed = DateTimeOffset.UtcNow;
+        run.Stage("egg.check", $"{Current.Id} attempt={_interactions} rewardMs={frame.CapturedMs - _interactedAt} " +
             $"center={area == receipt.Center}");
         if (area != receipt.Center)
-            return Next(run, "egg.taken", EggReader.Evidence(frame, area), _reader.Name(receipt.Loot));
+        {
+            run.Release();
+            var result = Record(run, "egg.taken", confirmed, _reader.Name(receipt.Loot));
+            if (EggReader.Evidence(frame, area) is { } jpeg) _record(result, jpeg);
+            return AdvanceTarget(run, result);
+        }
 
-        // Keep only the text while the label fades in. Never retain the capture buffer.
-        _card = new(frame.CapturedMs, _reader.Name(receipt.Card));
         _nextRead = frame.CapturedMs + 300;
+        _card = new(frame.CapturedMs, Record(run, "egg.taken", confirmed, _reader.Name(receipt.Card)));
         return StepResult.Continue;
     }
 
@@ -404,10 +419,8 @@ public sealed class EggActivity : IActivity
         if (run.NowMs - card.SeenMs > 1800)
         {
             // A stale or missing view is not safe to photograph or dismiss. Wait for the world.
-            _card = null;
-            _closing = true;
-            run.Log.Add("egg.check", $"{Current.Id} photo=unavailable");
-            return Next(run, "egg.taken", eggName: card.Name);
+            run.Stage("egg.check", $"{Current.Id} photo=unavailable");
+            return CloseCard(run, card.Result);
         }
         if (frame == null || frame.Sequence == _lastFrame || frame.CapturedMs < _until ||
             frame.CapturedMs < _nextRead || !Usable(frame, run)) return StepResult.Continue;
@@ -416,17 +429,25 @@ public sealed class EggActivity : IActivity
         var (line, area) = await _reader.ReadCard(frame, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (line.Length == 0 || !Usable(frame, run)) return StepResult.Continue;
-        var name = _reader.Name(line, card.Name);
+        var name = _reader.Name(line, card.Result.EggName);
         if (name == null && frame.CapturedMs - card.SeenMs < 800) return StepResult.Continue;
 
         var jpeg = EggReader.Evidence(frame, area);
+        if (jpeg != null || name != card.Result.EggName)
+            _record(card.Result with { EggName = name }, jpeg);
+        var result = CloseCard(run, card.Result);
+        // Release the previous holds before sending one back key for a still-visible card.
+        run.Send(new(InputKind.Tap, _game.Settings.Bindings["menu"], 55));
+        run.Stage("egg.closeCard", $"{card.Result.Id} frame={frame.Sequence} photoDelayMs={frame.CapturedMs - card.SeenMs}");
+        return result;
+    }
+
+    private StepResult CloseCard(RunContext run, EggResult result)
+    {
+        run.Release();
         _card = null;
         _closing = true;
-        var result = Next(run, "egg.taken", jpeg, name);
-        // Next releases the previous holds. Send one back key only for a still-visible card.
-        run.Send(new(InputKind.Tap, _game.Settings.Bindings["menu"], 55));
-        run.Log.Add("egg.taken", $"close=menu frame={frame.Sequence} photoDelayMs={frame.CapturedMs - card.SeenMs}");
-        return result;
+        return AdvanceTarget(run, result);
     }
 
     public void Dispose()

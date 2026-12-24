@@ -55,6 +55,7 @@ internal static partial class Program
             "egg.startNearby");
         var reset = new DateTimeOffset(2026, 12, 24, 4, 0, 0, TimeSpan.FromHours(8));
         var day = DiscoverySnapshot.ScanDay(reset);
+        EggHistoryChecks(reset.ToUniversalTime(), day);
         foreach (string id in new[] { "sprout-valley", "felis" })
         {
             var atlas = new AtlasInfo(id);
@@ -103,5 +104,46 @@ internal static partial class Program
             Check(new FineApproach(atlas, false).Step(At(0), At(-2), 0, 0, true)
                 is { Keys: ["left"], Ms: <= 90 }, "egg.ground");
         }
+    }
+
+    private static void EggHistoryChecks(DateTimeOffset reset, DateTime day)
+    {
+        var taken = new EggResult(reset, "sprout-valley", "a", "", "egg.taken", null, null, 1);
+        var before = taken with { Time = reset.AddTicks(-1), Id = "b" };
+        var retry = taken with { Time = reset.AddSeconds(1), Id = "b", Reason = "egg.skipped", AttemptId = 11 };
+        var last = taken with { Time = reset.AddDays(1).AddTicks(-1), Id = "c", AttemptId = 12, Interactions = 3 };
+        var photo = last with { Evidence = "card.jpg", EggName = "BlueEgg" };
+        var next = retry with { Time = reset.AddDays(1), Id = "d" };
+        var daily = EggTargets.Daily([before, taken, retry, last, photo, next], day);
+        Check(daily.Taken.SetEquals(["a", "c"]) && daily.Failed.SetEquals(["b"]) &&
+            taken is { AttemptId: null, Interactions: null },
+            "egg.confirmationDay");
+        var tomorrow = EggTargets.Daily([photo, next], day.AddDays(1));
+        Check(tomorrow.Taken.Count == 0 && tomorrow.Failed.SetEquals(["d"]), "egg.photoNotNewPickup");
+
+        var other = retry with { Map = "felis", Id = "a" };
+        var latest = retry with { Time = reset.AddSeconds(2), AttemptId = 13 };
+        var success = taken with { Time = reset.AddSeconds(3), AttemptId = 14 };
+        var repeated = Enumerable.Range(1, 1001).Select(i => retry with
+            { Id = "a", Time = reset.AddSeconds(3 + i), AttemptId = 14 + i });
+        var kept = EggTargets.Retain([before, taken, retry, other, latest, success, .. repeated], day);
+        Check(kept.Length == 1000 && kept[0].AttemptId == 1015 && kept[996].AttemptId == 19 &&
+            kept[997] == success && kept[998] == latest && kept[999] == other, "egg.reserveDailyBeforeHistory");
+        var valley = EggTargets.Daily(kept.Where(r => r.Map == taken.Map), day);
+        var felis = EggTargets.Daily(kept.Where(r => r.Map == other.Map), day);
+        Check(valley.Taken.SetEquals(["a"]) && valley.Failed.SetEquals(["b"]) &&
+            felis.Taken.Count == 0 && felis.Failed.SetEquals(["a"]), "egg.dailyBeyondFirstPage");
+        Check(EggTargets.Retain([taken, retry, next], day).SequenceEqual([next, retry, taken]), "egg.newestFirst");
+        var crowded = EggTargets.Retain([taken, .. repeated.Select(r => r with { Id = $"b{r.AttemptId}" })], day);
+        Check(crowded.Length == 1000 && crowded[^1] == taken, "egg.successBeforeRetryOverflow");
+        Check(last.SameReceipt(photo) && !last.SameReceipt(photo with { AttemptId = 99 }) &&
+            !last.SameReceipt(photo with { Map = other.Map }), "egg.receiptIdentity");
+        const string image = "0123456789abcdef0123456789abcdef.jpg";
+        var old = before with { Evidence = image };
+        var shared = taken with { Evidence = image.ToUpperInvariant() };
+        Check(!EggResult.ExpiredEvidence([old, shared], reset.AddHours(1), day).Any() &&
+            !EggResult.ExpiredEvidence([old], old.Time, day).Any(), "egg.sharedOrAtCutoff");
+        Check(EggResult.ExpiredEvidence([old, old, old with { Evidence = "../" + image }, photo], reset, day)
+            .SequenceEqual([image]), "egg.onlyRegisteredEvidence");
     }
 }

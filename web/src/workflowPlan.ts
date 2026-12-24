@@ -4,11 +4,15 @@ export const kinds = ['farm_shiny', 'farm', 'patrol', 'loop', 'condition', 'wait
 export type Kind = typeof kinds[number]
 export type Rule = { source: string; field: string; op: string; value: string; otherwise?: boolean; or?: boolean }
 export type ModuleLog = { summary: string; warnings: string[]; plugin: string; category: string; stepId: string; status: string; durationMs: number
+  attemptId?: number
+  completedActions?: number
+  sourcePack?: Job['sourcePack']
   routeId: string; round: number; repeat: number; jobRound: number; retry: number; startedAt: string; outputs: Record<string, unknown> }
 export type Report = { succeeded: number; failed: number; retries: number; excluded: number; cancelled: number
   recent?: ModuleLog[] }
 export const utilityKinds = ['egg', 'dailyChests', 'harvest', 'smelt', 'mill', 'hatch', 'daily', 'mail'] as const satisfies readonly Kind[]
 export type Row = {
+  sourcePack?: Job['sourcePack']
   targets?: string[]
   orders?: Job['orders']
   bindings?: Record<string, Rule>; rules?: Rule[]; alternate?: Row[]
@@ -19,10 +23,14 @@ export type Row = {
   seconds: number; map?: string; route: string; rounds: number; confirm: boolean; resume: boolean; body: Row[]
   recipes: number[]; high: boolean; quantity: number; rescan: boolean; autoVisit?: boolean; millUntilEmpty?: boolean
   sharedFarm?: boolean
+  lines?: string[]; intervalSec?: number
   loopSource?: LoopSource
 }
 export type Plan = { id: string; name: string; rows: Row[] }
 export type Library = { plans: Plan[]; selected: string }
+export function packLabel(pack: Job['sourcePack']) {
+  return pack && `${pack.id}@${pack.version}`
+}
 // The farm batch keeps its own lines and its own loop, apart from the patrol page and apart from the farm task.
 /** Where a sub-task takes its loop from: its own settings, or the workflow's. */
 export type LoopSource = 'task' | 'workflow'
@@ -171,6 +179,7 @@ export function copyRows(rows: Row[]) {
   const remap = (rule: Rule) => ({ ...rule, source: ids.get(rule.source) ?? rule.source })
   function clone(r: Row): Row {
     return { ...r, id: ids.get(r.id)!, body: r.body.map(clone), enabled: r.enabled && r.kind !== 'shutdown',
+      ...(r.lines && { lines: [...r.lines] }),
       ...(r.orders && { orders: r.orders.map(order => ({ ...order })) }),
       ...(r.alternate && { alternate: r.alternate.map(clone) }),
       ...(r.rules && { rules: r.rules.map(remap) }),
@@ -212,6 +221,8 @@ export function validFarmOptions(r: Pick<Job, 'smart' | 'collect' | 'soft' | 'ha
 
 export function valid(data: Library): boolean {
   const ids = new Set<string>()
+  const routeList = (list: string[]) => Array.isArray(list) && list.length <= 256 &&
+    new Set(list).size === list.length && list.every(id => typeof id === 'string' && id.trim())
   function unique(id: string) {
     if (!id || typeof id !== 'string' || ids.has(id)) return false
     ids.add(id)
@@ -221,9 +232,9 @@ export function valid(data: Library): boolean {
     return Array.isArray(list) && list.every((r, i) => r && unique(r.id) && ruleShape(r) && kinds.includes(r.kind) &&
       (r.kind === 'smelt' ? Array.isArray(r.orders) && r.orders.length === 12 && r.orders.every((o, index) =>
         o && range(o.recipe, -1, index < 8 ? 3 : 6) && range(o.quantity, 0, 500)) : r.orders === undefined) &&
-      (r.kind !== 'farm' || (validFarmOptions(r) &&
-        (r.farmRoutes === undefined || Array.isArray(r.farmRoutes) && r.farmRoutes.length <= 256 &&
-          new Set(r.farmRoutes).size === r.farmRoutes.length && r.farmRoutes.every(id => typeof id === 'string' && id.trim())))) &&
+      (r.kind !== 'farm' || (validFarmOptions(r) && (r.farmRoutes === undefined || routeList(r.farmRoutes)))) &&
+      (r.lines === undefined ? r.intervalSec === undefined : r.kind === 'farm_shiny' && routeList(r.lines) &&
+        r.lines.length > 0 && (r.intervalSec === undefined || range(r.intervalSec, 0, 86400))) &&
       (r.autoVisit === undefined || (r.kind === 'hatch' && typeof r.autoVisit === 'boolean')) &&
       (r.millUntilEmpty === undefined || (r.kind === 'mill' && typeof r.millUntilEmpty === 'boolean' &&
         (!r.millUntilEmpty || (r.rounds === 1 && !r.bindings?.rounds && !(r.binding && r.target === 'rounds'))))) &&
@@ -269,6 +280,10 @@ export function runnable(r: Row): boolean {
 export function patrolSelection(r: Row, routes: Summary[], checked: Summary[]) {
   return r.route ? routes.filter(s => s.id === r.route) : checked.filter(s => !r.map || s.mapId === r.map)
 }
+// Older copies lost the batch. Never substitute the current page selection, even on export.
+function checkBatch(r: Row) {
+  if (r.kind === 'farm_shiny' && r.sourcePack && !r.lines?.length) throw new Error('pack.routeUnavailable')
+}
 export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summary[] = [],
   farmShiny?: { lines: Summary[]; loop: FarmLoop }) {
   const byId = new Map(routes.map(s => [s.id, s]))
@@ -299,6 +314,13 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
         break
       }
       case 'farm_shiny': {
+        checkBatch(r)
+        if (r.lines) {
+          if (!r.rounds) throw new Error('wf.farmShinyUnbounded')
+          jobs.push({ ...base, plugin: 'farm_shiny', lines: [...r.lines], intervalSec: r.intervalSec,
+            ...(farmShiny?.loop.settings && { farmSettings: farmShiny.loop.settings }) })
+          break
+        }
         // The farm batch is what its page has checked. It loops on its own settings unless the row says the
         // workflow's loop is used: then it runs one round here and the workflow repeats it.
         const batch = farmJobs(farmShiny?.lines ?? [], farmShiny?.loop ?? defaultFarmLoop, r.map, r.loopSource ?? 'task')
@@ -327,6 +349,8 @@ export function compile(plan: Plan, patrol: Job[], clock: string, routes: Summar
       case 'wait': break
       default: throw new Error('error.job')
     }
+    // A single row may expand into several jobs, including dynamically selected routes.
+    if (r.sourcePack) for (let i = first; i < jobs.length; i++) jobs[i].sourcePack = r.sourcePack
     return { ...(path.length && { path }), ...(r.bindings && { bindings: r.bindings }), ...(r.rules && { rules: r.rules }),
       ...(r.binding && { binding: r.binding, target: r.target }), ...(r.when && { when: r.when }), id: r.id, count: jobs.length - first, repeats: r.repeats, gap: r.gap, skip: r.skip,
       confirm: r.kind === 'patrol' && r.confirm, seconds: r.kind === 'wait' ? r.seconds : 0 }
@@ -375,13 +399,16 @@ export function fromJob(job: Job): Row {
   const kind = job.plugin === 'rewards' ? (job.category === 'mail' ? 'mail' : 'daily') :
     job.plugin === 'daily-chests' ? 'dailyChests' : job.plugin
   const item = row(kind)
-  return { ...item, ...(job.plugin === 'farm_shiny' && { map: job.farmMap, loopSource: 'task' as const }), enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+  return { ...item, enabled: !job.loop, seconds: job.fightSeconds ?? item.seconds,
+    ...(kind === 'farm_shiny' && (job.sourcePack ? { lines: job.lines?.slice(), intervalSec: job.intervalSec }
+      : { map: job.farmMap, loopSource: 'task' as const })),
+    ...(job.sourcePack && { sourcePack: job.sourcePack }),
     ...(kind === 'farm' && job.farmSettings && { sharedFarm: true }),
     ...(kind === 'egg' && { map: job.category, targets: job.targets }),
     ...(kind === 'dailyChests' && job.category && { map: job.category }),
     ...(job.orders && { orders: job.orders }),
     deathRetryCount:job.deathRetryCount,
-    smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: job.routeId || '', rounds: job.rounds, resume: job.resume,
+    smart:job.smart, soft:job.soft, hard:job.hard, collect:job.collect, axis: job.axis, delay: job.delay, cooldown: job.cooldown, dwell: job.dwell, route: kind === 'farm_shiny' ? '' : job.routeId || '', rounds: job.rounds, resume: job.resume,
     recipes: job.recipes ?? (job.recipe == null ? item.recipes : [job.recipe]),
     ...(job.millUntilEmpty && { millUntilEmpty: true }),
     high: !!job.preferHighQuality, quantity: job.quantity ?? 0, rescan: !!job.rescan, ...(job.autoVisit && { autoVisit: true }) }
@@ -389,7 +416,7 @@ export function fromJob(job: Job): Row {
 
 export function appendJobs(data: Library, jobs: Job[]): Library {
   // The page submits one selection split by map. A single dynamic row keeps its rounds together.
-  const items = jobs.length > 1 && jobs.every(job => job.plugin === 'farm_shiny')
+  const items = jobs.length > 1 && jobs.every(job => job.plugin === 'farm_shiny' && !job.sourcePack)
     ? [{ ...jobs[0], farmMap: undefined }] : jobs
   return { ...data, plans: data.plans.map(plan => plan.id !== data.selected ? plan : {
     ...plan, rows: items.reduce((rows, job) => insert(rows, fromJob(job)), plan.rows)
@@ -399,7 +426,16 @@ export function appendJobs(data: Library, jobs: Job[]): Library {
 export type WorkflowFile = { format: 'apap-next.workflow'; version: 1 | 2 | 3; plan: Plan; clock: string }
 export const maxWorkflowBytes = 2 * 1024 * 1024
 export function workflowFile(plan: Plan, clock: string): WorkflowFile {
-  return { format: 'apap-next.workflow', version: flatten(plan.rows).some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : flatten(plan.rows).some(r => r.binding || r.when) ? 2 : 1, plan, clock }
+  // Provenance is local. Older readers reject unknown row fields, including inside branches.
+  function shared(item: Row): Row {
+    checkBatch(item)
+    const { sourcePack: _sourcePack, ...r } = item
+    return { ...r, body: r.body.map(shared), ...(r.alternate && { alternate: r.alternate.map(shared) }) }
+  }
+  const rows = flatten(plan.rows)
+  const version = rows.some(r => r.kind === 'condition' || r.rules || r.bindings) ? 3 : rows.some(r => r.binding || r.when) ? 2 : 1
+  if (rows.some(r => r.sourcePack)) plan = { ...plan, rows: plan.rows.map(shared) }
+  return { format: 'apap-next.workflow', version, plan, clock }
 }
 
 export function readWorkflow(text: string, plans: Plan[]) {
@@ -410,7 +446,7 @@ export function readWorkflow(text: string, plans: Plan[]) {
       typeof file.clock !== 'string' || (file.clock && !/^([01]\d|2[0-3]):[0-5]\d$/.test(file.clock)) ||
       !file.plan || !valid({ plans: [file.plan], selected: file.plan.id })) throw new Error('wf.badFile')
   const source = file.plan
-  const fields = new Set([...Object.keys(row('wait')), 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
+  const fields = new Set([...Object.keys(row('wait')), 'lines', 'intervalSec', 'loopSource', 'autoVisit', 'millUntilEmpty', 'sharedFarm', 'orders', 'map', 'targets', 'smart', 'soft', 'hard', 'collect', 'farmRoutes', 'axis', 'delay', 'cooldown', 'dwell', 'deathRetryCount', 'when', 'binding', 'target', 'alternate', 'bindings', 'rules'])
   const all = flatten(source.rows)
   if (all.some(r => Object.keys(r).some(key => !fields.has(key)))) throw new Error('wf.badFile')
   if (workflowFile(source, file.clock).version !== file.version) throw new Error('wf.badFile')

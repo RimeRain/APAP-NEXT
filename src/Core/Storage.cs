@@ -31,7 +31,12 @@ public static class JsonFile
         return JsonSerializer.Deserialize<T>(stream, Options) ?? throw new DataError("error.json");
     }
 
-    public static void Save<T>(string path, T value)
+    public static void Save<T>(string path, T value) => Write(path, file => JsonSerializer.Serialize(file, value, Pretty));
+
+    public static void SaveSerialized(string path, string json, string? expected) =>
+        Write(path, file => file.Write(Encoding.UTF8.GetBytes(json)), expected, expected != null);
+
+    private static void Write(string path, Action<FileStream> write, string? expected = null, bool overwrite = true)
     {
         string destination = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -40,10 +45,13 @@ public static class JsonFile
         {
             using (var file = new FileStream(writing, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(file, value, Pretty);
+                write(file);
                 file.Flush(true);
             }
-            File.Move(writing, destination, true);
+            if (expected != null ? !File.Exists(destination) || File.ReadAllText(destination) != expected
+                : !overwrite && File.Exists(destination))
+                throw new DataError("storage.changed");
+            File.Move(writing, destination, overwrite);
         }
         finally
         {

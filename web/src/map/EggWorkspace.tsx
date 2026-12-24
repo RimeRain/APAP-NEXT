@@ -58,36 +58,52 @@ function EggMap({ atlas, data, current, focus, toggle }: {
   </div>
 }
 
-function draftKey(id: string) {
-  const day = new Date(Date.now() + 4 * 3600000).toISOString().slice(0, 10)
-  return ['egg.selection.v1', day, id].join('.')
+type Draft = { key: string; day: string; targets?: string[] }
+
+function draftKey(plan: EggPreview) {
+  return ['egg.selection.v2', plan.profile, plan.mapId].join('.')
 }
 
-function initialTargets(id?: string): string[] | undefined {
-  if (!id) return
+function initialTargets(key: string, day: string): string[] | undefined {
   try {
-    const saved = JSON.parse(localStorage.getItem(draftKey(id)) || 'null')
-    if (Array.isArray(saved) && saved.length <= 128 && saved.every(i => typeof i === 'string')) return saved
+    const saved = JSON.parse(localStorage.getItem(key) || 'null')
+    if (saved?.day < day) localStorage.removeItem(key)
+    if (saved?.day === day && Array.isArray(saved.targets) && saved.targets.length <= 128 &&
+      saved.targets.every((i: unknown) => typeof i === 'string')) return saved.targets
   } catch { /* Start with confirmed sightings. */ }
 }
 
-function useEggPhotos(records: EggPreview['history'], open: boolean) {
+function useEggPhotos(records: EggPreview['history'], open: boolean, refresh: () => void) {
   const [photos, setPhotos] = useState<Record<string, EggPhoto>>({})
-  const batch = open ? records.flatMap(({ result: { evidence } }) =>
-    evidence && !photos[evidence] ? [evidence] : []).slice(0, 16).join('|') : ''
+  const files = open ? [...new Set(records.flatMap(({ result }) => result.evidence ? [result.evidence] : []))].join('|') : ''
   useEffect(() => {
-    if (!batch) return
+    if (!files) { setPhotos({}); return }
+    // Only the current read skips missing files. Reopening history will check them again.
+    const names = files.split('|').filter(name => !photos[name])
+    if (!names.length) return
     let live = true
-    const names = batch.split('|')
-    void request('eggPhotos', { names }).then(items => {
-      if (live) setPhotos(old => ({ ...old, ...Object.fromEntries(names.map(n => [n, items[n] ?? {}])) }))
-    }, e => { if (live) report(e) })
-    return () => { live = false }
-  }, [batch])
+    let timer: number | undefined
+    async function read() {
+      for (let i = 0; i < names.length; i += 16) {
+        const items = await request('eggPhotos', { names: names.slice(i, i + 16) })
+        if (!live) return
+        setPhotos(old => ({ ...old, ...items }))
+      }
+      // Reading old photos may queue a name update on the writer.
+      timer = window.setTimeout(refresh, 750)
+    }
+    void read().catch(e => { if (live) report(e) })
+    return () => { live = false; clearTimeout(timer) }
+  }, [files, refresh])
   return photos
 }
 
 export default function EggWorkspace() {
+  const { home } = useWorkspace()
+  return <EggView key={home?.settings.gameLocale} />
+}
+
+function EggView() {
   const { home, enqueue, go, start, starting } = useWorkspace()
   const active = useTaskActive()
   const state = useSnapshot()
@@ -102,38 +118,73 @@ export default function EggWorkspace() {
   const [history, setHistory] = useState(false)
   const [focus, setFocus] = useState('')
   const [image, setImage] = useState('')
-  const [targets, setTargets] = useState(() => initialTargets(mapId))
-  const select = useCallback((values?: string[]) => {
-    setTargets(values)
-    if (!mapId) return
-    try {
-      if (values) localStorage.setItem(draftKey(mapId), JSON.stringify(values))
-      else localStorage.removeItem(draftKey(mapId))
-    } catch { /* Keep the in-memory selection. */ }
-  }, [mapId])
-  const [loading, setLoading] = useState(true)
-  const [cycle, refresh] = useState(0)
   const id = atlas?.id
-  const day = data?.day
+  const visible = data?.mapId === id ? data : undefined
+  const day = visible?.day
+  const key = visible && draftKey(visible)
+  const [draft, setDraft] = useState<Draft>()
+  const select = useCallback((values?: string[]) => {
+    if (!key || !day) return
+    setDraft({ key, day, targets: values })
+    try {
+      if (values) localStorage.setItem(key, JSON.stringify({ day, targets: values }))
+      else localStorage.removeItem(key)
+    } catch { /* Keep the in-memory selection. */ }
+  }, [key, day])
+  const [loading, setLoading] = useState(true)
+  const [cycle, setCycle] = useState(0)
+  const refresh = useCallback(() => setCycle(i => i + 1), [])
+  const completed = running ? state.completedActions : undefined
+  const eggRun = state?.plugin === 'egg' ? state.runId : undefined
+  const changeMap = useCallback((next: string) => {
+    if (next === id) return
+    setMap(next)
+    setDraft(undefined)
+    setFocus('')
+  }, [id])
   useEffect(() => {
-    if (running && state.mapId && state.mapId !== id) { setMap(state.mapId); setTargets(initialTargets(state.mapId)) }
-  }, [running, state?.mapId, id])
+    if (running && state.mapId) changeMap(state.mapId)
+  }, [running, state?.mapId, changeMap])
   useEffect(() => {
     if (!id) return
     let live = true
     setLoading(true)
-    void request('eggPlan', { mapId: id, targets }).then(plan => {
-      if (live) setData(plan)
-    }, e => { if (live) { setData(undefined); report(e) } }).finally(() => { if (live) setLoading(false) })
+    void request('eggPlan', { mapId: id, targets: draft?.targets }).then(plan => {
+      if (!live) return
+      const key = draftKey(plan)
+      // Never expose a plan computed with another profile's or business day's selection.
+      if (draft?.key !== key || draft.day !== plan.day) {
+        const targets = initialTargets(key, plan.day)
+        if (targets || draft?.targets) {
+          setData(undefined)
+          setDraft({ key, day: plan.day, targets })
+          return
+        }
+      }
+      setData(plan)
+      setLoading(false)
+    }, e => { if (live) { setData(undefined); setLoading(false); report(e) } })
     return () => { live = false }
-  }, [id, targets, revision, current, active, cycle])
+  }, [id, draft, revision, current, completed, active, eggRun, cycle, history])
+  useEffect(() => {
+    // The final progress tick can precede the async photo or ledger write.
+    if (!visible?.saving) return
+    const timer = window.setTimeout(refresh, 750)
+    return () => clearTimeout(timer)
+  }, [visible, refresh])
   useEffect(() => {
     if (!day) return
-    const timer = window.setTimeout(() => { setTargets(undefined); refresh(i => i + 1) },
+    try {
+      // v1 omitted the profile. Only prune expired entries; never import them.
+      for (const old of Object.keys(localStorage)) {
+        const match = /^egg\.selection\.v1\.(\d{4}-\d{2}-\d{2})\.(sprout-valley|felis)$/.exec(old)
+        if (match && match[1] < day) localStorage.removeItem(old)
+      }
+    } catch { /* Storage is optional. */ }
+    const timer = window.setTimeout(() => { setDraft(undefined); refresh() },
       Math.max(1000, Date.parse(day + 'T04:00:00+08:00') + 86400250 - Date.now()))
     return () => clearTimeout(timer)
-  }, [day])
-  const visible = data?.mapId === id ? data : undefined
+  }, [day, refresh])
   const selected = useMemo(() => visible?.stops.map(s => s.id) ?? [], [visible])
   const toggle = useCallback((key: string) => {
     if (locked || loading) return
@@ -141,9 +192,9 @@ export default function EggWorkspace() {
   }, [locked, loading, selected, select])
   const sites = visible?.sites ?? []
   const records = visible?.history ?? []
-  const photos = useEggPhotos(records, history)
-  const failed = new Set(records.filter(r => r.today && r.result.reason !== 'egg.taken').map(r => r.result.id))
-  const retry = sites.filter(s => failed.has(s.id)).map(s => s.id)
+  const photos = useEggPhotos(records, history, refresh)
+  const retry = visible?.retryIds ?? []
+  const failed = new Set(retry)
   const rows = [...sites].sort((a, b) => (selected.indexOf(a.id) + 1 || 999) - (selected.indexOf(b.id) + 1 || 999))
   const seconds = Math.round(visible?.stops.reduce((sum, s) => sum + s.seconds, 0) ?? 0)
   const jobs: Job[] = [{ plugin: 'egg', category: id ?? '', targets: selected,
@@ -154,11 +205,12 @@ export default function EggWorkspace() {
     <aside className="inspector patrol-panel">
       <div className="patrol-top">
         <div className="caption"><h2>{t('task.egg')}</h2>
-          <span className="egg-meta">{t('egg.count', { n: records.filter(r => r.today && r.result.reason === 'egg.taken').length })}</span>
+          <span className="egg-meta">{t('egg.count', { n: visible?.todayCount ?? 0 })}</span>
         </div>
+        {visible?.unsaved && <div className="warning" role="alert">{t('egg.unsaved')}</div>}
         <div className="segments patrol-maps">
           {home?.atlases.map(a => <button key={a.id} aria-pressed={a.id === id} disabled={running}
-            onClick={() => { setMap(a.id); setTargets(initialTargets(a.id)); setFocus('') }}>{mapName(a.id)}</button>)}
+            onClick={() => changeMap(a.id)}>{mapName(a.id)}</button>)}
         </div>
         <div className="segments">
           <button aria-pressed={!history} onClick={() => setHistory(false)}><ListChecks size={15}/>{t('egg.plan')}</button>
@@ -182,13 +234,15 @@ export default function EggWorkspace() {
           const photo = r.evidence ? photos[r.evidence] : undefined
           const name = r.eggName || photo?.eggName || (r.reason === 'egg.taken' ? t('egg.unnamed') : r.name)
           const stamp = new Date(r.time)
-          return <div key={r.evidence ?? r.time + r.id} className="egg-row egg-record">
-            {r.evidence ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}
+          return <div key={r.time + r.id} className="egg-row egg-record">
+            {r.evidence && photo ? <button className="egg-thumb" title={t('egg.photo')} aria-label={t('egg.photo') + ' · ' + name}
               onClick={() => void request('eggEvidence', { name: r.evidence! }).then(setImage, report)}>
-              {photo?.image ? <img src={photo.image} alt={name} loading="lazy"/> : <Egg size={20}/>}
+              {photo.image ? <img src={photo.image} alt={name} loading="lazy"/> : <Egg size={20}/>}
             </button> : <span className="egg-thumb"><Egg size={20}/></span>}
             <div><strong title={name}>{name}</strong>
               <small>{r.id.split(':').at(-1)} · {today ? stamp.toLocaleTimeString() : stamp.toLocaleString()}</small>
+              <small>{t('egg.attempts', { n: r.attempts })}{r.interactions != null && ' · ' + t('egg.interactions', { n: r.interactions })}</small>
+              {r.attemptId != null && <small>{t('history.attemptId', { id: r.attemptId })}</small>}
             </div>
             <span className={'egg-result' + (r.reason === 'egg.taken' ? ' taken' : '')}>{t(r.reason)}</span>
           </div>

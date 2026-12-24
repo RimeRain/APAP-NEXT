@@ -56,7 +56,8 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         {
             run.Log.Add("nav.pinMiss", $"interrupted={run.Live.Status} page={run.Live.Page} overlay={run.Live.Overlay} {Pin.Progress}");
         }
-        Pin = _sample = null;
+        Pin = null;
+        _sample = null;
         _relaunchAt = _stableSince = _settleUntil = _padSince = _dismountAt = 0;
         _padFix = null;
         _launch = null;
@@ -71,7 +72,8 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
     {
         if (_game.Pin is not { } vision || Retained || _terrain.Floor(here) == null)
         {
-            run.Log.Add(Retained ? "nav.pinRetained" : "nav.pinMissing");
+            run.Log.Add(Retained ? "nav.pinRetained" : "nav.pinMissing",
+                $"vision={_game.Pin != null} XY={here.X:F1},{here.Y:F1} target={TargetZ ?? expected:F2}");
             return false;
         }
         _movement.Halt(run, true, releaseAll: true);
@@ -79,19 +81,22 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         _game.Scanner?.Reset();
         _game.Navigation.Reset();
         Pin = new(_game, _terrain, here, TargetZ ?? expected, run.NowMs, vision, waitForClear || Point != null);
+        run.Log.Add("nav.pinMeasure", $"point={run.Live.GoalIndex + 1} return={Point != null} XY={here.X:F1},{here.Y:F1} target={TargetZ ?? expected:F2}");
         return true;
     }
 
     internal async ValueTask<Arrival> ReadAltitude(Frame frame, Scene scene, RunContext run, CancellationToken token)
     {
         var pin = Pin!;
+        bool error = false;
         try
         {
             if (!await pin.Advance(frame, scene, run, token).ConfigureAwait(false)) return Arrival.Approaching;
         }
         catch (Exception e) when (e is OpenCvSharp.OpenCVException or IOException or TimeoutException)
         {
-            run.Log.Add("nav.pinMiss", e.GetType().Name);
+            error = true;
+            run.Log.Add("nav.pinError", $"{RecentLog.ExceptionDetail(e)} page={scene.Page} {pin.Progress}");
         }
         if (pin.Outstanding)
         {
@@ -103,7 +108,7 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         if (pin.Measured != null) _sample = pin;
         else
         {
-            run.Log.Add("nav.pinMiss", pin.Progress);
+            if (!error) run.Log.Add(pin.Busy ? "nav.pinBusy" : "nav.pinMiss", pin.Progress);
             _missedReading = Point != null;
         }
         if (scene.Page != "ap.world") _position.Reset(null);
@@ -165,12 +170,20 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
     }
 
     // Consume a stationary measurement once, only at the location where it was taken.
-    internal double? TakeSample(WorldPoint here, Scene scene)
+    internal double? TakeSample(WorldPoint here, Scene scene, RunContext run)
     {
-        if (_sample is not { } sample) return null;
+        if (_sample is not { } pin) return null;
         _sample = null;
-        return scene.Flying && _game.Foreground && _terrain.Distance(here, sample.Player) <= 2.5
-            ? sample.Measured : null;
+        bool valid = scene.Flying && _game.Foreground && _terrain.Distance(here, pin.Player) <= 2.5;
+        long at = run.NowMs;
+        run.Log.Add(valid ? "nav.pinMeasured" : "nav.pinMiss",
+            $"valid={valid} air={scene.Flying} XY={here.X:F1},{here.Y:F1} sample={pin.Player.X:F1},{pin.Player.Y:F1} Z={pin.Measured:F2} inPlace={pin.InPlace} lastRangeMs={pin.RangeMs} decisionMs={at}");
+        if (valid)
+        {
+            var observation = run.Live.Height ?? new HeightObservation("flight", at);
+            run.Update(run.Live with { Height = observation with { MeasuredZ = pin.Measured, MeasuredMs = at } });
+        }
+        return valid ? pin.Measured : null;
     }
 
     internal async ValueTask<Arrival> Advance(Frame frame, Scene scene, WorldPoint here,
@@ -218,7 +231,7 @@ internal sealed class FlightReturn(GameSession _game, FlightTerrain _terrain, Mo
         }
         if (_sample is { } sample)
         {
-            if (TakeSample(here, scene) is not double measured) return Review(run, "sampleMoved");
+            if (TakeSample(here, scene, run) is not double measured) return Review(run, "sampleMoved");
             return TargetZ is double z ? Correct(here, measured, z, run, _launch is { Water: true } && sample.InPlace)
                 : Review(run, "noDatum");
         }

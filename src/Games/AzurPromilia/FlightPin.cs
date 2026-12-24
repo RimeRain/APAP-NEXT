@@ -30,6 +30,8 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
     public bool Outstanding { get; private set; }
     private long _verifyUntil;
     public double? Measured { get; private set; }
+    internal long RangeMs { get; private set; }
+    internal bool Busy { get; private set; }
     internal bool InPlace => _inPlace;
     public WorldPoint Player => _player;
     public bool OnMap => _phase is not (Phase.Brake or Phase.Read);
@@ -73,7 +75,7 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                 if (!world || !scene.Flying) return true;
                 if (vision.Find(frame, inspectFoot: true) is not { Width: 0 })
                 {
-                    run.Log.Add("nav.pinBusy");
+                    Busy = true;
                     return true;
                 }
                 // Update the measured position once after braking, before hiding the mini-map.
@@ -249,7 +251,11 @@ internal sealed class FlightPin(GameSession game, FlightTerrain terrain, WorldPo
                         _seen = true;
                         _attempts++;
                         _readers.Add(meters > 0 ? engine : $"{engine}-miss");
-                        if (meters > 0) _ranges.Add(meters);
+                        if (meters > 0)
+                        {
+                            _ranges.Add(meters);
+                            RangeMs = frame.CapturedMs;
+                        }
                     }
                     _next = run.NowMs + 150;
                     var range = Altitude.Consensus(_ranges);

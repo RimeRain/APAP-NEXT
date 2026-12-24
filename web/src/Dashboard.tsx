@@ -48,7 +48,8 @@ export default function Dashboard() {
               <span className="h-stack"><MapPinned size={15} />{mapName(currentMap)}</span>
             </div>
             {active && snapshot ? <>
-              <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>
+              {!snapshot.status.startsWith('nav.returnManual') &&
+                <h2>{t(snapshot.status === 'task.' + snapshot.state && snapshot.plugin ? 'task.' + snapshot.plugin : snapshot.status)}</h2>}
               <Progress data={snapshot} />
             </> : <>
               <h2>{first ? t('home.selection', { n: checked.length }) : t('home.choose')}</h2>

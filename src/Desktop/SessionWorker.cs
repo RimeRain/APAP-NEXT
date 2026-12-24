@@ -143,6 +143,11 @@ internal sealed partial class SessionRpc
                 {
                     await urgent.ReadExactlyAsync(signal, token);
                     replies.RemoveAll(reply => reply.IsCompletedSuccessfully);
+                    if (signal[0] == MarkSignal)
+                    {
+                        w.MarkAnomaly();
+                        continue;
+                    }
                     if (signal[0] == PulseSignal)
                     {
                         lifetime.CancelAfter(TimeSpan.FromSeconds(30));

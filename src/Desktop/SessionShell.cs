@@ -61,7 +61,7 @@ internal sealed partial class Shell
     {
         try
         {
-            await WorkbenchStop.WatchAsync(new WindowInteropHelper(this).Handle, remote.Emergency, _closing.Token);
+            await WorkbenchStop.WatchAsync(new WindowInteropHelper(this).Handle, remote.Emergency, remote.MarkAnomaly, _closing.Token);
         }
         catch (Exception error)
         {

@@ -61,6 +61,10 @@ internal static partial class Program
             "expire at 04:00 Beijing on day three");
         var id = ids[0];
         var package = $"F11-{id}-20261220-010002-000-12.zip";
+        Check(LogRetention.Identify("run-", $"run-{id}.log.001", boundary) == null &&
+            LogRetention.Identify("run-", $"run-{id}.log.incomplete", boundary) == null &&
+            LogRetention.Identify("run-", $"run-{id}.log.incomplete", boundary, includeMarker: true)?.Id == id,
+            "only cleanup includes the incomplete marker; noncanonical backup suffixes are never volumes");
         Check(LogRetention.Identify("run-", $"run-{id}.log.3", boundary)?.Id == id &&
             LogRetention.Identify("F11-", package, boundary)?.Id == id &&
             LogRetention.Identify("F11-", package + $".{Guid.NewGuid():N}.tmp", boundary)?.Id == id &&

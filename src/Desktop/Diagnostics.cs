@@ -21,6 +21,10 @@ internal sealed class Diagnostics(RecentLog log)
         "nav.locationFailed" or "nav.ambiguous" or "farmShiny.locationLost" => ("warning", "hint.locate"),
         "nav.stallDetected" or "nav.stalled" or "nav.flightTimeout" or "patrol.skipped" or "nav.gap" => ("warning", "hint.stall"),
         "nav.heightUnavailable" => ("warning", "hint.height"),
+        "nav.pinMiss" or "nav.pinMissing" or "nav.pinRetained" or "nav.pinError" or "nav.pinBusy" => ("warning", "hint.pin"),
+        "nav.returnManual" => ("warning", "hint.returnManual"),
+        _ when key.StartsWith("nav.returnManual.", StringComparison.Ordinal) => ("warning", "hint.returnManual"),
+        "farm.bossLost" or "farm.timeout" => ("warning", "hint.task"),
         "nav.flightLost" or "nav.launchFailed" or "nav.stillMounted" => ("warning", "hint.flight"),
         "dailyChests.review" => ("warning", "hint.check"),
         "session.blocked" or "session.needsReview" or "nav.menuBlocked" => ("warning", "hint.page"),
@@ -34,15 +38,15 @@ internal sealed class Diagnostics(RecentLog log)
         "task.exception" or "task.interrupted" => ("error", "hint.task"),
         "task.partial" or "task.retry" or "task.exhausted" => ("warning", "hint.task"),
         "storage.stale" => ("warning", "hint.stale"),
-        "storage.picturesSkipped" => ("warning", "hint.picturesSkipped"),
-        "diagnostics.logOnly" => ("warning", "hint.attachments"),
+        "storage.filesSkipped" or "storage.picturesSkipped" => ("warning", "hint.filesSkipped"),
+        "diagnostics.logOnly" or "diagnostics.markFailed" => ("warning", "hint.attachments"),
         "diagnostics.incomplete" => ("warning", "hint.incomplete"),
         _ when key.EndsWith("Failed", StringComparison.Ordinal) || key.EndsWith("Timeout", StringComparison.Ordinal)
             || key.StartsWith("error.", StringComparison.Ordinal) && key != "error.cancelled" => ("warning", "hint.check"),
         _ => default
     };
 
-    private const int MaxIncidentSnapshots = 15;
+    internal const int MaxIncidentSnapshots = 15;
     private const int MaxPreviewThumbs = 3;
     private const int HdJpegQuality = 85;
     private const long LogCaptureCooldownMs = 1500;
@@ -74,11 +78,16 @@ internal sealed class Diagnostics(RecentLog log)
         bool Mounted,
         bool Flying,
         double? FlightSpeed,
-        byte[] Image);
+        byte[] Image,
+        HeightObservation? HeightObservation = null);
 
     private readonly Lock _gate = new();
     private readonly Queue<(long CaptureId, long Sequence, byte[] Image)> _thumbs = new(MaxPreviewThumbs);
     private readonly Queue<IncidentSnapshot> _incidents = new(MaxIncidentSnapshots);
+    internal sealed record MarkResult(int Index, string Detail, IncidentSnapshot? Shot, string? Error = null);
+    private readonly Queue<Task<MarkResult>> _marks = new(MaxIncidentSnapshots);
+    private readonly Lock _markGate = new();
+    private long _markStart;
     private readonly Dictionary<string, long> _lastReasonMs = new(StringComparer.Ordinal);
     private IncidentSnapshot? _pendingSweepCenter;
     private IncidentSnapshot? _lastSweepEmpty;
@@ -89,7 +98,10 @@ internal sealed class Diagnostics(RecentLog log)
 
     public (int Incidents, bool HasSweepEmpty) IncidentStats(long startId)
     {
-        lock (_gate) return (_incidents.Count(s => s.StartId == startId), _lastSweepEmpty?.StartId == startId);
+        int count;
+        lock (_markGate) count = _markStart == startId ? _marks.Count(m => m.IsCompletedSuccessfully && m.Result.Shot != null) : 0;
+        lock (_gate) return (_incidents.Count(s => s.StartId == startId) + count,
+            _lastSweepEmpty?.StartId == startId);
     }
 
     public Task FinishBlockedFrame()
@@ -217,22 +229,25 @@ internal sealed class Diagnostics(RecentLog log)
         });
     }
 
-    public void RecordIncident(IncidentSnapshot snapshot)
+    // Freeze pending encodes at the F11 boundary, even if a new task starts before ZIP creation.
+    public void RegisterMark(long startId, Task<MarkResult> mark)
     {
-        lock (_gate)
+        lock (_markGate)
         {
-            if (snapshot.StartId > _incidentStart)
+            if (startId < _markStart) return;
+            if (startId != _markStart)
             {
-                _incidentStart = snapshot.StartId;
-                _lastReasonMs.Clear();
-                _lastHdFrame = null;
-                _incidents.Clear();
-                _pendingSweepCenter = _lastSweepEmpty = null;
+                _markStart = startId;
+                _marks.Clear();
             }
-            if (snapshot.StartId < _incidentStart) return;
-            if (_incidents.Count >= MaxIncidentSnapshots) _incidents.Dequeue();
-            _incidents.Enqueue(snapshot);
+            if (_marks.Count == MaxIncidentSnapshots) _marks.Dequeue();
+            _marks.Enqueue(mark);
         }
+    }
+
+    public Task<MarkResult>[] Marks(long startId)
+    {
+        lock (_markGate) return startId == _markStart ? _marks.Reverse().ToArray() : [];
     }
 
     public bool TryCommitPendingSweepEmpty(RunView task, string detail)
@@ -273,7 +288,8 @@ internal sealed class Diagnostics(RecentLog log)
             reason, detail, capturedAt, task.StartId, task.RunId, frame.CaptureId, frame.Sequence, frame.Width, frame.Height,
             task.Plugin, task.RouteId, atlas.Id, live.Status, live.Page, live.Overlay,
             live.Pose, live.Target, poseMapX, poseMapY, targetMapX, targetMapY,
-            live.HeadingDeg, live.CameraDeg, live.Mounted, live.Flying, flightSpeed, image);
+            live.HeadingDeg, live.CameraDeg, live.Mounted, live.Flying, flightSpeed, image,
+            HeightAtView(task, frame.CaptureId));
     }
 
     public string? Preview(Frame? frame, long startId, bool enabled, double fps)
@@ -336,31 +352,38 @@ internal sealed class Diagnostics(RecentLog log)
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
+    internal static HeightObservation? HeightAtView(RunView task, long capture) => task.State == RunState.Running
+        ? task.Live.Height?.At(capture, task.ViewedMs, task.PageAfterMs) : null;
+
     public bool Export(string path, int images, RunView task, Settings settings, AtlasInfo atlas,
         DeviceStatus device, string version, object packs, Func<string, string> text, object? dailyChests = null,
         DateTimeOffset? markedAt = null, IncidentSnapshot? markedFrame = null, RecentLog.Snapshot? snapshot = null,
-        string? imageReason = null)
+        string? imageReason = null, MarkResult[]? marks = null)
     {
         snapshot ??= log.MarkSession();
         int budget = Math.Clamp(images, 0, MaxIncidentSnapshots);
         List<(string File, IncidentSnapshot Shot)> incidents = [];
         List<byte[]> thumbs = [];
+        HashSet<(long, long)> seen = [];
+        void Add(string file, IncidentSnapshot? shot)
+        {
+            if (seen.Count < budget && shot?.StartId == task.StartId && seen.Add((shot.CaptureId, shot.FrameSequence)))
+                incidents.Add((file, shot));
+        }
         if (markedAt != null)
         {
-            if (markedFrame != null) incidents.Add(("snapshots/hd-01-user_mark.jpg", markedFrame));
+            Add("snapshots/hd-01-user_mark.jpg", markedFrame);
+            foreach (var mark in marks ?? [])
+                Add($"snapshots/hd-{incidents.Count + 1:D2}-user_mark.jpg", mark.Shot);
         }
         else if (budget > 0)
         {
             Task<IncidentSnapshot?>? pending;
             lock (_gate) pending = task.StartId == _blockedStart ? _blockedFrame : null;
             var blocked = pending?.GetAwaiter().GetResult();
-            HashSet<(long, long)> seen = [];
-            void Add(string file, IncidentSnapshot? shot)
-            {
-                if (seen.Count < budget && shot?.StartId == task.StartId && seen.Add((shot.CaptureId, shot.FrameSequence)))
-                    incidents.Add((file, shot));
-            }
             Add("snapshots/session-blocked.png", blocked);
+            foreach (var mark in marks ?? [])
+                Add($"snapshots/hd-{incidents.Count + 1:D2}-user_mark.jpg", mark.Shot);
             lock (_gate)
             {
                 if (settings.Developer)
@@ -379,11 +402,13 @@ internal sealed class Diagnostics(RecentLog log)
         {
             version, japaneseClient = settings.GameLocale == "ja-JP" ? Apap.Plugins.JapaneseClient.JapaneseClient.Version : null,
             log.SessionId, log.BackendId, when = DateTimeOffset.Now, atlas, task.StartId, task.RunId, task.State, task.Plugin, task.RouteId,
-            task.RouteName, task.GoalCount, task.Live, settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
+            task.RouteName, task.GoalCount, Live = task.Live with { Height = HeightAtView(task, device.CaptureId) },
+            settings.GameLocale, settings.OcrEngine, settings.Device.Capture,
             settings.Device.Input, settings.MiniPixelsPerMeter, settings.MoveMetersPerSecond,
             settings.TurnPixelsPerDegree, settings.CalibrateFlight, settings.RejoinFlight,
             settings.SwitchParty, settings.SwitchSeconds, task.Round, task.Rounds, task.Workflow, task.MeasuredCount,
-            task.Measured, markedAt, imageReason, device, packs, lines, snapshot.Focus, snapshot.Issues, snapshot.Context
+            task.Measured, markedAt, imageReason, device, packs, lines, snapshot.Focus, snapshot.Issues, snapshot.Context,
+            marks = marks?.Select(m => new { m.Index, m.Detail, m.Error })
         };
         return WritePackage(path, snapshot, zip =>
             {
@@ -443,6 +468,7 @@ internal sealed class Diagnostics(RecentLog log)
         frameSequence = s.FrameSequence,
         width = s.Width,
         height = s.Height,
+        s.HeightObservation,
         bytes = s.Image.Length,
         plugin = s.Plugin,
         routeId = s.RouteId,

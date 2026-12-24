@@ -58,6 +58,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _noCameraSince = _mountUnknownSince = _waitSince = _lastWaitLog = _lastCombatLog = 0;
         _lastSequence = _lastStamp = -1;
         _source = -1;
+        _heightLocationLost = false;
+        _heightPlan = null;
         _sweepBestScore = 0;
         _lastChestCenterX = 0.5;
         _dashBestDist = _dashSegmentStartDist = _walkBestDist = double.PositiveInfinity;
@@ -88,17 +90,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             ?? throw new DataError("dailyChests.invalidSpec");
         double? arrival = _segment.WalkApproach != null
             ? Chest.Z
-            : CaveTouchdownResetSpec.ArrivalZ(_segment, spec.WaypointIndex, _options.Flight);
-        if (!arrival.HasValue)
-        {
-            var points = _segment.Route.Points;
-            double? origin = _options.TakeoffGroundZ?.Invoke(_segment);
-            if (!origin.HasValue && _game.NavMesh?.TryGroundHeight(_atlas, points[0].Position, out float ground) == true)
-                origin = ground;
-            if (origin is { } z && double.IsFinite(z))
-                arrival = ChestFlightMath.ArrivalZ(z, points.AsSpan(0, spec.WaypointIndex + 1), _options,
-                    _segment.DepartureLaunchLiftMeters, _segment.CheckpointsByWaypointIndex);
-        }
+            : PlannedArrivalZ(_segment, spec.WaypointIndex);
         _z = _returnZ = arrival ?? double.NaN;
         _angles = ChestFlightMath.Sweep(Geometry.Bearing(arrivalPosition, Chest.ToWorld2D()),
             _options.SweepStepDeg, spec.ForceApproach || !_options.SweepFullCircle).ToArray();
@@ -342,7 +334,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         if (!_interacting || scene.Flying || walking && !_landed)
         {
             located = Locate(frame, scene, run, cancel);
-            if (located && walking) CalibrateStanding();
+            if (located && walking) CalibrateStanding(run);
         }
         cancel.ThrowIfCancellationRequested();
         if (!_game.IsCurrent(frame)) return Pending;
@@ -428,7 +420,17 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
     private bool Locate(Frame frame, Scene scene, RunContext run, CancellationToken cancel)
     {
         var fix = _game.Locator?.LocateMini(frame, scene, _position, token: cancel);
-        if (fix is not { Ambiguous: false, Position: { } point } || !_game.IsCurrent(frame)) return false;
+        if (fix is not { Ambiguous: false, Position: { } point } || !_game.IsCurrent(frame))
+        {
+            _heightLocationLost = true;
+            ChestHeight.Clear(run, "position_lost");
+            return false;
+        }
+        if (_heightLocationLost)
+        {
+            _heightLocationLost = false;
+            if (_heightPlan is { } plan) ChestHeight.Plan(run, plan.Stage, plan.Target);
+        }
         _position = point;
         run.Measure(point, fix.Score);
         return true;
@@ -466,7 +468,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             if (AimForDash(scene, snap, run, distance) is { } aiming) return aiming;
             if (_dashSegmentLimit == 0)
                 _dashSegmentLimit = ChestFlightMath.PlanDashSegments(distance, _options);
-            int limitMs = ChestFlightMath.PlanDashSegmentMs(distance, _options, EffectiveFlightSpeed(run.NowMs));
+            var dashPanel = EffectiveFlightSpeed(run.NowMs);
+            int limitMs = ChestFlightMath.PlanDashSegmentMs(distance, _options, dashPanel);
             if (_dashSegmentLimit <= 0 || limitMs <= 0)
             {
                 _dashDone = true;
@@ -482,12 +485,12 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             int pulseMs = Math.Min(_options.DashPulseMs, limitMs);
             run.Send(new(InputKind.Hold, _game.Settings.Bindings["forward"], pulseMs));
             run.Log.Add("dailyChests.dash",
-                $"{_spec.ChestId} start seg={_dashSegmentsDone + 1}/{_dashSegmentLimit} dist={distance:F1}m max={_dashLimitMs}ms");
+                $"{_spec.ChestId} start seg={_dashSegmentsDone + 1}/{_dashSegmentLimit} dist={distance:F1}m max={_dashLimitMs}ms {ChestHeight.HorizontalSpeedLog(dashPanel)}");
             return Pending;
         }
         if (!_landed)
         {
-            CalibrateStanding();
+            CalibrateStanding(run);
             _ready = run.NowMs + _options.LandingSettleMs;
             return Pending;
         }
@@ -702,6 +705,8 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         _dismountTries++;
         run.Send(new(InputKind.Tap, _options.DismountKey, _options.TapMs));
         _ready = run.NowMs + _options.DismountSettleMs;
+        _heightPlan = null;
+        ChestHeight.Clear(run, "dismount");
         return Pending;
     }
 

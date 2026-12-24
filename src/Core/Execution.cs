@@ -58,7 +58,8 @@ public sealed record ProgressView(
     WorldPoint[]? Prediction = null, WorldPoint[]? Rejoin = null, int CompletedActions = 0, long WaitUntilMs = 0,
     long PoseMs = 0, bool Mounted = false, bool Flying = false, string? ActiveLine = null, long PoseCapture = 0,
     SpatialFix? Spatial = null, ProductionProgress? MillProgress = null, SteeringView? Steering = null, double? RejoinHeight = null,
-    WorldPoint[]? RejoinAreas = null, long PageCapture = 0, long PageMs = 0, CaptureMode PageSource = CaptureMode.Auto)
+    WorldPoint[]? RejoinAreas = null, long PageCapture = 0, long PageMs = 0, CaptureMode PageSource = CaptureMode.Auto,
+    HeightObservation? Height = null)
 {
     public bool PageCurrent(DeviceStatus device, long now, long since) => device.State == "device.live" &&
         PageCapture != 0 && PageCapture == device.CaptureId && PageSource == device.Capture &&
@@ -68,7 +69,8 @@ public sealed record ProgressView(
 public sealed record RunView(
     long RunId, RunState State, string Plugin, string RouteId, string RouteName, int GoalCount,
     int Round, int Rounds, Job[] Queue, ProgressView Live, TrackPoint[] Measured, long MeasuredCount, FlowProgress? Workflow,
-    long StartId, long PageAfterMs);
+    long StartId, long PageAfterMs)
+{ public long ViewedMs { get; } = Environment.TickCount64; }
 
 public sealed class RunContext
 {
@@ -175,6 +177,8 @@ public sealed class RunContext
             Log.Add(value.Status);
             _lastStatusAt = NowMs;
         }
+        if (value.Height is { CaptureId: 0 } height && !ReferenceEquals(height, _current.Height))
+            value = value with { Height = height with { CaptureId = CaptureId } };
         Volatile.Write(ref _current, value);
     }
 
@@ -183,7 +187,8 @@ public sealed class RunContext
         if (_current.Status != key) Update(_current with { Status = key });
     }
 
-    public void Measure(SpatialFix spatial, double score) => PublishMeasurement(spatial.Position, score, null, spatial);
+    public void Measure(SpatialFix spatial, double score, HeightObservation? height = null) =>
+        PublishMeasurement(spatial.Position, score, height == null ? null : Live with { Height = height }, spatial);
 
     public void Measure(WorldPoint position, double score, ProgressView? observation = null) =>
         PublishMeasurement(position, score, observation, null);
@@ -291,6 +296,12 @@ public sealed partial class Engine : IAsyncDisposable
     public string? ActivePlugin { get { lock (_gate) return Active ? CurrentJob?.Plugin : null; } }
 
     public RunView View() => View(true, true);
+    public RunView? TryMarkView()
+    {
+        if (!_gate.TryEnter()) return null;
+        try { return View(false, false); }
+        finally { _gate.Exit(); }
+    }
 
     // Polling consumers can skip the pending queue and unchanged measurement history.
     public RunView View(bool includeQueue, bool includeTrack, long knownCount = -1, long knownRun = -1)

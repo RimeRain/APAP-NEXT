@@ -60,7 +60,7 @@ public sealed class DailyChestsCombatBridge
 /// Isolated DailyChests activity: APAP-NEXT GroundTravel owns transit up to each chest viewpoint,
 /// then hands exclusive control to IChestHandoffController, and re-observes before resuming transit.
 /// </summary>
-public sealed class DailyChestsActivity : IActivity
+public sealed partial class DailyChestsActivity : IActivity
 {
     public static readonly PluginSpec Spec = new(
         "daily-chests",
@@ -145,6 +145,7 @@ public sealed class DailyChestsActivity : IActivity
 
     public void Reset(long releasedAt)
     {
+        _heightContinuity = -1;
         _game.Reset();
         _touchdown = null;
         _touchdownContinuity = 0;
@@ -176,8 +177,29 @@ public sealed class DailyChestsActivity : IActivity
 
     public async ValueTask<StepResult> AdvanceAsync(Frame? frame, RunContext run, CancellationToken cancel)
     {
+        try
+        {
+            return await AdvanceCoreAsync(frame, run, cancel).ConfigureAwait(false);
+        }
+        catch
+        {
+            ChestHeight.Clear(run, "interrupted");
+            throw;
+        }
+    }
+
+    private async ValueTask<StepResult> AdvanceCoreAsync(Frame? frame, RunContext run, CancellationToken cancel)
+    {
+        CheckHeightContinuity(run);
+        if (frame != null && run.Live.Height is { Model: "chest" } last && last.CaptureId != frame.CaptureId)
+        {
+            if (last.CaptureId != 0) ChestHeight.Clear(run, "capture_changed");
+            else if (last is { KeepTarget: true, Stage: { } stage, TargetZ: { } target } && _game.IsCurrent(frame))
+                ChestHeight.Plan(run, stage, target);
+        }
         if (_game.Locator == null)
         {
+            ChestHeight.Clear(run, "atlas.required");
             run.Fail("atlas.required");
             return StepResult.Unavailable;
         }
@@ -191,6 +213,7 @@ public sealed class DailyChestsActivity : IActivity
         if (!ReferenceEquals(segment.Route, _publishedRoute))
         {
             _publishedRoute = segment.Route;
+            ChestHeight.Clear(run, "new_segment");
             SegmentStarted?.Invoke(run, segment.Route);
         }
         if (segment.WalkApproach != null && _mode == Mode.Traveling)
@@ -229,8 +252,10 @@ public sealed class DailyChestsActivity : IActivity
 
             _combatBridge?.Clear();
             var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
+            CheckHeightContinuity(run);
             if (_game.BlockedReason is { } blocked)
             {
+                ChestHeight.Clear(run, blocked);
                 _combatBridge?.SetHandoffActive(false);
                 run.Fail(blocked);
                 return _completedChests > 0 ? StepResult.Partial : StepResult.Unavailable;
@@ -278,6 +303,7 @@ public sealed class DailyChestsActivity : IActivity
 
             // Clean handoff back to APAP-NEXT GroundTravel: reset continuity and force re-observation.
             var finishedCheckpoint = _activeCheckpoint!;
+            ChestHeight.Clear(run, "handoff_end");
             _mode = Mode.Traveling;
             _activeCheckpoint = null;
             _handoffCaptureId = -1;
@@ -322,6 +348,7 @@ public sealed class DailyChestsActivity : IActivity
             _combatBridge?.SetHandoffActive(true);
             var world = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
+            CheckHeightContinuity(run);
             if (world == null) _combatBridge?.TryConsume(frame, out world);
             _combatBridge?.SetHandoffActive(false);
             if (world is { Page: "ap.world", Overlay: null } && world.FrameId == frame.Sequence && _game.IsCurrent(frame))
@@ -336,7 +363,12 @@ public sealed class DailyChestsActivity : IActivity
         {
             var scene = await _game.ObserveAsync(frame, run, cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
-            if (_game.BlockedReason is { } blocked) return run.Unavailable(blocked);
+            CheckHeightContinuity(run);
+            if (_game.BlockedReason is { } blocked)
+            {
+                ChestHeight.Clear(run, blocked);
+                return run.Unavailable(blocked);
+            }
             if (_touchdownContinuity != _game.Discontinuity)
             {
                 // Session releases may have cut a hold short. Reconfirm arrival before a fresh reset.
@@ -355,6 +387,7 @@ public sealed class DailyChestsActivity : IActivity
             {
                 GoalIndex = _completedChests + _skippedChests,
                 Target = point.Position,
+                Height = null,
                 Prediction = null,
                 Rejoin = null,
                 Status = "dailyChests.transit"
@@ -370,12 +403,23 @@ public sealed class DailyChestsActivity : IActivity
             string detail = segment.CheckpointsByWaypointIndex.TryGetValue(_waypointIndex, out var bound)
                 ? $"{segment.SegmentId} wp={_waypointIndex} {bound.ChestId}"
                 : $"{segment.SegmentId} wp={_waypointIndex} {point.Kind}";
-            run.Log.Add("dailyChests.target", detail);
+            _transitZ = ChestHeight.Finite(NextTransitZ(segment));
+            ChestHeight.Plan(run, "transit", _transitZ);
+            run.Log.Add("dailyChests.target", $"{detail} planZ={ChestHeight.Text(_transitZ)} refHold={point.AltitudeSeconds:F3}s");
         }
 
         var arrival = await _travel.AdvanceAsync(frame, run, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
-        if (arrival == Arrival.Approaching) return StepResult.Continue;
+        CheckHeightContinuity(run);
+        if (arrival == Arrival.Approaching)
+        {
+            // Positioning clears height on loss. Restore only this waypoint's plan on a new fix.
+            if (_transitZ.HasValue && frame != null && run.Live is { Height: null, Pose: not null } live &&
+                live.PoseCapture == frame.CaptureId && live.PoseMs == frame.CapturedMs && _game.IsCurrent(frame))
+                ChestHeight.Plan(run, "transit", _transitZ);
+            return StepResult.Continue;
+        }
+        if (arrival != Arrival.Confirmed) ChestHeight.Clear(run, arrival.ToString());
         if (arrival == Arrival.Unavailable || (arrival == Arrival.Skip && segment.TouchdownResetsByWaypointIndex != null))
         {
             // Fatal session-level block (e.g. session.blocked / nav.menuBlocked) must stop cleanly instead of cascading skips.
@@ -393,7 +437,8 @@ public sealed class DailyChestsActivity : IActivity
             _touchdown = new CaveTouchdownSequence(reset, run.NowMs);
             _touchdownContinuity = _game.Discontinuity;
             run.Status("dailyChests.caveReset");
-            run.Log.Add("dailyChests.caveReset", $"{segment.SegmentId} wp={_waypointIndex} hold={reset.HoldMs}ms lift={reset.LiftMs}ms z={reset.PostResetAltitudeMeters:F3}m");
+            ChestHeight.Plan(run, "caveReset", reset.PostResetAltitudeMeters);
+            run.Log.Add("dailyChests.caveReset", $"{segment.SegmentId} wp={_waypointIndex} hold={reset.HoldMs}ms lift={reset.LiftMs}ms plannedZ={reset.PostResetAltitudeMeters:F3}m");
             return AdvanceTouchdown(run);
         }
 
@@ -412,7 +457,7 @@ public sealed class DailyChestsActivity : IActivity
             _combatBridge?.SetHandoffActive(true);
             _handoff.Begin(effectiveCheckpoint, run.Live.Pose ?? point.Position, run.NowMs);
             _mode = Mode.Handoff;
-            run.Log.Add("dailyChests.handoff", $"{effectiveCheckpoint.ChestId} alt={effectiveCheckpoint.ChestPosition.Z:F1}+{effectiveCheckpoint.ViewpointAltitudeAboveChestMeters:F1}m");
+            ObserveHandoff(run, effectiveCheckpoint);
             run.Status("dailyChests.handoff");
             return StepResult.Continue;
         }
@@ -432,10 +477,23 @@ public sealed class DailyChestsActivity : IActivity
         if (pulse != 0)
         {
             var key = pulse < 0 ? _game.Settings.Bindings["descend"] : _game.Settings.Bindings["jump"];
+            long issued = run.NowMs;
             run.Send(new(InputKind.Hold, key, Math.Abs(pulse)));
+            if (run.Live.Height is { Model: "chest", Stage: "caveReset", TargetZ: { } target })
+            {
+                var panel = _game.EffectiveFlightSpeed(issued);
+                double delta = ChestFlightMath.MetersForHold(pulse / 1000.0, _flightOptions, panel);
+                ChestHeight.Action(run, "caveReset", issued, Math.Abs(pulse), target, null, delta, panel,
+                    _flightOptions, pulse < 0 ? "descend" : "jump");
+            }
         }
         if (done)
         {
+            if (run.Live.Height is { Stage: "caveReset", TargetZ: { } z })
+            {
+                run.Update(run.Live with { Height = null });
+                run.Log.Add("dailyChests.caveReset", $"{_segments[_segmentIndex].SegmentId} wp={_waypointIndex} done plannedZ={z:F3}m");
+            }
             _touchdown = null;
             _continuous = true;
             _hint = run.Live.Pose;
@@ -446,6 +504,7 @@ public sealed class DailyChestsActivity : IActivity
 
     private StepResult StartEscape(PlannedChestSegment segment, Scene scene, HandoffStepResult step, RunContext run)
     {
+        ChestHeight.Clear(run, "boss_escape");
         var (skipped, remaining) = BossEscapeGuard.Split(
             RemainingUncompletedChestIds(segment, _waypointIndex), _activeCheckpoint?.ChestId);
         string detail = $"{segment.SegmentId} wp={_waypointIndex} chest={skipped} stage={_mode}";
@@ -516,6 +575,7 @@ public sealed class DailyChestsActivity : IActivity
 
     private void AdvanceWaypoint(RunContext run)
     {
+        ChestHeight.Clear(run, "waypoint_end");
         _travelBoss.Reset();
         _waypointIndex++;
         _targetSet = false;
@@ -600,7 +660,7 @@ public sealed class DailyChestsActivity : IActivity
                 _combatBridge?.SetHandoffActive(true);
                 _mode = Mode.Handoff;
                 run.Status("dailyChests.handoff");
-                run.Log.Add("dailyChests.handoff", $"{walkCp.ChestId} alt={walkCp.ChestPosition.Z:F1}+0.0m walkChain");
+                ObserveHandoff(run, walkCp);
                 return StepResult.Continue;
             }
         }
@@ -641,7 +701,7 @@ public sealed class DailyChestsActivity : IActivity
                 _combatBridge?.SetHandoffActive(true);
                 _mode = Mode.Handoff;
                 run.Status("dailyChests.handoff");
-                run.Log.Add("dailyChests.handoff", $"{cp.ChestId} alt={cp.ChestPosition.Z:F1}+0.0m walkChain");
+                ObserveHandoff(run, cp);
                 return StepResult.Continue;
             default:
                 return StepResult.Continue;
@@ -663,6 +723,8 @@ public sealed class DailyChestsActivity : IActivity
     {
         _publishedRoute = null;
         _waypointIndex = 0;
+        _transitZ = null;
+        _afterCaveReset = false;
         _travel = null;
         _targetSet = false;
         _continuous = false;
@@ -687,6 +749,7 @@ public sealed class DailyChestsActivity : IActivity
 
     private StepResult Finish(RunContext run)
     {
+        ChestHeight.Clear(run, "finished");
         run.Submit(Spec, OutputField.Skipped, _skippedChests);
         if (_skippedChests > 0) run.Warn("dailyChests.skipped");
         if (Count > 0 && _completedChests == 0 && _skippedChests > 0) return StepResult.Unavailable;

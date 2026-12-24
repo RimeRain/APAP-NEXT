@@ -1,3 +1,4 @@
+using Apap.Core;
 using Apap.Games.AzurPromilia;
 
 namespace Apap.Algorithms;
@@ -45,6 +46,32 @@ internal static partial class Program
 
     private static void FlightHeights()
     {
+        var relativeFix = new SpatialFix("map", 1234, new(10, 4), null, null, true, true,
+            PanelSpeed: 900, GroundZ: 106.6, VerticalSpeed: -3, DeltaZ: -1, AltitudeMode: "timed");
+        var reading = HeightObservation.FromFix(relativeFix, 884) with { TargetZ = 145, CaptureId = 2 };
+        Check(reading is { Model: "timed", DeltaZ: -1, VerticalSpeed: -3, EffectivePanel: 884,
+            Agl: null, Remaining: null, Z: null }, "relative lift is not an absolute height or raw panel speed");
+        Check((reading with { Z = 150, GroundZ = 100, MeasuredZ = 152 }) is { Agl: 50, Remaining: -5 },
+            "calibration sample and target do not override the estimated altitude");
+        Check(reading.Current(2, 2234, 1233) && !reading.Current(2, 2235, 1233) && !reading.Current(3, 1235, 1233)
+            && !reading.Current(2, 1235, 1234) && !reading.Current(2, 1200, 1000), "reject stale or unrelated height");
+        var calibrated = reading with { Z = 140, MeasuredZ = 138, MeasuredMs = 1100 };
+        Check(calibrated.At(2, 2100, 1000)?.MeasuredZ == 138 && calibrated.At(2, 2101, 1000) is { Z: 140, MeasuredZ: null },
+            "an expired calibration does not erase the current estimate");
+        Check(calibrated.At(2, 1300, 1100)?.MeasuredZ == null && calibrated.At(3, 1300, 1000) == null,
+            "recovery and capture changes invalidate previous measurements");
+        var adopted = calibrated with { MeasuredMs = 2300 };
+        Check(adopted.At(2, 3300, 1000) is { MeasuredZ: 138, Z: null, DeltaZ: null, TargetZ: null }
+            && adopted.At(2, 3301, 1000) == null, "adoption starts its own clock without reviving a stale estimate");
+        var goal = new HeightObservation("chest", 1200, 130, 150, GroundZ: 110, CaptureId: 7, KeepTarget: true);
+        Check(goal.At(7, 6000, 1000) is { TargetZ: 150, Z: null, GroundZ: null, Agl: null, Remaining: null }
+            && goal.At(7, 6000, 1200) == null && goal.At(8, 6000, 1000) == null,
+            "an unchanged goal survives a long leg but not a resume or a capture change");
+        var hold = goal with { Z = null, GroundZ = null, DeltaZ = 12, ActionStartZ = 130, ActionEndZ = 142, ActionMs = 1800 };
+        Check(hold.At(7, 2999, 1000) is { Z: null, ActionEndZ: 142, DeltaZ: 12 }
+            && hold.At(7, 3000, 1000) is { Z: null, ActionEndZ: null, DeltaZ: null, TargetZ: 150 }
+            && (hold with { ActionMs = 300 }).At(7, 1500, 1000) is { ActionMs: 0, Z: null },
+            "neither short nor long planned holds become current height at completion");
         foreach (int direction in new[] { -1, 1 })
         {
             var departure = new Waypoint(0, 0, Travel: Travel.Air, AltitudeSeconds: direction * 4.3,

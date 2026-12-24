@@ -6,6 +6,24 @@ namespace Apap.Plugins.DailyChests;
 
 public sealed partial class ChestHandoffController
 {
+    private (double? Ground, double? Obstacle, double Distance) CalibrateStanding(RunContext run)
+    {
+        bool first = !_landed;
+        var sample = CalibrateStanding();
+        // Only the selected local terrain sample is ground, never a roof or the chest fallback.
+        double? ground = sample.Ground == _z ? sample.Ground : null;
+        bool recovery = _stage == HandoffStage.RecoverFlight;
+        bool walk = _segment.WalkApproach != null;
+        string stage = recovery ? "takeoff" : walk ? "walkChain" : "standing";
+        double? target = recovery ? _returnZ : walk ? TargetZ : null;
+        if (ground.HasValue || sample.Obstacle == _z && _z != Chest.Z)
+            ObserveHeight(run, stage, target, ground: ground);
+        else ObservePlan(run, stage, target);
+        if (first && !recovery)
+            run.Log.Add("dailyChests.height", $"{_spec.ChestId} standing referenceZ={ChestHeight.Text(_z)} groundZ={ChestHeight.Text(ground)}");
+        return sample;
+    }
+
     private (double? Ground, double? Obstacle, double Distance) CalibrateStanding()
     {
         _landed = true;
@@ -35,19 +53,18 @@ public sealed partial class ChestHandoffController
         double delta = goal - _z;
         if (!double.IsFinite(delta) || Math.Abs(delta) <= _options.AltitudeToleranceMeters) return false;
         long now = run.NowMs;
+        var panel = EffectiveFlightSpeed(now);
         var (ms, meters) = ChestFlightMath.StationaryAdjustment(
-            delta, _options.MaxVerticalHoldMs, _options.Flight, EffectiveFlightSpeed(now));
+            delta, _options.MaxVerticalHoldMs, _options.Flight, panel);
         if (ms <= 0) return false;
         ClearWait();
         string binding = delta > 0 ? "jump" : "descend";
         double before = _z;
+        long issued = run.NowMs;
         Key(run, binding, ms, 0);
         _z += meters;
-        if (_stage == HandoffStage.RecoverFlight)
-        {
-            run.Log.Add("dailyChests.recover",
-                $"{_spec.ChestId} adjust z={before:F1}->{_z:F1} goal={goal:F1} key={binding} ms={ms}");
-        }
+        bool recovery = _stage == HandoffStage.RecoverFlight;
+        ObserveAction(run, recovery ? "recoverAdjust" : "adjust", issued, ms, goal, before, meters, panel, binding);
         return true;
     }
 
@@ -100,6 +117,9 @@ public sealed partial class ChestHandoffController
         _stage = HandoffStage.RecoverFlight;
         _dashing = false;
         _recoverAt = _ready = run.NowMs;
+        double? z = run.Live.Height?.At(_source, run.NowMs, _start - 1)?.Z;
+        ObserveRecoveryTarget(run, "recover");
+        run.Log.Add("dailyChests.recover", $"{_spec.ChestId} begin z={ChestHeight.Text(z)} returnZ={ChestHeight.Text(_returnZ)}");
         return Pending;
     }
 
@@ -113,6 +133,7 @@ public sealed partial class ChestHandoffController
             if (_jump > 0)
             {
                 _game.ConfirmLaunch(_launchAt);
+                if (_jump == 3) ObserveRecoveryTarget(run, "launch");
                 _jump = 0;
             }
             if (Adjust(run, _returnZ)) return Pending;
@@ -125,6 +146,7 @@ public sealed partial class ChestHandoffController
         {
             if (now - _launchAt < _options.LaunchTimeoutMs) return Pending;
             if (_attempts > _options.LaunchRetries) return Finish(run, false);
+            ObserveRecoveryTarget(run, "launchRetry");
             _jump = 0;
             ClearWait();
             return Key(run, _attempts == 1 ? "backward" : "right", _options.EscapeMs, _options.LandingSettleMs);
@@ -132,7 +154,7 @@ public sealed partial class ChestHandoffController
         if (_jump == 0)
         {
             if (!Locate(frame, scene, run, cancel)) return Pending;
-            var (rawG, rawO, dist) = CalibrateStanding();
+            var (rawG, rawO, dist) = CalibrateStanding(run);
             cancel.ThrowIfCancellationRequested();
             _launchAt = run.NowMs;
             _attempts++;
@@ -144,8 +166,13 @@ public sealed partial class ChestHandoffController
         ClearWait();
         _jump++;
         if (_jump < 3) return Key(run, "jump", _options.TapMs, _options.JumpIntervalMs - _options.TapMs);
+        double before = _z;
         _z += _options.LaunchLiftMeters;
-        return Key(run, "jump", _options.JumpHoldMs, 0);
+        long issued = run.NowMs;
+        var step = Key(run, "jump", _options.JumpHoldMs, 0);
+        ObserveAction(run, "launchPending", issued, _options.JumpHoldMs, _returnZ, before,
+            _options.LaunchLiftMeters, null, "jump", fixedLift: true);
+        return step;
     }
 
     private void ClearWait()
@@ -175,6 +202,13 @@ public sealed partial class ChestHandoffController
     {
         run.Release();
         _stage = HandoffStage.Complete;
+        if (flying)
+        {
+            double? restored = run.Live.Height?.At(_source, run.NowMs, _start - 1)?.Z;
+            run.Log.Add("dailyChests.recover", $"{_spec.ChestId} restored estZ={ChestHeight.Text(restored)} returnZ={_returnZ:F2} remaining={ChestHeight.Text(_returnZ - restored)}");
+        }
+        _heightPlan = null;
+        ChestHeight.Clear(run, flying ? "restored" : _spec.ExitPolicy == ChestExitPolicy.SegmentEndTeleport ? "segment_end" : "recovery_failed");
         return new(true, _stage, _outcome, flying, !flying && _spec.ExitPolicy == ChestExitPolicy.InPlaceTakeoff);
     }
 }

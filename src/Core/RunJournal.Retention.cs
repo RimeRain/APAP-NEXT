@@ -8,7 +8,7 @@ public sealed partial class RunJournal
     public long RetentionRevision => Volatile.Read(ref _retentionRevision);
 
     public sealed record HistorySize(long Batches, long Runs, long DefaultRuns, long ProfileRuns,
-        long Samples, long Discoveries, long Reviewed,
+        long Samples, long Discoveries, long Reviewed, long ModuleLogs,
         [property: System.Text.Json.Serialization.JsonIgnore] long Changes,
         [property: System.Text.Json.Serialization.JsonIgnore] long Revision);
 
@@ -80,6 +80,7 @@ public sealed partial class RunJournal
             profile == null ? 0 : Count(profileCount, ""), profile == null ? 0 : Count(profileCount, profile),
             Count("SELECT count(*) FROM samples WHERE run IN expired_runs"), Count("SELECT count(*) FROM expired_discoveries"),
             Count("SELECT count(*) FROM discovery_review WHERE id IN expired_discoveries AND state<>''"),
+            Count("SELECT count(*) FROM module_log WHERE attempt IN expired_runs AND flow IS NOT NULL"),
             apply ? changes : Count("SELECT total_changes()"), revision);
         if (expected != null && expected != size) throw new DataError("storage.stale");
         if (!apply || size.Batches + size.Runs + size.Discoveries == 0) return size;

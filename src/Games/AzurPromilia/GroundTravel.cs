@@ -334,6 +334,8 @@ public sealed partial class GroundTravel : IRouteTravel
         }
         _wasControlling = true;
         var here = _position.Position;
+        if (Spatial && run.Live.Height is { } observation && observation.AtMs == frame.CapturedMs)
+            run.Update(run.Live with { Height = observation with { TargetZ = _return?.Point != null ? null : _goalZ } });
         Measured = here;
         if (RouteMovement.StopOutsideBoundary(_route, here, run)) return Arrival.Review;
         if (_return != null && await RecoverFlight(frame, scene, here, run, token).ConfigureAwait(false) is { } recovery)

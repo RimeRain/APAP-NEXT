@@ -34,7 +34,7 @@ public sealed partial class TimedFlight
             return result == Arrival.Confirmed ? Joined(run) : result;
         }
         if (scene.Flying) _lastFlightFix = here;
-        if (recovery.TakeSample(here, scene) is double measured)
+        if (recovery.TakeSample(here, scene, run) is double measured)
         {
             _height.Correct(measured);
             run.Log.Add("nav.flightDatum", $"Z={measured:F1} origin={_height.Origin:F1}");
@@ -82,6 +82,7 @@ public sealed partial class TimedFlight
             {
                 remainder = left;
             }
+            run.Log.Add("nav.flightHeight", $"line={_route.Id} point={_index + 1} event=rejoin mode=timed z={actual:F2} remaining={remainder:F3}");
         }
         if (_vertical.Pending && _vertical.HasDisplacement)
         {

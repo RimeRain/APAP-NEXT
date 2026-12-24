@@ -211,6 +211,9 @@ public sealed partial class TimedFlight : IRouteTravel
         }
         _wasControlling = true;
         var here = _position.Position;
+        if (run.Live.Height is { Model: "timed", Z: double z } observation && observation.AtMs == frame.CapturedMs &&
+            _vertical.Pending && _vertical.HasDisplacement)
+            run.Update(run.Live with { Height = observation with { TargetZ = z + RemainingLift } });
         if (_terrain != null && await RecoverHeight(frame, scene, here, run, token).ConfigureAwait(false) is { } recovery)
             return recovery;
         if (!_arrived && !_finishAfterVertical && !_rotation.LightEffect(frame.CapturedMs) &&
@@ -267,7 +270,10 @@ public sealed partial class TimedFlight : IRouteTravel
                 run.Status("nav.flying");
                 bool compensate = !_departureHandled && _launchedAt == 0 && _position.Teleported && _index == 0;
                 if (!_departureHandled && _index == 0)
+                {
                     _height.Restore(_height.Origin, Altitude.TakeoffHeight - (compensate ? Altitude.HoverCompensation : 0));
+                    run.Log.Add("nav.flightHeight", $"line={_route.Id} point=1 event=departure mode=timed hover={compensate} origin={_height.Origin:F2} z={EstimatedZ:F2}");
+                }
                 if (!_departureHandled && _launchedAt != 0) _game.Speed.Launch(_launchedAt);
                 _departureHandled = true;
                 if (compensate && (target.HoldTarget != null || target.HoldMeters != null ||
@@ -316,6 +322,7 @@ public sealed partial class TimedFlight : IRouteTravel
                 _movement.Halt(run, true);
                 double left = RemainingLift;
                 _vertical.Cancel();
+                run.Log.Add("nav.flightHeight", $"line={_route.Id} point={_index + 1} event=handoff mode=timed z={EstimatedZ:F2} executed={_height.ExecutedMeters:F3} remaining={left:F3}");
                 if (CanSkipTail(here, left))
                     run.Log.Add("nav.flightTailSkipped", $"point={_index + 1} remaining={left:F4}m Z={EstimatedZ:F2}");
                 else if (left != 0)
@@ -375,7 +382,7 @@ public sealed partial class TimedFlight : IRouteTravel
         var action = _vertical.StartRoute(_game.Speed, at, seconds, mode, extra, residual, final, _height);
         _actionMode = action.Mode;
         run.Log.Add("nav.flightHold", $"point={_index + 1} mode={_actionMode} speed={_game.Speed.Effective(at):F0} ref={seconds:F3}s hold={action.Hold:F3}s extra={extra:F1}m " +
-            $"estimate={action.Meters:F3} " +
+            $"estimate={action.Meters:F3} line={_route.Id} startZ={EstimatedZ:F2} targetZ={EstimatedZ + action.Meters:F2} residual={residual:F3} " +
             $"panel={_game.Speed.Estimate?.Panel.ToString() ?? "fallback"} tp={_position.Teleported} launched={_launchedAt != 0}");
     }
 

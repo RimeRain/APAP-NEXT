@@ -92,11 +92,17 @@ internal sealed partial class Workbench
     private async Task<bool> DownloadMap(string id, string source, CancellationToken cancel)
     {
         using var local = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        lock (_control)
+        // Serialize admission with cache removal without holding the gate across network I/O.
+        await _changes.WaitAsync(cancel).ConfigureAwait(false);
+        try
         {
-            if (_mapDownload != null) throw new DataError("atlas.busy");
-            _mapDownload = local;
+            lock (_control)
+            {
+                if (_mapDownload != null) throw new DataError("atlas.busy");
+                _mapDownload = local;
+            }
         }
+        finally { _changes.Release(); }
         try
         {
             if (_engine.Active) throw new DataError("settings.running");
@@ -528,9 +534,20 @@ internal sealed partial class Workbench
                         var packs = workshop.ActiveVersions();
                         var runView = _engine.View();
                         var devStatus = _device.Status;
-                        bool complete = _diagnostics.Export(file, body.GetProperty("images").GetInt32(), runView,
-                            _settings, ResolveDiagnosticAtlas(runView), devStatus, VersionText, packs, _text,
-                            BuildDailyChestsDiagnosticSummary(runView, devStatus));
+                        int images = body.GetProperty("images").GetInt32();
+                        RecentLog.Snapshot snapshot;
+                        Task<Diagnostics.MarkResult>[] marks;
+                        lock (_markBoundary)
+                        {
+                            snapshot = _log.MarkSession();
+                            marks = images > 0 ? _diagnostics.Marks(runView.StartId) : [];
+                        }
+                        var context = ResolveMark(runView);
+                        var chests = BuildDailyChestsDiagnosticSummary(context, devStatus);
+                        var atlas = ResolveDiagnosticAtlas(context.MapId);
+                        var shots = await Task.WhenAll(marks).ConfigureAwait(false);
+                        bool complete = _diagnostics.Export(file, images, context.State,
+                            _settings, atlas, devStatus, VersionText, packs, _text, chests, snapshot: snapshot, marks: shots);
                         return new { path = file, complete };
                     }
                     return null;

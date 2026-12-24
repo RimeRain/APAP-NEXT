@@ -55,7 +55,7 @@ internal sealed partial class Workbench : IAsyncDisposable
     private int _intent;
     private bool _deviceBound;
     private bool _previewRequested;
-    private bool _closed;
+    private volatile bool _closed;
     private bool _maintaining;
 
     internal void SessionEmergency(bool feedback, string source) => Emergency(feedback, source);
@@ -408,13 +408,13 @@ internal sealed partial class Workbench : IAsyncDisposable
             if (_flightSpeed.Estimate is { } flight && flight != _savedFlight)
             {
                 try { JsonFile.Save(FlightFile, flight); _savedFlight = flight; }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("flight", ex); }
             }
             var current = _turn.Estimate;
             if (current == _savedTurn || (!flush && Environment.TickCount64 < _nextTurnSave)) return;
             _nextTurnSave = Environment.TickCount64 + 10_000;
             try { JsonFile.Save(TurnFile, current); _savedTurn = current; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("turn", ex); }
         }
     }
 
@@ -429,7 +429,7 @@ internal sealed partial class Workbench : IAsyncDisposable
         var current = _homeSchedule.Index;
         if (ReferenceEquals(current, _savedIndex)) return;
         try { JsonFile.Save(IndexFile, current); _savedIndex = current; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("home", ex); }
     }
 
     private void LoadChestLedger(DateOnly cycle)
@@ -455,7 +455,7 @@ internal sealed partial class Workbench : IAsyncDisposable
                 File.WriteAllText(path, _chestLedger.ExportJson(cycle));
                 _chestLedger.MarkSaved(cycle, revision);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { NoteFault(ex); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DataError) { SaveFault("chests", ex); }
         }
     }
 
@@ -728,39 +728,5 @@ internal sealed partial class Workbench : IAsyncDisposable
         BindIdle();
         _log.Add("settings.saved");
         return next;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        // Join any physical stop callback before closing its export queue. Never join under _control.
-        _device.StopInput();
-        lock (_control)
-        {
-            if (_closed) return;
-            _closed = true;
-            _hatchAlarm.Cancel();
-            _shotStop.Cancel();
-            _intent++;
-            _engine.Stop();
-        }
-        _overlayStop.Cancel();
-        await Task.WhenAll(_recordCleanup, _overlayTask, _combatTask).ConfigureAwait(false);
-        _overlayStop.Dispose();
-        try { await _engine.DisposeAsync().ConfigureAwait(false); }
-        finally
-        {
-            StopQuickCaptureWriter();
-            await Task.WhenAll(_quickCaptureWriter, _diagnostics.FinishBlockedFrame()).ConfigureAwait(false);
-            _tiles.Dispose();
-            _device.Dispose();
-            _processTuning.Dispose();
-            SaveHomeIndex();
-            SaveChestLedger();
-            SaveTurn(flush: true);
-            _shots.Dispose();
-            await _journal.DisposeAsync().ConfigureAwait(false);
-            _log.Add("diagnostics.closed");
-            _log.Dispose();
-        }
     }
 }

@@ -126,6 +126,7 @@ public sealed partial class GameDevice : IDisposable
 
     public void Claim(long runId) => _input.Claim(runId);
 
+    public void BeginStopInput() => _input.BeginStop();
     public void StopInput() => _input.Dispose();
     public void EmergencyRelease() => _input.EmergencyRelease();
     public Task WaitForReleaseAsync(CancellationToken token) => _input.WaitForReleaseAsync(token);
@@ -546,7 +547,7 @@ public sealed partial class GameDevice : IDisposable
     private void Exiting(object? sender, EventArgs args) => Dispose();
     private void Unhandled(object sender, UnhandledExceptionEventArgs args) => Dispose();
 
-    public void Dispose()
+    public void BeginStopCapture()
     {
         lock (_slot)
         {
@@ -557,6 +558,18 @@ public sealed partial class GameDevice : IDisposable
             _latest = null;
             _status = new(State: "device.closed");
         }
+    }
+
+    public Task WaitForCaptureAsync()
+    {
+        // Only the capture thread replaces the probe/retired-source task.
+        _worker.Join();
+        return _probeWorker ?? Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        BeginStopCapture();
         _input.Dispose(); // joins the release thread before waiting for GPU cleanup
         AppDomain.CurrentDomain.ProcessExit -= Exiting;
         AppDomain.CurrentDomain.UnhandledException -= Unhandled;

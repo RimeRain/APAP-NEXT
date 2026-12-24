@@ -7,6 +7,10 @@ internal static partial class Program
 {
     private static void StartupDiagnostics()
     {
+        var native = new System.ComponentModel.Win32Exception(1400, "private window title");
+        string detail = Apap.Core.RecentLog.ExceptionDetail(new AggregateException(native));
+        Check(detail.Contains("win32=1400") && !detail.Contains("private window title"),
+            "shutdown diagnostics preserve the native code without exposing the window title");
         var timeout = JsonSerializer.SerializeToElement(new { data = new { code = "timeout" } });
         const string generic = "session.hostCommand";
         var handoff = new ConsoleHandoff(4);

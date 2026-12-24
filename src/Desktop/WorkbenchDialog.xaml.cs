@@ -97,6 +97,14 @@ internal partial class WorkbenchDialog : Window
         return true;
     }
 
+    internal static WorkbenchDialog Exiting(Window owner)
+    {
+        var dialog = new WorkbenchDialog(owner, "exit.title", Program.Text("exit.draining"));
+        dialog.Track.Visibility = Visibility.Visible;
+        dialog.Actions.Visibility = Visibility.Collapsed;
+        return dialog;
+    }
+
     internal static WorkbenchDialog Switching(bool connect)
     {
         var dialog = new WorkbenchDialog(null, connect ? "session.connect" : "session.disconnect",

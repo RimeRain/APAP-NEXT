@@ -91,6 +91,16 @@ public static class EggTargets
         }
     }
 
+    // Project only the visible candidates. Never write inferred reviews back to the shared journal.
+    public static Discovery[] Effective(DiscoverySnapshot snapshot, Discovery[] rows, EggResult[] history,
+        KiboMap map, AtlasInfo atlas)
+    {
+        if (history.Length == 0 || map.Sites.Length == 0) return rows;
+        var items = rows.Select(d => MappedDiscovery.From(d, snapshot, KiboAssociation.None));
+        var ids = Captured(items, history, map, atlas).ToHashSet();
+        return ids.Count == 0 ? rows : rows.Select(d => ids.Contains(d.Id) ? d with { Review = "caught" } : d).ToArray();
+    }
+
     public static Nest? Match(Nest[] sites, AtlasInfo atlas, WorldPoint position)
     {
         var nearest = sites.Select(n => (Site: n, D: atlas.DistanceMeters(n.At, position)))

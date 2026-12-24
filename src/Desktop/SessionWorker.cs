@@ -37,11 +37,17 @@ internal sealed partial class Workbench
             {
                 try { Maintain(PreviewRequested); }
                 catch (Exception error) { NoteFault(error); }
-                if (gameWindow != null && Environment.TickCount64 >= nextCheck)
+                if (gameWindow == null || Environment.TickCount64 < nextCheck) continue;
+                try
                 {
-                    nextCheck = Environment.TickCount64 + 1000;
-                    var result = gameWindow.Check(_settings.GameExe);
-                    if (result.HasValue) RecordSession("game.windowed.1920x1080=" + result.Value, !result.Value);
+                    var result = gameWindow.Check(_settings.GameExe, out var dimensions);
+                    nextCheck = Environment.TickCount64 + (result == false ? 30000 : 1000);
+                    if (result.HasValue) RecordSession($"game.borderless={result.Value} {dimensions}", !result.Value);
+                }
+                catch (Exception error)
+                {
+                    nextCheck = Environment.TickCount64 + 30000;
+                    RecordSession($"game.borderless.check {RecentLog.ExceptionDetail(error)}", true);
                 }
             }
         }

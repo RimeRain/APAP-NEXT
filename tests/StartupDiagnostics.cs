@@ -14,6 +14,19 @@ internal static partial class Program
         var timeout = JsonSerializer.SerializeToElement(new { data = new { code = "timeout" } });
         const string generic = "session.hostCommand";
         var handoff = new ConsoleHandoff(4);
+        var fit = new ChildWindowFit();
+        Check(ChildWindowFit.Borderless(0x10CF0000u) == 0x900B0000u &&
+            ChildWindowFit.Borderless(0x90000000u) == 0x90000000u,
+            "borderless removes the caption and resize frame once, preserving visibility");
+        Check(Enumerable.Range(0, 5).All(_ => !fit.CanMeasure(640, 360)) && fit.CanMeasure(640, 360) &&
+            !fit.CanMeasure(0, 0), "small startup windows receive a finite grace period, minimized windows remain untouched");
+        Check(Enumerable.Range(0, 4).All(_ => fit.Observe(true) == WindowFit.Wait) &&
+            fit.Observe(true) == WindowFit.Ready && fit.Observe(true) == WindowFit.Wait, "report a stable fit only once");
+        Check(fit.Observe(false) == WindowFit.Adjust && fit.Observe(true) == WindowFit.Wait &&
+            fit.Observe(false) == WindowFit.Adjust, "a later resize restarts correction and resets stability");
+        Check(Enumerable.Range(0, 8).All(_ => fit.Observe(false) == WindowFit.Adjust) &&
+            fit.Observe(false) == WindowFit.Exhausted && fit.Observe(false) == WindowFit.Adjust,
+            "ten unsuccessful corrections signal backoff without permanently disabling fitting");
         var missing = new ChildSlot(2, 0, 0);
         Check(missing.Reason(missing) == "session.staleSlot" && missing.Reason(null) == "session.slotChanging" &&
             missing.Reason(new(3, 0, 0)) == "session.slotChanging", "only repeated absence of the same ID suggests a stale slot");

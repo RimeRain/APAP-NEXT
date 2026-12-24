@@ -4,16 +4,16 @@ using System.Text;
 namespace Apap.Windows;
 
 // The child first opens a launcher. Fit the actual game after it creates its window,
-// including a new window after a restart. Leave subsequent manual adjustments alone.
+// and restore its client area when the display mode or size changes.
 public sealed class ChildGameWindow
 {
     private Client _game;
     private string _path = "";
-    private int _attempts, _stable;
-    private bool _finished;
+    private ChildWindowFit _fit = new();
 
-    public bool? Check(string gamePath)
+    public bool? Check(string gamePath, out string dimensions)
     {
+        dimensions = "";
         if (string.IsNullOrWhiteSpace(gamePath)) return null;
         using var dpi = new WindowTarget.PhysicalPixels();
         if (_path != gamePath || !WindowTarget.TryMeasure(_game.Handle, out var client) || client.ProcessId != _game.ProcessId)
@@ -27,43 +27,37 @@ public sealed class ChildGameWindow
                 !gamePath.Equals(path.ToString(), StringComparison.OrdinalIgnoreCase)) return null;
             _path = gamePath;
             _game = client;
-            _attempts = _stable = 0;
-            _finished = false;
+            _fit = new();
         }
-        if (_finished || client.Width < 800 || client.Height < 450) return null;
+        if (!_fit.CanMeasure(client.Width, client.Height)) return null;
         var hwnd = client.Handle;
-        const int caption = 0x00C00000, styleIndex = -16;
-        var style = GetWindowLongPtrW(hwnd, styleIndex);
-        if (style == 0) return null;
-        bool framed = (style & caption) == caption;
-        if (framed && !IsZoomed(hwnd) && client is { Width: 1920, Height: 1080, X: 0, Y: 0 })
+        const int styleIndex = -16;
+        uint style = unchecked((uint)GetWindowLongPtrW(hwnd, styleIndex));
+        if (style == 0 || (style & 0x40000000u) != 0) return null; // Never convert a child control.
+        uint borderless = ChildWindowFit.Borderless(style);
+        int width = GetSystemMetrics(0), height = GetSystemMetrics(1); // Primary display of this session.
+        if (width <= 0 || height <= 0) return null;
+        bool zoomed = IsZoomed(hwnd);
+        bool sized = style == borderless && !zoomed && client.Width == width && client.Height == height;
+        var result = _fit.Observe(sized && client is { X: 0, Y: 0 });
+        if (result == WindowFit.Wait) return null;
+        if (result is WindowFit.Ready or WindowFit.Exhausted)
         {
-            if (++_stable < 5) return null;
-            _finished = true;
-            return true;
+            bool fullHd = width == 1920 && height == 1080;
+            dimensions = $"desktop={width}x{height} client={client.Width}x{client.Height} origin={client.X},{client.Y} style={style:X8}";
+            if (!fullHd) dimensions += " desktopMismatch expected=1920x1080";
+            return result == WindowFit.Ready && fullHd;
         }
-        _stable = 0;
-        if (++_attempts > 10)
+        if (zoomed) ShowWindowAsync(hwnd, 9); // SW_RESTORE
+        else
         {
-            _finished = true;
-            return false;
-        }
-        if (IsZoomed(hwnd)) ShowWindowAsync(hwnd, 9); // SW_RESTORE before measuring the normal frame
-        else if (!framed)
-        {
-            SetWindowLongPtrW(hwnd, styleIndex, style | caption);
-            SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x4037); // async frame change, no move/size/activation/z-order
-        }
-        else if (WindowTarget.GetWindowRect(hwnd, out var outer))
-        {
-            // The child desktop itself is 1080p. Keep the entire client on it, with the frame outside.
-            SetWindowPos(hwnd, 0, outer.Left - client.X, outer.Top - client.Y,
-                1920 + outer.Right - outer.Left - client.Width, 1080 + outer.Bottom - outer.Top - client.Height,
-                0x4014); // async, no activation or z-order change
+            if (style != borderless) SetWindowLongPtrW(hwnd, styleIndex, unchecked((nint)borderless));
+            SetWindowPos(hwnd, 0, 0, 0, width, height, 0x4034); // Async frame change, no activation or z-order change.
         }
         return null;
     }
 
+    [DllImport("user32")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32")] private static extern bool IsZoomed(nint hwnd);
     [DllImport("user32")] private static extern bool ShowWindowAsync(nint hwnd, int command);
     [DllImport("user32")] private static extern nint GetWindowLongPtrW(nint hwnd, int index);

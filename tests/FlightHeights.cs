@@ -70,18 +70,22 @@ internal static partial class Program
             Math.Abs(valleyHeight.Read(5600).Z!.Value - (106.6 + 4.266 * 8.84 / Math.Sqrt(2))) < .00001 && !valleyLift.Settling(4600),
             "valley 007: skip small tail without claiming unflown height or waiting for a stationary pulse");
         PinSurfaces();
+        RouteLiftStarts();
         var speed = new FlightSpeed();
         Check(Altitude.Resolve(153.3, .4, 39, .5, 153.3) == 192.3, "measured flag altitude");
         Check(Altitude.Resolve(198, 0, 12, 1, 165) == null, "reject both possible sides of a raised flag");
         Check(Altitude.Resolve(100, 20, 20, 1, 100) == null, "reject unstable horizontal range");
         Check(Altitude.Consensus([39]) == null && Altitude.Consensus([39, 39, 80]) == 39 &&
             Altitude.Consensus([39, 39, 80, 80]) == null, "require unique multi-frame consensus");
-        Check(Altitude.TakeoffHeight == 5.7 && Altitude.HoverCompensation == 6, "shared launch calibration");
+        Check(Altitude.TakeoffHeight == 5.7 && Altitude.HoverCompensation == 6.3, "shared launch calibration");
         var model = new FlightHeight(speed);
         var air = FlightHeight.Begin(model, 100, true);
         var ground = FlightHeight.Begin(null, 100, false);
-        Check(model.Read(0).Z == air.Start && ground.Start == 105.7 && air.Start == 99.7 && air.Start + air.Lift == ground.Start && ground.Lift == 0,
-            "shared TP departure preserves the absolute target");
+        Check(model.Read(0).Z == air.Start && ground.Start == 105.7 && ground.Lift == 0 &&
+            air.Start is double start && Math.Abs(start - 99.4) < 1e-9 && air.Lift == 6.3 &&
+            Math.Abs(FlightHeight.DepartureGoal(null, start, air.Lift, 100) - 105.7) < 1e-9 &&
+            FlightHeight.DepartureGoal(130, start, air.Lift, 100) == 130,
+            "airborne TP matches a ground launch without raising an explicit target");
         Check(FlightHeight.Begin(model, null, true).Start == null && !model.Calibrated,
             "missing ground clears stale launch predictions");
         var clearance = new Waypoint(1, 2) { HoldTarget = new(1, AboveGround: 12) };
@@ -290,9 +294,11 @@ internal static partial class Program
         Check(diagonal.Pulse(500, 150) == 150 && diagonal.Pulse(650, 100) == 0 &&
             !diagonal.Settling(650) && diagonal.BlocksParty(1049) && !diagonal.BlocksParty(1050),
             "a completed moving hold keeps forward input available and guards party switching");
-        Check(fixedMount.Duration(0, AltitudeMode.Stop, 0, 3) == .375 &&
-            Math.Abs(fixedMount.Duration(3, AltitudeMode.Stop, 0, 3) -
-                fixedMount.Duration(3, AltitudeMode.Stop, 0) - .375) < .00001,
+        var takeoff = new VerticalMotion().StartRoute(fixedMount, 0, 4.6878, AltitudeMode.Stop);
+        var hover = new VerticalMotion().StartRoute(fixedMount, 0, 4.6878, AltitudeMode.Stop, extra: air.Lift);
+        Check(Math.Abs(fixedMount.Duration(0, AltitudeMode.Stop, 0, air.Lift) - .7875) < 1e-9 &&
+            Math.Abs(hover.Hold - takeoff.Hold - .7875) < 1e-9 &&
+            Math.Abs(hover.Meters - takeoff.Meters - air.Lift) < .01,
             "fixed 800 hover correction matches standalone and appended holds");
         foreach (var (mode, rate) in new[] { (AltitudeMode.Stop, 8d), (AltitudeMode.Smooth, 1.06 * 8 / Math.Sqrt(2)) })
         {
@@ -362,7 +368,8 @@ internal static partial class Program
         height.Hold(450, 300, VerticalDirection.Down, AltitudeMode.Stop);
         Check(height.Read(600) is { Mode: "fast", Z: null }, "timed descent after XY recovery stays uncalibrated");
         FlightHeight.Begin(height, 200, true);
-        Check(height.Read(1500) is { Z: 199.7, DeltaZ: 0, Mode: "precise", VerticalSpeed: 0 },
+        Check(height.Read(1500) is { Z: double z, DeltaZ: 0, Mode: "precise", VerticalSpeed: 0 } &&
+            Math.Abs(z - 199.4) < 1e-9,
             "air teleport alone restores precision and supersedes any pending movement before compensation");
         height.Launch(100, null);
         Check(height.Read(0) is { Z: null, Mode: "fast" }, "unknown launch rise is not zero");

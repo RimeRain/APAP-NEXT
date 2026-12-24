@@ -156,7 +156,7 @@ internal static class LabChecks
         Require(Altitude.Estimate(165,31,30,1,true).Status=="invalid","Impossible range");
         Require(Altitude.Estimate(165,30,31,1,true).Status=="unstable","Poor angle");
         var (launch,hover)=LaunchTiming.Timings(900,2);
-        Require(launch==2 && Math.Abs(hover-launch-3/8.74)<.001,"Hover correction");
+        Require(launch==2 && Math.Abs(hover-launch-.7)<.001,"Hover correction");
         Compare(m,grid);
         foreach(var tp in m.Teleports)
         {

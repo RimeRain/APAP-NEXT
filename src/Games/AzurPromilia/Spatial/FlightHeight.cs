@@ -1,19 +1,5 @@
 namespace Apap.Games.AzurPromilia;
 
-// A route action is priced once. Pauses and lease renewals advance the same curve.
-internal readonly record struct FlightDisplacement(double Meters, AltitudeMode Mode, int Duration)
-{
-    // Only for the unobserved XYZ planning fallback, never used as measured progress.
-    public double PlannedRemaining(int held)
-    {
-        if (held >= Duration || Meters == 0) return 0;
-        double full = Distance(Duration);
-        return full == 0 ? 0 : Meters * Math.Clamp(1 - Distance(held) / full, 0, 1);
-    }
-
-    private double Distance(int ms) => FlightSpeed.ReferenceMeters(Math.CopySign(ms / 1000d, Meters), Mode);
-}
-
 /// <summary>One flight's predicted displacement. A lease is a time bound, never evidence of motion.</summary>
 internal sealed class FlightHeight(FlightSpeed speed)
 {
@@ -42,6 +28,7 @@ internal sealed class FlightHeight(FlightSpeed speed)
     private VerticalDirection _direction;
     private AltitudeMode _mode;
     private long _actionStart;
+    private FlightDisplacement? _movingAction;
     private double? _relativeStart;
     private bool _published, _relativeOnly;
     internal double? Origin => _ground;
@@ -135,6 +122,7 @@ internal sealed class FlightHeight(FlightSpeed speed)
         _direction = direction;
         _mode = mode;
         _actionStart = action.HasValue ? at - held : _start;
+        _movingAction = mode == AltitudeMode.Smooth ? action : null;
         _cursor = at;
         // Like VerticalMotion, each renewal replaces the remaining lease.
         _until = at + milliseconds;
@@ -156,8 +144,12 @@ internal sealed class FlightHeight(FlightSpeed speed)
         _cursor = end;
     }
 
-    private double Displacement(long from, long to) =>
-        speed.VerticalDelta(_actionStart, from, to, _direction, _mode);
+    private double Displacement(long from, long to)
+    {
+        double meters = speed.VerticalDelta(_actionStart, from, to, _direction, _mode);
+        if (_movingAction is not { StartMeters: not 0 } action) return meters;
+        return meters + action.StartAt(to - _actionStart) - action.StartAt(from - _actionStart);
+    }
 
     public AltitudeReading Read(long at)
     {

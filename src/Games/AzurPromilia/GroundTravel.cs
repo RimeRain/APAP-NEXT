@@ -266,7 +266,7 @@ public sealed partial class GroundTravel : IRouteTravel
             _height?.Advance(frame.CapturedMs);
             _vertical.Advance(frame.CapturedMs);
             var (food, sample) = _game.Hud.Observe(frame, scene, token, calibrating: true,
-                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.LightEffect(frame.CapturedMs));
+                cruising: _movement.Cruising(run.NowMs) && !_reviewing, lightEffect: _rotation.FlightGrace(frame.CapturedMs));
             if (food is { } ratio) _game.Speed.Food(ratio);
             if (sample is { } p && _game.Speed.Observe(p.At, p.Speed, DateTimeOffset.UtcNow))
                 run.Log.Add("nav.flightSpeed", $"panel={p.Speed} base={_game.Speed.Estimate?.Base} stacking={_game.Speed.Estimate?.Stacking}");
@@ -647,9 +647,12 @@ public sealed partial class GroundTravel : IRouteTravel
             }
             _movingStart = now;
             int duration = Math.Max(1, (int)Math.Round(Math.Abs(seconds) * 1000));
-            _movingEnd = now + duration;
-            _movingAction = new(_movingDelta, AltitudeMode.Smooth, duration);
-            run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s");
+            long lead = _movement.TakeLiftLead(now);
+            _movingAction = new FlightDisplacement(_movingDelta, AltitudeMode.Smooth, duration)
+                .AtForwardStart(_game.Speed, now, lead);
+            _movingEnd = now + _movingAction.Duration;
+            run.Log.Add("nav.flightHold", $"point={_index + 1} mode=Smooth precise={_height?.Calibrated == true} target={limit:F2} delta={_movingDelta:F2} hold={seconds:F3}s " +
+                $"startLeadMs={lead} startMeters={_movingAction.StartMeters:F3} adjustedMs={_movingAction.Duration}");
         }
         else if (lease == 0 || now > _movingUntil || now >= _movingEnd || (_movingDelta > 0 ? start >= limit : start <= limit))
         {

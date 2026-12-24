@@ -167,9 +167,9 @@ public sealed partial class TimedFlight : IRouteTravel
         {
             _vertical.Advance(frame.CapturedMs);
             bool climbing = _vertical.SustainedClimb || _return?.Climbing == true;
-            bool sample = _return?.Pin == null && !_reviewing && !_rotation.LightEffect(frame.CapturedMs) &&
+            bool sample = _return?.Pin == null && !_reviewing &&
                 (climbing || _movement.SustainedFlight(frame.CapturedMs));
-            var (food, reading) = _game.Hud.Observe(frame, scene, token, true, sample, _rotation.LightEffect(frame.CapturedMs));
+            var (food, reading) = _game.Hud.Observe(frame, scene, token, true, sample, _rotation.FlightGrace(frame.CapturedMs));
             if (food is { } ratio) _game.Speed.Food(ratio);
             if (reading is { } panel && _game.Speed.Observe(panel.At, panel.Speed, DateTimeOffset.UtcNow))
                 run.Log.Add("nav.flightSpeed", $"panel={panel.Speed}");

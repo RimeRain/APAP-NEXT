@@ -9,6 +9,7 @@
     <Compile Include="../src/Windows/CaptureRecovery.cs" Link="CaptureRecovery.cs"/>
     <Compile Include="../src/Games/AzurPromilia/PinSurface.cs" Link="PinSurface.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightHeight.cs" Link="Spatial/FlightHeight.cs"/>
+    <Compile Include="../src/Games/AzurPromilia/Spatial/FlightDisplacement.cs" Link="Spatial/FlightDisplacement.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/FlightMigration.cs" Link="Spatial/FlightMigration.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/MotionTrack.cs" Link="Spatial/MotionTrack.cs"/>
     <Compile Include="../src/Games/AzurPromilia/Spatial/SpatialTrack.cs" Link="Spatial/SpatialTrack.cs"/>

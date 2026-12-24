@@ -95,6 +95,19 @@ public sealed class VerticalMotion
         return (hold, _action.Value.Meters, execution);
     }
 
+    // A scheduled route action can wait through a turn before its first moving pulse.
+    // Do not reprice an action after a renewal, a release or a partial interruption.
+    internal FlightDisplacement? BeginForward(FlightSpeed speed, long now, long leadMs)
+    {
+        if (_sent.HasValue || _remaining != _duration || _action is not { Mode: AltitudeMode.Smooth } action)
+            return null;
+        var adjusted = action.AtForwardStart(speed, now, leadMs);
+        if (adjusted.Duration == action.Duration) return null;
+        _action = adjusted;
+        _remaining = _duration = adjusted.Duration;
+        return adjusted;
+    }
+
     internal void StartDistance(Correction plan)
     {
         Start(plan.Seconds);

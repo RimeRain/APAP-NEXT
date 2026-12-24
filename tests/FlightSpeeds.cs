@@ -93,8 +93,8 @@ internal static partial class Program
         speed.Observe(35000, 1035, now);
         var resumed = new FlightSpeed(speed.Estimate);
         Check(resumed.Effective(120000) == 1035 && speed.Effective(90000) == 1035, "no double boost on reload");
-        Check(Math.Abs(resumed.Duration(0, AltitudeMode.Stop, 1, 3) - (3 / (9 * 1.15))) < .0001,
-            "hovering launch compensates three metres at effective speed");
+        Check(Math.Abs(resumed.Duration(0, AltitudeMode.Stop, 1, FlightSpeed.HoverLift) - 6.3 / (9 * 1.15)) < .0001,
+            "hovering launch uses the effective speed for the shared lift");
         Check(Math.Abs(resumed.Duration(-2, AltitudeMode.Stop, 1) + .03 + 1.97 / 1.15) < .001,
             "descent scales without a dead time");
         for (int i = 0; i < 3; i++) resumed.Food(1.2);

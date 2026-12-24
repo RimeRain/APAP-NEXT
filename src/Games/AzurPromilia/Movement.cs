@@ -37,6 +37,7 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
     private long _replanAt;
     private long _brakeUntil;
     private long _forwardSince;
+    private long? _forwardCommandAt;
     private bool _passed;
     private double _attemptDistance;
     private bool _moving;
@@ -101,6 +102,15 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
         result == DriveResult.Moving && !inRadius && scene.Flying && Cruising(now) &&
         game.Foreground && game.IsCurrent(frame) ? ForwardLease(now) : 0;
 
+    // The first lift after starting W can consume the startup gain. Later waypoints
+    // passed under the same forward command must not earn it again.
+    internal long TakeLiftLead(long now)
+    {
+        if (_forwardCommandAt is not long started || !Cruising(now)) return -1;
+        _forwardCommandAt = null;
+        return now - started;
+    }
+
     internal void FollowLift(VerticalMotion vertical, RunContext run, long now, int lease)
     {
         var key = settings.Bindings[vertical.Ascending ? "jump" : "descend"];
@@ -109,6 +119,9 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             if (vertical.StopPulse(now)) run.Send(new(InputKind.Release, key));
             return;
         }
+        long lead = TakeLiftLead(now);
+        if (lead >= 0 && vertical.BeginForward(flightSpeed, now, lead) is { } leg)
+            run.Log.Add("nav.flightHold", $"startLeadMs={lead} startMeters={leg.StartMeters:F3} adjustedMs={leg.Duration}");
         int ms = vertical.Pulse(now, lease);
         if (ms > 0) run.Send(new(InputKind.Hold, key, ms));
     }
@@ -445,6 +458,8 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
             _lastForward = p;
             if (checkDirection) _drift.Aim(aim);
             if (_attemptDistance == 0) _attemptDistance = distance;
+            // A brief lease gap during a renewal is not evidence of a stationary restart.
+            _forwardCommandAt = run.NowMs;
         }
         _moving = true;
         _pulseUntil = now + (int)(duration * 1000);

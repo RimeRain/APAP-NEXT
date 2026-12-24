@@ -197,20 +197,47 @@ internal sealed partial class Workbench
         return true;
     }
 
-    private (Nest[] Sites, EggResult[] History, DateTime Day, int Taken, HashSet<string> Failed) EggCandidates(GameAssets assets, string file)
+    private (Nest[] Sites, EggResult[] History, DateTime Day, HashSet<string> Done, HashSet<string> Failed) EggCandidates(GameAssets assets, string file)
     {
         var map = KiboCatalog(assets.Atlas.Id);
         var day = DiscoverySnapshot.ScanDay(DateTimeOffset.UtcNow);
         var history = HistoryFor(file).Where(r => r.Map == map.MapId).ToArray();
         var (done, failed) = EggTargets.Daily(history, day);
         var sites = EggTargets.Today(map, assets.Atlas, Discoveries(), day);
-        return (sites.Where(s => !done.Contains(s.Id)).ToArray(), history, day, done.Count, failed);
+        return (sites.Where(s => !done.Contains(s.Id)).ToArray(), history, day, done, failed);
     }
 
     // Only rank the first transfer. A previous receipt cannot authorize flight or replace a fix.
     private WorldPoint? RecentEggPosition(string file, string mapId) =>
         HistoryFor(file).FirstOrDefault() is { Reason: "egg.taken", Error: <= 1.5 } last &&
         last.Map == mapId && (DateTimeOffset.UtcNow - last.Time).TotalSeconds is >= 0 and < 90 ? last.Measured : null;
+
+    // Explicit reviews, including undo, override the automatic receipt classification.
+    private ResultPage<MappedDiscovery> WithEggReceipts(ResultPage<MappedDiscovery> page)
+    {
+        var candidates = page.Items.Where(d => d.Review == null && !d.Unlocated &&
+            d.Kind is "discovery.egg" or "discovery.suspectEgg").ToArray();
+        if (candidates.Length == 0) return page;
+        EggResult[] history;
+        try { history = HistoryFor(EggFile); }
+        catch (DataError) { return page; } // A damaged gallery must not hide the discovery list.
+        var taken = history.Where(r => r.Reason == "egg.taken")
+            .ToLookup(r => (r.Map, DiscoverySnapshot.ScanDay(r.Time)), r => r.Id);
+        HashSet<long> ids = [];
+        foreach (var group in candidates.GroupBy(d => (d.MapId, Day: DiscoverySnapshot.ScanDay(d.Time))))
+        {
+            if (!taken.Contains(group.Key)) continue;
+            var sites = EggTargets.Sites(KiboCatalog(group.Key.MapId));
+            if (sites.Length == 0) continue;
+            var atlas = _library.AssetsFor(group.Key.MapId).Atlas;
+            var done = taken[group.Key].ToHashSet();
+            foreach (var item in group)
+                if (EggTargets.Match(sites, atlas, item.Position) is { } nest && done.Contains(nest.Id))
+                    ids.Add(item.Id);
+        }
+        return page with { Items = page.Items.Select(d => ids.Contains(d.Id)
+            ? d with { Review = "caught", EggThief = true } : d).ToArray() };
+    }
 
     private object EggPreview(JsonElement body)
     {
@@ -224,7 +251,7 @@ internal sealed partial class Workbench
             unsaved = _unsavedEggs.Contains(file);
             saving = !_eggWriter.IsCompleted;
         }
-        var (sites, history, day, taken, failed) = EggCandidates(target, file);
+        var (sites, history, day, done, failed) = EggCandidates(target, file);
         var ids = body.TryGetProperty("targets", out var values) ? values.Deserialize<string[]>()?.ToHashSet() : null;
         var selected = sites.Where(n => ids?.Contains(n.Id) ?? !n.Suspect).ToArray();
         var state = _engine.View(false, false);
@@ -235,8 +262,10 @@ internal sealed partial class Workbench
         return new
         {
             mapId = id, day = day.ToString("yyyy-MM-dd"), sites, profile = IsJapanese ? JapaneseClient.Locale : "default",
-            todayCount = taken, retryIds = sites.Where(n => failed.Contains(n.Id)).Select(n => n.Id), unsaved, saving,
-            history = history.Take(100).Select(r => new { result = r, today = DiscoverySnapshot.ScanDay(r.Time) == day }),
+            todayCount = done.Count, retryIds = sites.Where(n => failed.Contains(n.Id)).Select(n => n.Id), unsaved, saving,
+            taken = EggTargets.Sites(KiboCatalog(id)).Where(n => done.Contains(n.Id)),
+            history = history.Where((r, i) => i < 100 || r.Reason == "egg.taken" && DiscoverySnapshot.ScanDay(r.Time) == day)
+                .Select(r => new { result = r, today = DiscoverySnapshot.ScanDay(r.Time) == day }),
             stops = plan.Select(p => new
             {
                 p.Nest.Id, p.Preferred.Seconds, p.Direct.Narrow, p.Direct.SideEntry, connect = p.Connection != null,

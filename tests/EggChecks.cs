@@ -9,6 +9,11 @@ internal static partial class Program
 {
     private static void EggChecks()
     {
+        var nestMap = new AtlasInfo(Width: 100);
+        Nest[] nests = [new("a", "", new(10, 5), 1), new("b", "", new(18, 5), 1)];
+        Check(EggTargets.Match(nests, nestMap, new(11, 5))?.Id == "a", "egg.receiptNearest");
+        Check(EggTargets.Match(nests, nestMap, new(14, 5)) == null &&
+            EggTargets.Match(nests, nestMap, new(30, 5)) == null, "egg.receiptNoGuess");
         var vocabulary = new EggWords(["Egg"], ["Found", "x1"], ["Sell"]);
         Check(vocabulary.Name("Found: [Blue Egg] x1") == "BlueEgg", "egg.lootName");
         Check(vocabulary.Name("Egg") == null && vocabulary.Name("Sell Blue Egg") == null &&

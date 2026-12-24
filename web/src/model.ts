@@ -182,7 +182,7 @@ export type Job = {
 export type EggNest = { id: string; name: string; at: Point; z: number; suspect: boolean }
 export type EggPhoto = { image?: string; eggName?: string }
 export type EggPreview = {
-  mapId: string; day: string; profile: string; sites: EggNest[]
+  mapId: string; day: string; profile: string; sites: EggNest[]; taken: EggNest[]
   todayCount: number; retryIds: string[]; unsaved: boolean; saving: boolean
   stops: { id: string; seconds: number; narrow: boolean; sideEntry: boolean; connect: boolean; path: Point[] }[]
   history: { today: boolean; result: {
@@ -357,6 +357,7 @@ export type Discovery = HabitatMatch & {
   encounter?: boolean
   unlocated?: boolean
   review?: ReviewState
+  eggThief?: boolean
   id: number
   time: string
   kind: string

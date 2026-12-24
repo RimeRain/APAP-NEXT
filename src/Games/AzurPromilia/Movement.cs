@@ -421,9 +421,10 @@ public sealed class Movement(Settings settings, GroundPlanner planner, TurnCalib
                 return DriveResult.Moving;
             }
             _lastTurn = Geometry.TurnPixels(yaw, calibration.PixelsPerDegree);
-            if (++_turnsWithoutMotion > 10)
+            int turnLimit = MouseCourse.TurnLimit(calibration.PixelsPerDegree);
+            if (++_turnsWithoutMotion > turnLimit)
             {
-                run.Log.Add("nav.cameraFusion", $"reanchor=turnLimit turns={_turnsWithoutMotion - 1} initial={_course.InitialArrow}");
+                run.Log.Add("nav.cameraFusion", $"reanchor=turnLimit turns={_turnsWithoutMotion - 1}/{turnLimit} ppd={calibration.PixelsPerDegree:F2} initial={_course.InitialArrow}");
                 Halt(run, true);
                 run.Status("nav.heading");
                 return DriveResult.Reanchor;

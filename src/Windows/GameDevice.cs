@@ -62,10 +62,10 @@ public sealed partial class GameDevice : IDisposable
             mode, $" {error.GetType().Name} 0x{error.HResult:X8}");
 
     public GameDevice(Action onEmergency, Action? onScreenshot = null, Action? onQuickCapture = null,
-        bool globalHotkeys = true)
+        bool globalHotkeys = true, Action? onAnomalyMark = null)
     {
         ArgumentNullException.ThrowIfNull(onEmergency);
-        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture, globalHotkeys);
+        _input = new(onEmergency, _options.StopKey, onScreenshot, onQuickCapture, globalHotkeys, onAnomalyMark);
         _worker = new Thread(CaptureLoop) { IsBackground = true, Name = "APAP capture" };
         _worker.SetApartmentState(ApartmentState.MTA);
         AppDomain.CurrentDomain.ProcessExit += Exiting;

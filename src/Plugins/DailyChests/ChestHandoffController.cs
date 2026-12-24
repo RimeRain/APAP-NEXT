@@ -176,6 +176,25 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
         if (_stage == HandoffStage.RecoverFlight)
             return Recover(frame, scene, run, cancel);
 
+        // Single-frame F-prompt fast path on arrival: interact immediately before spinning through sweep turns.
+        if (_stage == HandoffStage.SweepVisual && _window.Frames == 0 && _vision is ChestPerceptionEngine fastEngine)
+        {
+            var fastSnap = await fastEngine.InspectAsync(frame, scene, now, detectObjects: false, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            if (fastSnap.FrameSequence != frame.Sequence || !_game.IsCurrent(frame))
+            {
+                LogWait(run, now, "snap_mismatch", scene, fastSnap);
+                return Pending;
+            }
+            if (fastSnap.InteractPromptVisible)
+            {
+                ClearWait();
+                _sweepCheckedCurrentView = true;
+                _stage = HandoffStage.ApproachAndInteract;
+                run.Log.Add("dailyChests.sweep", $"{_spec.ChestId} hit=prompt_fast");
+                return Interact(frame, scene, fastSnap, run);
+            }
+        }
         if (_stage == HandoffStage.SweepVisual && !(_segment.WalkApproach != null && !_sweepCheckedCurrentView))
         {
             if (scene.CameraDeg is { } camera)
@@ -185,15 +204,15 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 if (Math.Abs(yaw) > _options.SweepAimToleranceDeg && _window.Frames == 0)
                 {
                     int turnLimit = _angle == 0 && !_recheckHeading.HasValue
-                        ? Math.Max(_options.MaxSweepTurnsPerAngle, _options.InitialSweepMaxTurns)
-                        : _options.MaxSweepTurnsPerAngle;
+                        ? ChestFlightMath.EffectiveTurnBudget(Math.Max(_options.MaxSweepTurnsPerAngle, _options.InitialSweepMaxTurns), 180.0, _turn.PixelsPerDegree, maxCap: 12)
+                        : ChestFlightMath.EffectiveTurnBudget(_options.MaxSweepTurnsPerAngle, _options.SweepStepDeg * 2, _turn.PixelsPerDegree, maxCap: 8);
                     if (_angleTurns < turnLimit)
                     {
                         _angleTurns++;
                         ClearWait();
                         return Turn(run, yaw, _options.SweepWindowSettleMs);
                     }
-                    run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0}");
+                    run.Log.Add("dailyChests.wait", $"{_spec.ChestId} stage={_stage} reason=turn_cap angle={_angle}/{_angles.Length} yaw={yaw:F0} cap={turnLimit} ppd={_turn.PixelsPerDegree:F2}");
                 }
                 else if (_window.Drifted(camera, _options.SweepAimToleranceDeg))
                 {
@@ -360,7 +379,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
             }
             return ContinueDash(scene, located, run);
         }
-        if (snap.InteractPromptVisible)
+        if (snap.InteractPromptVisible && !(_airInteractFallbackUsed && scene.Flying))
         {
             ClearWait();
             return Interact(frame, scene, snap, run);
@@ -703,7 +722,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                 _everPressedInteract = true;
                 if (scene.Flying && _airInteractStartMs == 0) _airInteractStartMs = run.NowMs;
                 run.Log.Add("dailyChests.interact", $"{_spec.ChestId} press=F fly={scene.Flying} mnt={snap.MountHudVisible}");
-                return Key(run, "interact", _options.TapMs, 0);
+                return Key(run, "interact", !scene.Flying && snap.MountHudVisible == false ? _options.WalkInteractTapMs : _options.TapMs, 0);
             case ChestIntent.DismountT when snap.MountHudVisible == true || scene.Flying:
                 run.Log.Add("dailyChests.combat", $"{_spec.ChestId} action=dismount_T note={decision.Note}");
                 _dismountSent = false;
@@ -746,7 +765,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     run.NowMs - _airInteractStartMs, _options.AirInteractFallbackMs,
                     snap.InteractPromptVisible, _options.AirInteractPromptGoneFallbackMs,
                     _position.DistanceTo(Chest.ToWorld2D()), _options.AirInteractOvershootMeters,
-                    _options.AirInteractOvershootFallbackMs))
+                    _options.AirInteractOvershootFallbackMs, dashed: _dashSegmentsDone > 0))
                 {
                     double pScore = (_vision as ChestPerceptionEngine)?.LastPromptScore ?? -1;
                     double dist = _position.DistanceTo(Chest.ToWorld2D());
@@ -758,7 +777,7 @@ public sealed partial class ChestHandoffController : IChestHandoffController, ID
                     _dashDone = true;
                     _dismountSent = false;
                     _policy.Reset();
-                    return TrySafeDismount(run, "air_f_fallback");
+                    return TryOverheadRepositionOrDismount(scene, run, "air_f_fallback");
                 }
                 return Pending;
         }

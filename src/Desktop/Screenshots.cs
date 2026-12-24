@@ -20,18 +20,31 @@ internal sealed partial class Workbench
         RecentLog.Snapshot Snapshot,
         string MapId, object Packs, object? Chests);
 
+    private sealed record AnomalyMarkItem(
+        int Index,
+        DateTimeOffset CapturedAt,
+        Frame? Frame,
+        RunView State,
+        double? FlightSpeed,
+        bool DeveloperMode);
+
     private volatile ShotResult _shot = new(0, null, null);
     private volatile FeedbackMarkResult _feedbackMark = new(0, null, false);
     internal static string ExportsAt(string root) => Path.Combine(root, "records", "exports");
     private string ExportFolder => ExportsAt(_root);
     private int _savingShot;
     private int _quickCaptureIndex;
+    private int _anomalyMarkIndex;
     private readonly CancellationTokenSource _shotStop = new();
     private readonly Channel<QuickCaptureItem> _quickCaptures = Channel.CreateBounded<QuickCaptureItem>(
         new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
         // The latest boundary includes all preceding marks. Never queue an unbounded number of HD frames.
         superseded => superseded.Frame?.Dispose());
+    private readonly Channel<AnomalyMarkItem> _anomalyMarks = Channel.CreateBounded<AnomalyMarkItem>(
+        new BoundedChannelOptions(16) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
+        superseded => superseded.Frame?.Dispose());
     private Task _quickCaptureWriter = Task.CompletedTask;
+    private Task _anomalyMarkWriter = Task.CompletedTask;
     internal static string ScreenshotsAt(string root) => Path.Combine(root, "screenshots");
     private string ShotFolder => ScreenshotsAt(_root);
     private string QuickCaptureRoot => ResolveQuickCaptureRoot();
@@ -54,11 +67,13 @@ internal sealed partial class Workbench
     private void StartQuickCaptureWriter()
     {
         _quickCaptureWriter = Task.Run(RunQuickCaptureWriterAsync);
+        _anomalyMarkWriter = Task.Run(RunAnomalyMarkWriterAsync);
     }
 
     private void StopQuickCaptureWriter()
     {
         _quickCaptures.Writer.TryComplete();
+        _anomalyMarks.Writer.TryComplete();
     }
 
     private void ScreenshotShortcut()
@@ -68,6 +83,45 @@ internal sealed partial class Workbench
     }
 
     private void QuickCaptureShortcut() => Emergency(true);
+
+    private void AnomalyMarkShortcut()
+    {
+        // Non-blocking backslash/pipe (VK_OEM_5) marker: captures into the in-memory diagnostic ring
+        // (and raw PNG + manifest in developer mode) without interrupting the active task or clashing with F11.
+        if (_shotStop.IsCancellationRequested) return;
+        int index = Interlocked.Increment(ref _anomalyMarkIndex);
+        var now = DateTimeOffset.Now;
+        var state = _engine.View();
+        double? speed = _flightSpeed.Estimate == null ? null : _flightSpeed.Effective(Environment.TickCount64);
+        var live = _device.Acquire();
+        if (!_anomalyMarks.Writer.TryWrite(new(index, now, live, state, speed, _settings.Developer)))
+            live?.Dispose();
+    }
+
+    private async Task RunAnomalyMarkWriterAsync()
+    {
+        var cancel = _shotStop.Token;
+        await foreach (var item in _anomalyMarks.Reader.ReadAllAsync().ConfigureAwait(false))
+        {
+            Frame? frame = item.Frame;
+            try
+            {
+                frame ??= _device.CaptureOnce(_settings.Device, cancel);
+                var atlas = ResolveDiagnosticAtlas(item.State);
+                var shot = Diagnostics.EncodeIncident("user_mark", "backslash", item.CapturedAt,
+                    frame, item.State, atlas, item.FlightSpeed);
+                _diagnostics.RecordIncident(shot);
+                if (item.DeveloperMode)
+                    WriteQuickCapture(item.Index, item.CapturedAt, item.State, frame, shot, "mark", cancel);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _log.Add("diagnostics.markFailed", ex.GetType().Name);
+            }
+            finally { frame?.Dispose(); }
+        }
+    }
 
     private void TriggerFeedbackCapture(DateTimeOffset now, RunView state, Frame? live, DeviceStatus device)
     {
@@ -148,24 +202,27 @@ internal sealed partial class Workbench
         LogRetention.TrimExports(ExportFolder, _log.SessionId, file);
     }
 
-    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, Diagnostics.IncidentSnapshot shot, CancellationToken cancel)
+    private void WriteQuickCapture(QuickCaptureItem item, Frame frame, Diagnostics.IncidentSnapshot shot, CancellationToken cancel) =>
+        WriteQuickCapture(item.Index, item.CapturedAt, item.State, frame, shot, "f11", cancel);
+
+    private void WriteQuickCapture(int index, DateTimeOffset capturedAt, RunView state, Frame frame, Diagnostics.IncidentSnapshot shot, string prefix, CancellationToken cancel)
     {
-        string dayFolder = Path.Combine(QuickCaptureRoot, item.CapturedAt.ToString("yyyy-MM-dd"));
-        string file = $"f11_{item.CapturedAt:HHmmss_fff}_n{item.Index:D4}_{frame.Width}x{frame.Height}.png";
+        string dayFolder = Path.Combine(QuickCaptureRoot, capturedAt.ToString("yyyy-MM-dd"));
+        string file = $"{prefix}_{capturedAt:HHmmss_fff}_n{index:D4}_{frame.Width}x{frame.Height}.png";
         WriteScreenshotAs(dayFolder, file, frame, cancel);
 
-        var live = item.State.Live;
+        var live = state.Live;
 
         var record = new
         {
-            index = item.Index,
+            index,
             file,
-            capturedAt = item.CapturedAt.ToString("O"),
+            capturedAt = capturedAt.ToString("O"),
             frameSequence = frame.Sequence,
             width = frame.Width,
             height = frame.Height,
-            plugin = item.State.Plugin,
-            runState = item.State.State.ToString(),
+            plugin = state.Plugin,
+            runState = state.State.ToString(),
             status = live.Status,
             goalIndex = live.GoalIndex,
             mapId = shot.MapId,

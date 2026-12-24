@@ -66,6 +66,7 @@ internal sealed partial class Workbench
         if (!_engine.WhenStopped().IsCompleted) await Drain("engine.worker", _engine.WhenStopped).ConfigureAwait(false);
         Step("exports.complete", StopQuickCaptureWriter);
         await Drain("exports", () => _quickCaptureWriter).ConfigureAwait(false);
+        await Drain("anomalyMarks", () => _anomalyMarkWriter).ConfigureAwait(false);
         await Drain("blockedFrame", _diagnostics.FinishBlockedFrame).ConfigureAwait(false);
         Step("tiles", _tiles.Dispose);
         Step("device", _device.Dispose);

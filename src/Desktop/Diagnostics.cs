@@ -217,6 +217,24 @@ internal sealed class Diagnostics(RecentLog log)
         });
     }
 
+    public void RecordIncident(IncidentSnapshot snapshot)
+    {
+        lock (_gate)
+        {
+            if (snapshot.StartId > _incidentStart)
+            {
+                _incidentStart = snapshot.StartId;
+                _lastReasonMs.Clear();
+                _lastHdFrame = null;
+                _incidents.Clear();
+                _pendingSweepCenter = _lastSweepEmpty = null;
+            }
+            if (snapshot.StartId < _incidentStart) return;
+            if (_incidents.Count >= MaxIncidentSnapshots) _incidents.Dequeue();
+            _incidents.Enqueue(snapshot);
+        }
+    }
+
     public bool TryCommitPendingSweepEmpty(RunView task, string detail)
     {
         lock (_gate)

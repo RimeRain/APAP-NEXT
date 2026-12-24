@@ -18,6 +18,9 @@ $profiles = @{
 $flightRoutes = @(
     1..10 | ForEach-Object { 'content/games/azur-promilia/routes/felis/{0:D3}.json' -f $_ }
     1..9 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/{0:D3}.json' -f $_ }
+    1..17 | ForEach-Object { 'content/games/azur-promilia/routes/sprout-valley/egg99-100-{0:D2}.json' -f $_ }
+    # The supplied Low20 set skips Felis 10.
+    (1..9 + 11..17) | ForEach-Object { 'content/games/azur-promilia/routes/felis/egg99-101-{0:D2}.json' -f $_ }
 )
 $terrain = foreach ($sid in 100,101) {
     "content/games/azur-promilia/terrain/nav_$sid.apgrid"

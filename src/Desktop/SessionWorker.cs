@@ -29,12 +29,20 @@ internal sealed partial class Workbench
     internal async Task MaintainAsync(CancellationToken token)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        var gameWindow = _child ? new ChildGameWindow() : null;
+        long nextCheck = 0;
         try
         {
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 try { Maintain(PreviewRequested); }
                 catch (Exception error) { NoteFault(error); }
+                if (gameWindow != null && Environment.TickCount64 >= nextCheck)
+                {
+                    nextCheck = Environment.TickCount64 + 1000;
+                    var result = gameWindow.Check(_settings.GameExe);
+                    if (result.HasValue) RecordSession("game.windowed.1920x1080=" + result.Value, !result.Value);
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

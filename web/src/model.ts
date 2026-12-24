@@ -213,7 +213,8 @@ export type Plugin = { outputs?: { key: string; type: string }[]; id: string; na
 export type ExploreOptions = { locate: boolean; scan: boolean; rotate: boolean }
 export type CombatDisplay = { enabled: boolean; regions: boolean; names: boolean; unpaired: boolean }
 export type OverlayOptions = {
-  captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'none'
+  captureKey: string; cycleTargetKey: string; targetMode: 'special' | 'egg' | 'both' | 'custom' | 'none'
+  customTargets?: string[]
   combat?: CombatDisplay | null
   miniLayers?: string[]; largeLayers?: string[]; speciesSlots?: string[]; showAllSpecies: boolean; hideCollected?: boolean
   planned: boolean; trail: boolean; largeSpecial?: boolean; largeEgg?: boolean; trackedLayers?: string[]
@@ -494,6 +495,9 @@ export interface Commands {
   combatOverlay: [CombatDisplay, Snapshot]
   updateWiki: [void, Snapshot]
   wikiSpecies: [void, string[]]
+  wikiRestorePreview: [{ current: boolean; mode: 'all' | 'layers' | 'custom'; layers: string[] },
+    { token: string; mapId: string; count: number; counts: Record<string, number> }]
+  wikiRestore: [{ token: string }, number]
   pause: [void, Snapshot]
   resume: [void, Snapshot]
   stop: [void, Snapshot]

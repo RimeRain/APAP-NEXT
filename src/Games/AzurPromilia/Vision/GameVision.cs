@@ -23,7 +23,7 @@ public sealed partial class GameVision : IDisposable
     }
 
     public GameVision(string visualRoot, string locale, ReadText readText, string? modelRoot = null,
-        PageGraph? graph = null, string ocrEngine = "windows")
+        PageGraph? graph = null, string ocrEngine = "onnx")
     {
         rules = ScreenRules.Load(visualRoot, locale);
         string arrowFile = Path.Combine(visualRoot, "..", "icons", "common", "player-arrow.png");
@@ -34,13 +34,7 @@ public sealed partial class GameVision : IDisposable
         this.readText = readText;
         this.modelRoot = modelRoot;
         this.graph = graph;
-        // The shared model has Traditional glyphs, but its accuracy on this client is unverified.
-        this.ocrEngine = ocrEngine switch
-        {
-            "onnx" when locale == "zh-TW" => "hybrid",
-            "onnx" or "hybrid" => ocrEngine,
-            _ => "windows"
-        };
+        this.ocrEngine = ocrEngine is "windows" or "hybrid" ? ocrEngine : "onnx";
     }
 
     private LineReader? Model() => ocrEngine == "windows" ? null : LocalReader();

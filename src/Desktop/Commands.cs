@@ -179,7 +179,7 @@ internal sealed partial class Workbench
             "install" or "activate" or "unsubscribe" or "rollback" or "importPack" or "exportPack" or "playlist" => "workshop",
             "importRoute" or "exportRoute" => "route",
             "exportWorkflow" or "exportPlaylist" => "workflow",
-            "mapOverlay" or "combatOverlay" or "updateWiki" => "overlay",
+            "mapOverlay" or "combatOverlay" or "updateWiki" or "wikiRestore" => "overlay",
             _ => null
         };
         var operation = tool == null ? null : new ToolOperation(tool, command == "workshop" ? "refresh" : command);
@@ -194,7 +194,8 @@ internal sealed partial class Workbench
             object? value;
             try { value = await ExecuteAsync(command, body, file, intent, cancel, operation).ConfigureAwait(false); }
             catch (Exception error) when (operation != null) { operation.Finish(_log, FaultKey(error, command)); throw; }
-            if (command != "playlist") operation?.Finish(_log, value == null ? "error.cancelled" : "ok");
+            if (command != "playlist") operation?.Finish(_log, value == null ? "error.cancelled" : "ok",
+                command == "wikiRestore" && value is int count ? count : null);
             return value;
         }
         finally { lock (_control) _commands--; }
@@ -578,6 +579,11 @@ internal sealed partial class Workbench
                 case "combatOverlay":
                     SaveOverlay(_overlayOptions, combat: Body<CombatDisplay>(body));
                     return Snapshot(false);
+                case "wikiRestorePreview":
+                    return PreviewWikiRestore(body.GetProperty("current").GetBoolean(), ReadString(body, "mode"),
+                        Body<string[]>(body.GetProperty("layers")));
+                case "wikiRestore":
+                    return RestoreWiki(ReadString(body, "token"));
                 case "mapOverlay":
                     SaveOverlay(Body<OverlayOptions>(body), body.TryGetProperty("reset", out var reset) && reset.GetBoolean());
                     return Snapshot(false);

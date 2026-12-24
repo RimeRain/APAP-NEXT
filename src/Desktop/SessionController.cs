@@ -282,6 +282,8 @@ internal sealed class SessionController(string root, string content)
         {
             bool automaticSent = false;
             LogoffResult? retry = null;
+            SessionEnvironmentItem? stale = null;
+            long nextSlotCheck = 5000;
             int clear = 0;
             while (true)
             {
@@ -294,6 +296,14 @@ internal sealed class SessionController(string root, string content)
                 catch (Exception error) { Trace.TraceError("Session exit check: {0}", error); }
                 clear = gone ? clear + 1 : 0;
                 if (clear == 2) break;
+                if (!gone && unconfirmed && clock.ElapsedMilliseconds >= nextSlotCheck)
+                {
+                    nextSlotCheck = clock.ElapsedMilliseconds + 5000;
+                    var slot = await Task.Run(SessionExit.SlotProblem);
+                    stale = slot?.Reason == "session.staleSlot" ? slot : null;
+                    if (stale != null && _cleanup?.Contains("session.staleSlot", StringComparison.Ordinal) != true)
+                        _cleanup = $"{_cleanup} session.staleSlot {stale.Detail}".TrimStart();
+                }
                 bool explain = clock.Elapsed >= TimeSpan.FromMinutes(1) || unconfirmed || _cleanup != null;
                 if (!gone && _childId > 0)
                 {
@@ -318,6 +328,7 @@ internal sealed class SessionController(string root, string content)
                     string key = retry is LogoffResult.Sent or LogoffResult.Occupied ? "session.retry" : "session.retryDenied";
                     status.Text = _childId <= 0 ? T("session.unknownExit") : $"SID={_childId} · {retry} · {T(key)}";
                     if (unconfirmed && _childId > 0) status.Text += "\n" + T("session.unknownExit");
+                    if (stale != null) status.Text = $"{stale.Detail}\n{T("session.staleSlot")}";
                 }
                 await Task.Delay(500);
             }
@@ -456,6 +467,8 @@ internal sealed class SessionController(string root, string content)
                         status.Text = T("session.closingClients");
                         progress.CancelAction.IsEnabled = false;
                         progress.Show();
+                        if (await Task.Run(SessionExit.SlotProblem, change.Token) is { } slot)
+                            throw new DataError(slot.Reason!) { Data = { ["client"] = slot.Detail } };
                         await Task.Run(() => GameDevice.CloseSessionClients(paths.Game, paths.Launcher), change.Token);
                         await old.WaitForIdle(0, change.Token);
                         if (paths != _local.SessionPaths) throw new DataError("session.guard.busy");

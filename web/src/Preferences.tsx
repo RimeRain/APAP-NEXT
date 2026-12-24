@@ -407,8 +407,7 @@ function General({ settings, update }: SectionProps) {
           <option value="zh-CN">{t('settings.zhCN')}</option>
         </select></Field>
         <Field label={t('settings.game')} help={t(settings.gameLocale === 'ja-JP' ? 'jp.help' : settings.gameLocale === 'zh-TW' ? 'settings.twHelp' : 'settings.gameHelp')}>
-          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value,
-            ocrEngine: e.target.value === 'zh-TW' && settings.ocrEngine === 'onnx' ? 'hybrid' : settings.ocrEngine })}>
+          <select disabled={settings.gameLocale === 'ja-JP'} value={settings.gameLocale} onChange={e => update({ gameLocale: e.target.value })}>
             <option value="zh-CN">{t('settings.zhCN')}</option>
             <option value="zh-TW">{t('settings.zhTW')}</option>
             {settings.gameLocale === 'ja-JP' && <option value="ja-JP">{t('jp.language')}</option>}
@@ -419,7 +418,7 @@ function General({ settings, update }: SectionProps) {
         <select disabled={settings.gameLocale === 'ja-JP'} value={settings.ocrEngine} onChange={e => update({ ocrEngine: e.target.value as Settings['ocrEngine'] })}>
           <option value="windows">{t('settings.ocrWindows')}</option>
           <option value="hybrid">{t('settings.ocrHybrid')}</option>
-          {settings.gameLocale !== 'zh-TW' && <option value="onnx">{t('settings.ocrOnnx')}</option>}
+          <option value="onnx">{t('settings.ocrOnnx')}</option>
         </select>
       </Field>
       {settings.gameLocale === home?.settings.gameLocale && settings.ocrEngine === home.settings.ocrEngine && <OcrLine />}

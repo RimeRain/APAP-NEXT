@@ -7,6 +7,19 @@ namespace Apap.Windows;
 
 public enum StartupStage { Check, Guard, Credentials, Startup, Rdp, Logon, Desktop, Detach, RestoreViewer, Reconnect, VerifyViewer, Worker, Handshake, Game }
 
+internal readonly record struct ChildSlot(uint Id, int Sessions, int Processes)
+{
+    internal bool Missing => Sessions == 0 && Processes == 0;
+    internal string Reason(ChildSlot? previous) => (Sessions, Processes) switch
+    {
+        (< 0, _) or (_, < 0) => "session.checkFailed",
+        (> 0, _) => "session.busy",
+        (_, > 0) => "session.processPending",
+        _ when previous == this => "session.staleSlot",
+        _ => "session.slotChanging"
+    };
+}
+
 internal sealed class ConsoleHandoff(int original)
 {
     int consecutive;

@@ -10,6 +10,13 @@ internal static partial class Program
         var timeout = JsonSerializer.SerializeToElement(new { data = new { code = "timeout" } });
         const string generic = "session.hostCommand";
         var handoff = new ConsoleHandoff(4);
+        var missing = new ChildSlot(2, 0, 0);
+        Check(missing.Reason(missing) == "session.staleSlot" && missing.Reason(null) == "session.slotChanging" &&
+            missing.Reason(new(3, 0, 0)) == "session.slotChanging", "only repeated absence of the same ID suggests a stale slot");
+        Check(new ChildSlot(2, 1, 0).Reason(missing) == "session.busy" &&
+            new ChildSlot(2, 0, 1).Reason(missing) == "session.processPending", "a desktop or pending process still blocks startup");
+        Check(new ChildSlot(2, -1, 0).Reason(missing) == "session.checkFailed" &&
+            new ChildSlot(2, 0, -1).Reason(missing) == "session.checkFailed", "incomplete enumeration is not absence");
         var logon = new ChildLogon(4, 123);
         Check(logon.Blocked(4, 2, uint.MaxValue, 4, 123, true) == null &&
             logon.Blocked(4, 2, 4, 4, 123, true) == LogoffResult.Occupied &&

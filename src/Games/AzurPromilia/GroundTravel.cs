@@ -96,7 +96,7 @@ public sealed partial class GroundTravel : IRouteTravel
         _rotation = _groundRefresh.HasValue ? new(true, 1.8, "1,2,3") :
             new((position != null ? route.Flight : commandLaunch == null) && game.Settings.SwitchParty,
                 game.Settings.SwitchSeconds, game.Settings.PartyKeys);
-        _position = position ?? new Positioning(game);
+        _position = position ?? new Positioning(game, allowEdgeClampedTeleport: commandLaunch != null);
         if (route.Flight) game.Spatial.Requested |= SpatialFields.Panel;
         _route = route;
         _planner = new GroundPlanner(atlas, route, game.NavMesh, executing: position != null);

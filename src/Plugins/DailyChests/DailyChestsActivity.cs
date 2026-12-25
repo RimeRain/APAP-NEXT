@@ -525,7 +525,7 @@ public sealed partial class DailyChestsActivity : IActivity
         _combatBridge?.SetHandoffActive(true);
         _escapeAnchor = anchor;
         _escapeDeparture = segment.Route.Points[0];
-        _escape = new Positioning(_game);
+        _escape = new Positioning(_game, allowEdgeClampedTeleport: true);
         _escape.Reset(anchor, departure: _escapeDeparture, requireTeleport: true);
         run.Update(run.Live with { Status = BossEscapeGuard.StatusKey, Target = anchor, Prediction = null,
             GoalIndex = _completedChests + _skippedChests, Rejoin = null, WaitUntilMs = 0 });
@@ -596,7 +596,7 @@ public sealed partial class DailyChestsActivity : IActivity
                 if (startPt.Teleport is not { } anchor) return run.Unavailable("nav.unavailable");
                 run.Release();
                 _combatBridge?.SetHandoffActive(true);
-                _walkTeleport = new Positioning(_game);
+                _walkTeleport = new Positioning(_game, allowEdgeClampedTeleport: true);
                 _walkTeleport.Reset(anchor, departure: startPt, requireTeleport: true);
                 run.Update(run.Live with
                 {

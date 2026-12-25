@@ -50,5 +50,32 @@ internal static partial class Program
         Check(DepartureCheck.LabelMatches(["0斗蜥"], "角斗蜥"), "3-char boss label with clipped first char");
         Check(!DepartureCheck.LabelMatches(["0鸡"], "菜鸡"), "2-char boss name never relaxes to single char");
         Check(!DepartureCheck.LabelMatches(["星脉节点"], "测试首领"), "unrelated panel rejected");
+
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: false, ["0去影之翼"], "怯影之翼",
+            centered: false, selected: true), "default check still rejects edge-clamped boss pin");
+        Check(DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: false, ["0去影之翼"], "怯影之翼",
+            centered: false, selected: true, allowEdgeClamped: true),
+            "edge-clamped boss accepted when selected with matching name and free teleport button");
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: false, ["0去影之翼"], "怯影之翼",
+            centered: false, selected: false, allowEdgeClamped: true),
+            "unselected edge-clamped boss still rejected");
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: false, hasTitle: false, ["0去影之翼"], "怯影之翼",
+            centered: false, selected: true, allowEdgeClamped: true),
+            "edge-clamped boss without teleport button still rejected");
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: false, ["0去影之翼"], "铁鬃霸主",
+            centered: false, selected: true, allowEdgeClamped: true),
+            "mismatched edge-clamped boss name still rejected");
+
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: true, [], null,
+            centered: false, selected: true), "default check still rejects edge-clamped node pin");
+        Check(DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: true, [], null,
+            centered: false, selected: true, allowEdgeClamped: true),
+            "edge-clamped teleport node accepted when selected with title and free teleport button");
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: false, hasTitle: true, [], null,
+            centered: false, selected: true, allowEdgeClamped: true),
+            "edge-clamped teleport node without teleport button still rejected");
+        Check(!DepartureCheck.AcceptsPanel(hasTeleport: true, hasTitle: false, [], null,
+            centered: false, selected: true, allowEdgeClamped: true),
+            "edge-clamped panel without teleport title still rejected");
     }
 }

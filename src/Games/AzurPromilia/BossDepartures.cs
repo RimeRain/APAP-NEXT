@@ -36,18 +36,30 @@ internal sealed record BossDepartures(string MapId, string Revision, double Mete
 internal static class DepartureCheck
 {
     internal static bool Matches(Scene scene, MapFix? view, Pixel center, WorldPoint marker,
-        string? bossName, bool selected)
+        string? bossName, bool selected, bool allowEdgeClamped = false)
     {
         if (scene.Overlay != "ap.teleport" || scene.Page is not ("ap.map" or "ap.region") ||
-            scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost") ||
-            view == null || view.Unproject(center).DistanceTo(marker) > 3)
+            scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
             return false;
-        if (string.IsNullOrWhiteSpace(bossName)) return scene.Hits.ContainsKey("teleportTitle");
+        bool centered = view != null && view.Unproject(center).DistanceTo(marker) <= 3;
+        return AcceptsPanel(scene.Hits.ContainsKey("teleport"), scene.Hits.ContainsKey("teleportTitle"),
+            scene.PanelLabels, bossName, centered, selected, allowEdgeClamped);
+    }
+
+    internal static bool AcceptsPanel(bool hasTeleport, bool hasTitle, IReadOnlyList<string> labels,
+        string? bossName, bool centered, bool selected, bool allowEdgeClamped = false)
+    {
+        if (!centered && !allowEdgeClamped)
+            return false;
+        if (string.IsNullOrWhiteSpace(bossName))
+        {
+            if (!hasTitle) return false;
+            return centered || selected && hasTeleport;
+        }
         // A boss panel doesn't carry a normal node title. Require a fresh pin selection,
         // the destination name, and the actual transport button, never a challenge/track action.
         // OCR may misread one character (e.g. first char) or fuse the portrait icon into the first character at 4K.
-        return selected && scene.Hits.ContainsKey("teleport") &&
-            LabelMatches(scene.PanelLabels, bossName);
+        return selected && hasTeleport && LabelMatches(labels, bossName);
     }
 
     internal static bool LabelMatches(IReadOnlyList<string> labels, string bossName)

@@ -6,7 +6,7 @@ namespace Apap.Games.AzurPromilia;
 public enum LocationState { Observing, Measured, Unavailable }
 
 /// <summary>Teleport markers on a map are destinations to click, never observations of the player's landing.</summary>
-public sealed class Positioning(GameSession game)
+public sealed class Positioning(GameSession game, bool allowEdgeClampedTeleport = false)
 {
     private bool _needMap = true;
     private bool _closing;
@@ -269,7 +269,7 @@ public sealed class Positioning(GameSession game)
                 if (scene.Hits.ContainsKey("danger") || scene.Hits.ContainsKey("transportCost"))
                     return LocationState.Unavailable;
                 if (!DepartureCheck.Matches(scene, view, frame.Content.Center, _anchor!.Value,
-                        _boss?.BossName, _requestedDetail))
+                        _boss?.BossName, _requestedDetail, allowEdgeClampedTeleport))
                 {
                     if (_requestedDetail && run.NowMs < _clickUntil) return LocationState.Observing;
                     // Starting a retry while the previous target is still open must not trap the route.
